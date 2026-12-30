@@ -41,7 +41,9 @@ use crate::test_framework::core::index::asserting_leaf_reader::AssertingTerms;
 use crate::test_framework::core::util::test_util::{DefaultPostingsFormat, TestUtil};
 use std::sync::{Arc, OnceLock};
 
-/// Just like the default postings format but with additional asserts.
+/// Wraps the default postings format. Checks field and term order, increasing
+/// document IDs, frequencies, positions and offsets according to the field's
+/// index options.
 pub struct AssertingPostingsFormat {
   in_: DefaultPostingsFormat,
   identity: Identity,

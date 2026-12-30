@@ -5465,12 +5465,14 @@ fn test_max_completed_sequence_number() -> Result<()> {
       assert_eq!(3, writer.commit()?);
       assert_eq!(4, writer.add_document(Document::new())?);
       assert_eq!(4, writer.get_max_completed_sequence_number()?);
-      // commit moves sequence number by 2 since there is one DWPT that could still be in-flight
+      // The commit advances the sequence number by two because one
+      // per-thread writer may still be indexing a document.
       assert_eq!(6, writer.commit()?);
       assert_eq!(6, writer.get_max_completed_sequence_number()?);
       assert_eq!(7, writer.add_document(Document::new())?);
       directory_reader::open_from_writer(&writer)?.close()?;
-      // getReader moves sequence number by 2 since there is one DWPT that could still be in-flight
+      // Opening a near-real-time reader also advances the sequence number
+      // by two to account for a possible in-flight per-thread writer.
       assert_eq!(9, writer.get_max_completed_sequence_number()?);
       Ok(())
     })();

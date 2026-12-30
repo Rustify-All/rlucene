@@ -14,6 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Term dictionary, DocValues and postings formats that load their data entirely into memory.
+//! In-memory term dictionaries and postings for searches.
 
 pub mod direct_postings_format;

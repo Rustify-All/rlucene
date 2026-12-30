@@ -39,7 +39,10 @@ pub trait HnswGraphMerger {
     R: KnnVectorsReader,
     B: Bits;
 
-  /// Merge and produce the on heap graph.
+  /// Builds an in-memory graph over `merged_vector_values`, with room for
+  /// up to `max_ord` vectors. Use the reader and document map indices saved
+  /// by [`Self::add_reader`] to translate an initial graph to the merged
+  /// vector ordinals. The builder can report progress to `info_stream`.
   fn merge<KV, R, D>(
     &mut self,
     merged_vector_values: KV,

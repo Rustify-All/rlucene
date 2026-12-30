@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// Provides a value on request, propagating any error from producing it.
 pub trait Supplier<T> {
   fn get(&self) -> Result<T>;
 }

@@ -14,5 +14,5 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#[allow(dead_code)] // not used in Rust Lucene
+#[allow(dead_code)] // Merge adapters implement DocValuesProducer directly.
 pub struct EmptyDocValuesProducer;

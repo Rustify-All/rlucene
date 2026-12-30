@@ -140,9 +140,10 @@
 //!
 //! ## Boundaries between field values
 //!
-//! Adding the same field name several times creates separate sections of a
-//! document. Each section gets a separate call to `token_stream`. By default,
-//! their positions are continuous for phrase and proximity searches.
+//! Each analyzed text value of the same field has its own token stream.
+//! The analyzer may reuse the same components for successive values.
+//! By default there is no extra position gap between values, so phrases
+//! and proximity queries can match across their boundaries.
 //!
 //! ```ignore
 //! let mut document = Document::new();
@@ -181,19 +182,20 @@
 //! use a query parser configuration that ignores increments when building phrases.
 //!
 //! A filter removing tokens must carry their increments forward to keep the token
-//! graph valid. Here is the essential loop for a stop filter, with the term and
-//! position attributes already registered on the input.
+//! graph valid. Store skipped increments on the filter so `end` can apply
+//! any trailing gap. This sketch assumes the input already supplies term
+//! and position attributes.
 //!
 //! ```ignore
-//! let mut extra_increment = 0;
+//! self.skipped_positions = 0;
 //! while input.increment_token()? {
 //!     let attrs = input.get_attribute_source_mut();
 //!     if stop_words.contains_key(attrs.buffer()?, 0, attrs.length()?) {
-//!         extra_increment += attrs.get_position_increment()?;
+//!         self.skipped_positions += attrs.get_position_increment()?;
 //!         continue;
 //!     }
-//!     if extra_increment > 0 {
-//!         attrs.add_position_increment(extra_increment)?;
+//!     if self.skipped_positions > 0 {
+//!         attrs.add_position_increment(self.skipped_positions)?;
 //!     }
 //!     return Ok(true);
 //! }
@@ -270,7 +272,7 @@
 //! | Common attribute | Meaning |
 //! | --- | --- |
 //! | `CharTermAttribute` | The term's character sequence. Access its length and individual characters, append text, or use the text for pattern matching. |
-//! | `OffsetAttribute` | The starting and ending character offsets in the source. |
+//! | `OffsetAttribute` | The source range, with an inclusive start and exclusive end, in UTF-16 code units for Lucene text tokenizers. |
 //! | `PositionIncrementAttribute` | The distance from the previous token's starting position. |
 //! | `PositionLengthAttribute` | The number of positions occupied by this token. |
 //! | `PayloadAttribute` | Optional bytes associated with this occurrence. |
@@ -280,7 +282,9 @@
 //!
 //! ## Stream lifetime
 //!
-//! Closing and dropping the stream guard releases the borrow. The analyzer's
+//! Call `close` on the stream to release the input, then drop the guard
+//! to release the exclusive borrow. Dropping a guard alone does not run
+//! the stream's `close` method. The analyzer's
 //! [reuse strategy](analyzer::ReuseStrategy) normally retains the tokenizer and
 //! filters for later inputs. It assigns the new reader with `set_reader`.
 //! Components must be ready to handle another stream as though newly constructed.
@@ -448,6 +452,12 @@
 //!     self.base.reset()?;
 //!     self.skipped_positions = 0;
 //!     Ok(())
+//! }
+//!
+//! fn end(&mut self) -> Result<()> {
+//!     self.base.end()?;
+//!     self.base.input.get_attribute_source_mut()
+//!         .add_position_increment(self.skipped_positions)
 //! }
 //! ```
 //!

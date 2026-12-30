@@ -924,28 +924,11 @@ where
   }
   segments_to_merge
 }
-// Having a segment with very few documents in it can happen because of the random nature of the
-// docs added to the index. For instance, let's say it just happens that the last segment has 3
-// docs in it.
-// It can easily be merged with a close-to-max sized segment during a forceMerge and still respect
-// the max segment
-// size.
-//
-// If the above is possible, the "twoMayHaveBeenMerged" will be true and we allow for a little
-// slop, checking that
-// exactly two segments are gone from the old list and exactly one is in the new list. Otherwise,
-// the lists must match
-// exactly.
-//
-// So forceMerge may not be a no-op, allow for that. There are two possibilities in forceMerge
-// only:
-// > there were no small segments, in which case the two lists will be identical
-// > two segments in the original list are replaced by one segment in the final list.
-//
-// finally, there are some cases of forceMerge where the expectation is that there be exactly no
-// differences.
-// This should be called after `force_deletes_merges` with the `bool` always false.
-// Depending on the state, `force_merge` may call with either true or false.
+// Random indexing can leave a tiny final segment that still fits beside
+// a segment just below the size limit. When `two_may_have_been_merged`
+// is set, a forced merge may replace two old segments with one new one.
+// Otherwise, including after `force_deletes_merges`, the segment names
+// must stay unchanged. Equal-sized lists must always contain the same names.
 fn check_segments_in_expectations<D>(
   w: &IndexWriter<D>,
   seg_names_before: &[String],

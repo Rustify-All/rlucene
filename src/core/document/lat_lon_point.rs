@@ -101,7 +101,7 @@ pub struct LatLonPoint {
 }
 
 impl LatLonPoint {
-  /// [`LatLonPoint`] is encoded as integer values, so the number of bytes is 4.
+  /// Number of bytes per encoded coordinate. Each point has two coordinates.
   pub const BYTES: usize = BitUtil::INT_BYTES;
   /// Creates a new LatLonPoint with the specified latitude and longitude
   ///
@@ -142,7 +142,7 @@ impl LatLonPoint {
     NumericUtils::int_to_sortable_bytes(longitude_encoded, bytes, BitUtil::INT_BYTES);
     Ok(())
   }
-  /// sugar encodes a single point as a byte array
+  /// Encodes latitude followed by longitude, rounding down for an inclusive upper bound.
   fn encode(latitude: f64, longitude: f64) -> Result<Vec<u8>> {
     let mut bytes = vec![0u8; 2 * BitUtil::INT_BYTES];
     NumericUtils::int_to_sortable_bytes(
@@ -157,7 +157,7 @@ impl LatLonPoint {
     );
     Ok(bytes)
   }
-  /// sugar encodes a single point as a byte array, rounding values up
+  /// Encodes latitude followed by longitude, rounding up for an inclusive lower bound.
   fn encode_ceil(latitude: f64, longitude: f64) -> Result<Vec<u8>> {
     let mut bytes = vec![0u8; 2 * BitUtil::INT_BYTES];
     NumericUtils::int_to_sortable_bytes(
@@ -200,21 +200,14 @@ impl LatLonPoint {
 
     Ok(())
   }
-  /// Create a query for matching a bounding box.
+  /// Matches points in an inclusive box. Latitudes are in `[-90, 90]` degrees,
+  /// longitudes in `[-180, 180]`. A decreasing longitude interval crosses
+  /// the dateline. The two halves are combined at constant score so a document
+  /// that matches both is scored only once.
   ///
-  /// The box may cross over the dateline.
-  ///
-  /// * `field` - field name.
-  /// * `min_latitude` - latitude lower bound: must be within standard +/-90 coordinate bounds.
-  /// * `max_latitude` - latitude upper bound: must be within standard +/-90 coordinate bounds.
-  /// * `min_longitude` - longitude lower bound: must be within standard +/-180 coordinate bounds.
-  /// * `max_longitude` - longitude upper bound: must be within standard +/-180 coordinate bounds.
-  ///
-  /// Returns query matching points within this box.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if the box has invalid coordinates.
+  /// A lower latitude of 90 or a longitude interval restricted to 180 matches
+  /// nothing on the encoded grid. These cases return before encoding the bounds.
+  /// Out-of-range coordinates passed to the encoders return an error.
   pub fn new_box_query(
     field: &str,
     min_latitude: f64,
@@ -296,18 +289,8 @@ impl LatLonPoint {
   ) -> Result<LatLonPointDistanceQuery> {
     LatLonPointDistanceQuery::new(field.to_string(), latitude, longitude, radius_meters)
   }
-  /// Create a query for matching one or more polygons.
-  ///
-  /// * `field` - field name.
-  /// * `polygons` - array of polygons.
-  ///
-  /// Returns query matching points within this polygon.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if `polygons` is empty.
-  ///
-  /// See also [`Polygon`].
+  /// Matches documents with a point in at least one supplied [`Polygon`].
+  /// Returns an error for an empty collection.
   pub fn new_polygon_query<I>(field: &str, polygons: I) -> Result<Query>
   where
     I: IntoIterator<Item = Polygon>,
@@ -315,21 +298,14 @@ impl LatLonPoint {
     Self::new_geometry_query(field, QueryRelation::Intersects, polygons)
   }
 
-  /// Create a query for matching one or more geometries against the provided
-  /// [`QueryRelation`]. Line geometries are not supported for WITHIN relationship.
+  /// Matches indexed points in `field` using the requested [`QueryRelation`].
+  /// A single rectangle or circle with `Intersects` uses the specialized box
+  /// or distance query. `Within` rejects line geometries.
   ///
-  /// * `field` - field name.
-  /// * `query_relation` - The relation the points needs to satisfy with the provided geometries,
-  ///   
-  /// * `lat_lon_geometries` - array of LatLonGeometries.
-  ///
-  /// Returns query matching points within at least one geometry.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if `lat_lon_geometries` is empty.
-  ///
-  /// See also [`LatLonGeometry`].
+  /// For `Contains`, each query point becomes a required clause in a constant
+  /// score query. Any non-point geometry produces a query that matches nothing.
+  /// An empty `Contains` collection builds an empty Boolean query. Other
+  /// relations require at least one [`LatLonGeometry`].
   pub fn new_geometry_query<T, I>(
     field: &str,
     query_relation: QueryRelation,
@@ -429,31 +405,22 @@ impl LatLonPoint {
     Ok(query)
   }
 
-  /// Finds the `n` nearest indexed points to the provided point, according to Haversine distance.
+  /// Finds up to `n` nearest live points in `field` by traversing the searcher's
+  /// BKD trees. Supply a latitude in `[-90, 90]` degrees, a longitude in
+  /// `[-180, 180]` degrees and a positive `n`.
   ///
-  /// This is functionally equivalent to running [`MatchAllDocsQuery`](crate::core::search::match_all_docs_query::MatchAllDocsQuery) with a
-  /// [`LatLonDocValuesField::new_distance_sort`](crate::core::document::lat_lon_doc_values_field::LatLonDocValuesField::new_distance_sort), but is far more efficient since it takes
-  /// advantage of properties the indexed BKD tree. Multi-valued fields are currently not
-  /// de-duplicated, so if a document had multiple instances of the specified field that make it
-  /// into the top n, that document will appear more than once.
+  /// Hits are ordered by increasing haversine distance, then by document ID.
+  /// Each [`FieldDoc`] has one `f64` sort value in meters. A document can appear
+  /// more than once if several of its points qualify. Documents without points
+  /// do not participate. To sort documents by their closest point, use
+  /// [`LatLonDocValuesField::new_distance_sort`](crate::core::document::lat_lon_doc_values_field::LatLonDocValuesField::new_distance_sort).
   ///
-  /// Documents are ordered by ascending distance from the location. The value returned in
-  /// [`FieldDoc`] for each hit contains an `f64` sort value with the distance in meters.
+  /// The total in [`TopFieldDocs`] sums the per-leaf point document counts
+  /// before live-document filtering. It counts documents with points, while
+  /// the returned hits represent individual live points.
   ///
-  /// * `searcher` - IndexSearcher to find nearest points from.
-  /// * `field` - field name.
-  /// * `latitude` - latitude at the center: must be within standard +/-90 coordinate bounds.
-  /// * `longitude` - longitude at the center: must be within standard +/-180 coordinate bounds.
-  /// * `n` - the number of nearest neighbors to retrieve.
-  ///
-  /// Returns [`TopFieldDocs`] containing documents ordered by distance, where the field value for each
-  /// [`FieldDoc`] is the distance in meters.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if `latitude`, `longitude` or `n` are out-of-bounds.
-  ///
-  /// Returns an error if an I/O error occurs while finding the points.
+  /// Invalid coordinates, `n < 1` and errors reading the point trees return
+  /// an error.
   pub fn nearest<IRC, SIM>(
     searcher: &IndexSearcher<IRC, SIM>,
     field: &str,

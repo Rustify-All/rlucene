@@ -20,33 +20,21 @@ use crate::core::search::total_hit_count_collector::{EarlyTerminatedMap, TotalHi
 use parking_lot::Mutex;
 use std::sync::Arc;
 
-/// Collector manager based on [`TotalHitCountCollector`] that allows users to parallelize
-/// counting the number of hits, expected to be used mostly wrapped in [`MultiCollectorManager`](crate::core::search::multi_collector_manager::MultiCollectorManager).
-///
-/// For cases when this is the only collector manager used, [`IndexSearcher::count`](crate::core::search::index_searcher::IndexSearcher::count)
-/// should be called instead of `IndexSearcher::search_with_collector_manager` as the former is
-/// faster whenever the count can be returned directly from the index statistics.
+/// Runs [`TotalHitCountCollector`]s in parallel, for example alongside other
+/// collectors in a [`MultiCollectorManager`](crate::core::search::multi_collector_manager::MultiCollectorManager).
+/// When only the count is needed, [`IndexSearcher::count`](crate::core::search::index_searcher::IndexSearcher::count)
+/// can also exploit shortcuts based on index statistics.
 pub struct TotalHitCountCollectorManager {
-  /// Internal state shared across the different collectors that this collector manager creates.
-  /// This is necessary to support intra-segment concurrency. We track leaves seen as an argument
-  /// of [`Collector::get_leaf_collector`](crate::core::search::collector::Collector::get_leaf_collector)
-  /// calls, to ensure correctness: if the first partition of a segment early terminates, count has
-  /// already been retrieved for the entire segment, hence subsequent partitions of the same
-  /// segment should also early terminate without further incrementing hit count. If the first
-  /// partition of a segment computes hit counts, subsequent partitions of the same segment should
-  /// do the same, to prevent their counts from being retrieved from
-  /// [`LRUQueryCache`](crate::core::search::lru_query_cache::LRUQueryCache), which returns counts for
-  /// the entire segment while we'd need only that of the current leaf partition.
+  /// Present when the slices split at least one leaf. Collectors share one
+  /// decision per leaf. The first partition either accounts for the whole leaf
+  /// and signals early termination, or selects per-document counting for every
+  /// partition. Rechecking the query cache for a later partition could return
+  /// the count of the entire leaf and double-count earlier matches.
   early_terminated_map: Option<Arc<Mutex<EarlyTerminatedMap>>>,
 }
 impl TotalHitCountCollectorManager {
-  /// Creates a new total hit count collector manager, providing the array of leaf slices that search
-  /// targets, which can be retrieved via [`IndexSearcher::get_slices`](crate::core::search::index_searcher::IndexSearcher::get_slices) for the searcher.
-  ///
-  /// # Parameters
-  /// - `leaf_slices`: the slices that the searcher targets.
-  ///   Used to optimize the collection depending on whether segments have been partitioned into
-  ///   partitions or not.
+  /// Examines the slices from [`IndexSearcher::get_slices`](crate::core::search::index_searcher::IndexSearcher::get_slices).
+  /// Allocate shared state only if a partition covers less than a full leaf.
   pub fn new(leaf_slices: &[LeafSlice]) -> Self {
     let early_terminated_map = Self::has_segment_partitions(leaf_slices)
       .then(|| Arc::new(Mutex::new(EarlyTerminatedMap::new())));
@@ -82,9 +70,7 @@ impl CollectorManager for TotalHitCountCollectorManager {
     &self,
     collectors: Vec<Self::C>,
   ) -> crate::core::util::error::lucene_error::Result<Self::T> {
-    // Make the same collector manager instance reusable across multiple searches.
-    // It isn't a strict requirement but is generally supported as collector managers normally
-    // don't hold state, as opposed to collectors.
+    // Clear the per-leaf decisions so a later search can reuse this manager.
 
     if let Some(early_terminated_map) = &self.early_terminated_map {
       early_terminated_map.lock().clear();

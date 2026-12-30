@@ -298,7 +298,8 @@ impl<A: AllocatorI32> SlicedIntBlockPool<A> {
     // Write the forwarding address at the end of the last slice.
     pool.buffers[slice][slice_offset] = offset;
 
-    // Write the new level.
+    // Bit 4 distinguishes the marker from an unused zero slot. The low
+    // four bits select the level when this slice needs a successor.
     let buffer_upto = pool.buffers.len() - 1;
     pool.buffers[buffer_upto][(pool.int_upto - 1) as usize] = 16 | new_level as i32;
 
@@ -327,7 +328,8 @@ impl SliceWriter {
     self.offset = slice_offset;
   }
 
-  /// Writes the given value into the slice and resizes the slice if needed.
+  /// Writes one integer at the saved offset. On reaching the end marker,
+  /// link a new slice and write the value at its first slot.
   pub(crate) fn write_int<A: AllocatorI32>(
     &mut self,
     value: i32,
@@ -388,7 +390,8 @@ impl SliceReader {
     }
   }
 
-  /// Resets the reader to the absolute start and end offsets of a slice in the pool.
+  /// Starts reading at the absolute offset `start_offset` in the pool.
+  /// The exclusive `end_offset` bounds the entire sequence of linked slices.
   pub(crate) fn reset(&mut self, start_offset: i32, end_offset: i32) {
     self.buffer_upto = (start_offset / INT_BLOCK_SIZE) as usize;
     self.buffer_offset = self.buffer_upto as i32 * INT_BLOCK_SIZE;
@@ -407,15 +410,15 @@ impl SliceReader {
     }
   }
 
-  /// Returns true if the current slice is fully read. Do not call [`Self::read_int`]
-  /// again on this slice once it returns true.
+  /// Returns `true` at the exclusive end of the entire sequence of linked
+  /// slices. Stop calling [`Self::read_int`] until the reader is reset.
   pub(crate) fn end_of_slice(&self) -> bool {
     debug_assert!(self.upto + self.buffer_offset <= self.end);
     self.upto + self.buffer_offset == self.end
   }
 
-  /// Reads and returns the next integer from the current slice.
-  /// Check [`Self::end_of_slice`] before reading.
+  /// Reads the next integer, following a forwarding address if the current
+  /// slice is exhausted. Check [`Self::end_of_slice`] before reading.
   pub(crate) fn read_int<A>(&mut self, sliced_int_block_pool: &SlicedIntBlockPool<A>) -> i32 {
     debug_assert!(!self.end_of_slice());
     debug_assert!(self.upto <= self.limit);
@@ -450,8 +453,9 @@ impl SliceReader {
 
 struct MemoryData {
   /// Maps each field name to the corresponding entry in `infos`.
-  // TreeMap<String, Info> uses String.compareTo (UTF-16 code unit order).
-  // Only the sort key is encoded. FieldInfo retains the original name.
+  /// Compare keys in UTF-16 code unit order to preserve Lucene's field
+  /// ordering for supplementary characters. Only the key is encoded.
+  /// The field metadata retains the original name.
   fields: BTreeMap<Vec<u16>, usize>,
   infos: Vec<Info>,
   store_offsets: bool,
@@ -482,10 +486,13 @@ impl MemoryIndex {
     Self::with_max_reused_bytes(store_offsets, store_payloads, 0)
   }
 
-  /// Advanced constructor with the same `store_offsets` and `store_payloads`
-  /// options as [`Self::with_options`]. After [`reset`](Self::reset), the byte
-  /// and integer pools retain at most `max_reused_bytes` bytes in total.
-  /// Payload storage is independent of this limit.
+  /// Creates an index with the options of [`Self::with_options`] and a
+  /// recycling budget for [`Self::reset`]. Up to half of `max_reused_bytes`
+  /// is reserved for whole byte blocks. The remaining budget is rounded
+  /// down to a whole number of integer blocks.
+  ///
+  /// The limit applies to blocks cached for reuse. It excludes payload
+  /// storage and buffers still in use by readers of a previous document.
   pub fn with_max_reused_bytes(
     store_offsets: bool,
     store_payloads: bool,
@@ -605,8 +612,8 @@ impl MemoryIndex {
 
   /// Builds an index from `document` using `analyzer`. Set `store_offsets`
   /// and `store_payloads` to record term offsets and payloads, respectively.
-  /// After [`Self::reset`], the internal byte and integer pools retain at most
-  /// `max_reused_bytes` bytes in total.
+  /// `max_reused_bytes` limits the byte and integer blocks recycled by
+  /// [`Self::reset`], as in [`Self::with_max_reused_bytes`].
   pub fn from_document_with_options<F: IndexableField, A: Analyzer, D: IntoIterator<Item = F>>(
     document: D,
     analyzer: &A,
@@ -628,9 +635,11 @@ impl MemoryIndex {
     Self::from_document(document, &NoAnalyzer::default())
   }
 
-  /// Returns a stream that emits each keyword as a single token, without text
-  /// analysis. Pass it to [`add_field_stream`](Self::add_field_stream),
-  /// optionally wrapped in a token filter.
+  /// Emits each keyword as a single token without analysis. Offsets count
+  /// UTF-16 code units and allow one space between successive keywords.
+  /// The stream consumes the supplied iterator once. Resetting the stream
+  /// does not rewind it. Pass it to [`Self::add_field_stream`], optionally
+  /// wrapped in a token filter.
   pub fn keyword_token_stream<T: ToString, I: IntoIterator<Item = T>>(
     &self,
     keywords: I,
@@ -689,8 +698,12 @@ enum DocValuesValue<'a> {
 }
 
 impl MemoryIndex {
-  /// Adds the [`IndexableField`] using `analyzer` for term analysis. Also stores
-  /// doc values when [`IndexableFieldType::doc_values_type`] specifies a type.
+  /// Asks the field for a token stream using `analyzer`. If an indexed
+  /// field supplies no stream, it must supply a binary value, which is
+  /// indexed as a single term.
+  ///
+  /// The field type also determines which doc values, packed points, stored
+  /// values and vectors to record. These are processed after the terms.
   pub fn add_indexable_field<F: IndexableField, A: Analyzer>(
     &mut self,
     mut field: F,
@@ -763,10 +776,11 @@ impl MemoryIndex {
     self.add_indexable_field(field, &NoAnalyzer::default())
   }
 
-  /// Indexes terms from `stream` under `name`, then closes the stream. This
-  /// is equivalent to adding a tokenized, indexed, unstored field with term
-  /// vectors. To add untokenized keywords, use [`Self::keyword_token_stream`],
-  /// Lucene's `KeywordTokenizer` or a similar utility.
+  /// Indexes `stream` as an unstored, tokenized field with term vectors.
+  /// Repeated values use a position gap of zero and an offset gap of one.
+  /// Once the field is set up, the stream is closed even if processing fails.
+  /// For untokenized keywords use [`Self::keyword_token_stream`] or a stream
+  /// that emits a single token for each entire input.
   pub fn add_field_stream<S: TokenStream>(&mut self, name: &str, stream: &mut S) -> Result<()> {
     self.add_field_stream_with_position_gap(name, stream, 0)
   }
@@ -783,11 +797,14 @@ impl MemoryIndex {
     self.add_field_stream_with_gaps(name, stream, position_increment_gap, 1)
   }
 
-  /// Indexes terms from `stream` under `name` as in [`Self::add_field_stream`],
-  /// including support for untokenized keywords. For successive values of the
-  /// same field, add `position_increment_gap` to the position and `offset_gap`
-  /// to the offset. Once field setup succeeds, the stream is closed even if
-  /// token processing fails.
+  /// Indexes terms as in [`Self::add_field_stream`] with explicit gaps.
+  /// If the field already has tokens, start from its last position plus
+  /// `position_increment_gap` and its last end offset plus `offset_gap`.
+  /// The first token still contributes its own position increment.
+  ///
+  /// Field setup can fail before processing begins, for example if the
+  /// index is frozen or a reader holds the current data. After setup,
+  /// the stream is closed even if resetting or consuming it fails.
   pub fn add_field_stream_with_gaps<S: TokenStream>(
     &mut self,
     name: &str,
@@ -1069,14 +1086,14 @@ impl MemoryIndex {
     info.sum_total_term_freq += 1;
     let pos = info.last_position;
     info.last_position += 1;
-    writer.write_int(pos, pool)?; // Fake position.
+    writer.write_int(pos, pool)?; // Assign a position to the unanalyzed binary term.
     if data.store_offsets {
-      // Fake offsets.
+      // A binary term has no source character range. Store two zero offsets.
       writer.write_int(0, pool)?;
       writer.write_int(0, pool)?;
     }
     if data.store_payloads {
-      writer.write_int(-1, pool)?; // Fake payload.
+      writer.write_int(-1, pool)?; // No payload for a binary term.
     }
     slice.end[ord] = writer.get_current_offset();
     Ok(())
@@ -1105,8 +1122,9 @@ impl MemoryIndex {
 
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
       let attributes = stream.get_attribute_source_mut();
-      // getAttribute precedes addAttribute. An empty stream need not have
-      // supplied a term, even if adding the packed attributes now exposes it.
+      // Check for a term before installing the packed attributes. An
+      // empty stream may supply no term attribute, but adding a position
+      // or offset attribute can also make the term attribute visible.
       let has_term = attributes.has_attribute(AttributeKey::TermToBytesRef);
       attributes.ensure_packed_token_attributes(&[AttributeKey::PositionIncrement]);
       attributes.ensure_packed_token_attributes(&[AttributeKey::Offset]);
@@ -1200,6 +1218,8 @@ impl TokenStreamVisitor for StoreTerms<'_> {
           .payloads_bytes_refs
           .as_mut()
           .ok_or_else(|| LuceneError::illegal_state("missing payload storage"))?;
+        // Store an index into the shared payload array. Both absent and
+        // empty payloads use the sentinel -1 in the postings slice.
         let p_index = match payload {
           Some(bytes) if bytes.length > 0 => payloads.append(bytes)? as i32,
           _ => -1,
@@ -1264,9 +1284,10 @@ impl MemoryIndex {
     Ok(searcher)
   }
 
-  /// Eagerly prepares the index using the configured similarity. After this
-  /// call multiple threads may query the index, and no more data can be added
-  /// until reset.
+  /// Prepares the index for concurrent searches by sorting terms, preparing
+  /// doc values and points, and computing norms with the current similarity.
+  /// The index is marked frozen before preparation begins. Even if preparation
+  /// fails, adding fields and changing the similarity require [`Self::reset`].
   pub fn freeze(&mut self) -> Result<()> {
     self.frozen = true;
     let data = &self.data;
@@ -2632,7 +2653,13 @@ impl StoredFields for MemoryFields {
 }
 
 impl MemoryIndex {
-  /// Resets the index to its initial state and recycles its internal buffers.
+  /// Starts a new document with the default similarity and clears the frozen
+  /// flag. Offset and payload settings and the recycling budget are preserved.
+  ///
+  /// With exclusive access, the index clears its fields and recycles its
+  /// blocks in place. If a reader or cursor still holds the previous data,
+  /// the index allocates fresh storage and leaves the old document available
+  /// to that reader or cursor.
   pub fn reset(&mut self) -> Result<()> {
     let old_similarity = if let Some(data) = Arc::get_mut(&mut self.data) {
       data.fields.clear();
@@ -2727,7 +2754,8 @@ impl BytesStartArray for SliceByteStartArray {
     self.direct.need_init()
   }
   fn ram_bytes_used(&self) -> Result<i64> {
-    // clear() releases start and end, but Lucene keeps freq until the next init().
+    // `clear` drops the start and end arrays. Count the frequency
+    // allocation until `init` replaces it.
     let ints = self.start.capacity() + self.end.capacity() + self.freq.capacity();
     Ok(self.direct.ram_bytes_used()? + (ints * size_of::<i32>()) as i64)
   }

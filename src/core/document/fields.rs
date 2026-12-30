@@ -86,6 +86,8 @@ use crate::test_framework::core::document::{CustomField, MyField};
 use std::borrow::Cow;
 use std::fmt::{Debug, Display, Formatter};
 
+/// An owned document field. The active variant determines how [`IndexableField`]
+/// obtains the field type, token stream, stored value and vector data.
 pub enum Fields {
   Binary(BinaryPoint),
   BinaryDocValues(BinaryDocValuesField),
@@ -350,7 +352,9 @@ impl IndexableField for Fields {
   }
 }
 
+/// A caller-provided token stream using the field indexing attributes.
 pub type CustomTokenStream = Box<dyn TokenStream<Attrs = Attributes> + Send + Sync>;
+/// Token stream held by a field, including streams supplied by callers.
 pub enum FieldTokenStreamEnum {
   Dummy(DummyTokenStream),
   Custom(CustomTokenStream),

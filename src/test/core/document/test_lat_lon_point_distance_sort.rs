@@ -50,14 +50,14 @@ use std::hash::{Hash, Hasher};
 #[allow(dead_code)] // for quick search
 pub struct TestLatLonPointDistanceSort;
 
-/// Add three points and sort by distance
+/// Checks the three distances in ascending order, in meters.
 #[test]
 fn test_distance_sort() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let iw = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // add some docs
+  // Index three points in separate documents.
   let mut doc = Document::new();
   doc.add(LatLonDocValuesField::new(
     "location",
@@ -105,14 +105,14 @@ fn test_distance_sort() -> Result<()> {
   Ok(())
 }
 
-/// Add two points (one doc missing) and sort by distance
+/// Checks that a document without a point sorts after both points at positive infinity.
 #[test]
 fn test_missing_last() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let iw = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // missing
+  // Leave the first document without coordinates.
   let doc = Document::new();
   iw.add_document(&mut random, doc)?;
 
@@ -155,7 +155,7 @@ fn test_missing_last() -> Result<()> {
   Ok(())
 }
 
-/// Run a few iterations with just 10 docs, hopefully easy to debug
+/// Runs 100 small trials with ten documents and 100 query centers per trial.
 #[test]
 fn test_random() -> Result<()> {
   let mut random = random();
@@ -165,7 +165,7 @@ fn test_random() -> Result<()> {
   Ok(())
 }
 
-/// Runs with thousands of docs
+/// Runs ten nightly trials with 2,000 documents and 100 query centers per trial.
 #[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
@@ -181,8 +181,8 @@ fn test_random_huge() -> Result<()> {
   Ok(())
 }
 
-// Test result containing an ID and distance.
-// Sort these with the slice API and compare with Lucene's results.
+// Sort the reference hits by distance, then by ID. Compare each returned
+// distance by its bit representation alongside the document's stored ID.
 #[derive(Clone, Debug)]
 struct ResultItem {
   id: i32,
@@ -244,15 +244,15 @@ where
     if random.random_range(0..10) > 7 {
       let lat_raw = GeoTestUtil::next_latitude(random);
       let lon_raw = GeoTestUtil::next_longitude(random);
-      // pre-normalize up front, so we can just use quantized value for testing and do simple
-      // exact comparisons
+      // Round-trip the coordinates through the index encoding before storing
+      // them so the reference distances can be compared exactly.
       let lat = GeoEncodingUtils::decode_latitude(GeoEncodingUtils::encode_latitude(lat_raw)?);
       let lon = GeoEncodingUtils::decode_longitude(GeoEncodingUtils::encode_longitude(lon_raw)?);
 
       doc.add(LatLonDocValuesField::new("field", lat, lon)?);
       doc.add(StoredField::from_f64("lat", lat)?);
       doc.add(StoredField::from_f64("lon", lon)?);
-    } // otherwise "missing"
+    } // The other eight draws out of ten leave the coordinates missing.
 
     writer.add_document(random, doc)?;
   }
@@ -273,7 +273,7 @@ where
     for doc in 0..max_doc {
       let target_doc = stored_fields.document(doc)?;
       let distance = match target_doc.get_field("lat") {
-        None => missing_value, // missing
+        None => missing_value, // Positive infinity sorts missing locations last.
         Some(_) => {
           let doc_latitude = target_doc
             .get_field("lat")
@@ -306,9 +306,9 @@ where
 
     expected.sort();
 
-    // randomize the topN a bit
+    // Compare a random prefix of the sorted hits, breaking distance ties by ID.
     let top_n = TestUtil::next_usize(random, 1, doc_count);
-    // sort by distance, then ID
+    // Apply the same missing distance used to build the expected ordering.
     let mut distance_sort = LatLonDocValuesField::new_distance_sort("field", lat, lon)?;
     distance_sort.set_missing_value(MissingValueEnum::Double(missing_value))?;
     let sort_field: Vec<SortFieldEnum> = vec![

@@ -35,7 +35,9 @@ use rand::Rng;
 use std::fmt::Debug;
 use std::sync::Arc;
 
-/// Hooks for shared tests of `LatLonShape` doc values.
+/// Supplies shapes and validators for `LatLonShape` doc values. The shared
+/// box tests cover `Intersects`, `Within` and `Disjoint`. Each fixture decides
+/// whether to run the other four query checks.
 pub trait BaseLatLonShapeDocValueTestCaseHook {
   type Shape: Clone + Debug;
   type Validator: Validator<Shape = Self::Shape, Encoder = LatLonEncoder> + Copy;

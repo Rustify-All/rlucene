@@ -21,10 +21,8 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 
-/// Exposes a multi-valued view over a single-valued instance.
-///
-/// This can be used if you want to have one multi-valued implementation that
-/// works for both single-valued and multi-valued types.
+/// Presents a single numeric cursor as sorted numeric DocValues. Each document
+/// with a value has a count of one, and `next_value` reads the wrapped value.
 pub struct SingletonSortedNumericDocValues<N> {
   inner: Option<N>,
 }

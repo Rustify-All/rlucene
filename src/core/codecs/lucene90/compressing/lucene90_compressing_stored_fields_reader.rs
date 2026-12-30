@@ -382,7 +382,8 @@ where
     debug_assert!(self.state.contains(doc_id));
     Ok((self.state.document(doc_id)?, &self.field_infos))
   }
-  /// Checks if a given doc ID was loaded in the current block state.
+  /// Checks whether the current chunk contains `doc_id`. Only a merge
+  /// reader on the current format version can use this check.
   pub(crate) fn is_loaded(&self, doc_id: i32) -> Result<bool> {
     if !self.merging {
       return Err(LuceneError::illegal_state(
@@ -527,8 +528,8 @@ where
                   Self::read_field($input, visitor, field_info, bits, writer.as_deref_mut())?;
                 },
                 Status::No => {
-                  // don't skip_field on last field value; treat like
-                  // STOP
+                  // For the final field, returning immediately also avoids reading
+                  // any remaining slices of a value the visitor declined.
                   if field_idx == doc.num_stored_fields - 1 {
                     return Ok(());
                   }
@@ -661,11 +662,9 @@ where
       Ok(())
     }));
     if !success {
-      // if the read failed, set chunk_docs to 0 so that it does not
-      // contain any docs anymore and is not reused. This should help
-      // get consistent errors when trying to get several
-      // documents which are in the same corrupted block since it will
-      // force the header to be decoded again
+      // Invalidate the whole chunk on failure. A later request for another
+      // document in the same corrupt chunk must decode its header again
+      // so it reports the error instead of reusing partially read state.
       self.chunk_docs = 0;
     }
     unwrap_caught_result!(result)
@@ -700,16 +699,16 @@ where
         &mut self.num_stored_fields,
         0,
       )?;
-      // The stream encodes the length of each document and we decode
-      // it into a list of monotonically increasing offsets
+      // Prefix sums turn stored lengths into nondecreasing offsets.
+      // A document with no stored fields shares its start and end offset.
       StoredFieldsInts::read_ints(&mut self.fields_stream, chunk_docs, &mut self.offsets, 1)?;
 
       let offsets = &mut self.offsets[..chunk_docs + 1];
       for i in 0..chunk_docs {
         offsets[i + 1] += offsets[i];
       }
-      // Additional validation: only the empty document has a serialized
-      // length of 0
+      // Check four documents at a time. Zero serialized length and zero
+      // stored fields must agree in every lane.
       let num_stored_fields = &self.num_stored_fields[..chunk_docs];
       let starts = offsets[..chunk_docs].as_chunks::<4>().0;
       let ends = offsets[1..].as_chunks::<4>().0;
@@ -723,7 +722,8 @@ where
         }
         checked += 4;
       }
-      // Report the first invalid document using the original scalar check.
+      // Recheck the first failing group and any tail one document at a
+      // time, preserving the first corrupt document in the error.
       for i in checked..chunk_docs {
         let len = offsets[i + 1] - offsets[i];
         let stored_fields = num_stored_fields[i];
@@ -741,7 +741,8 @@ where
     if self.merging {
       let total_length = self.offsets[chunk_docs].try_convert()?;
       std::mem::swap(&mut self.bytes.bytes, &mut self.spare2.bytes);
-      // decompress eagerly
+      // A merge consumes documents in order. Decompress the entire chunk
+      // once so successive documents can borrow ranges of the same buffer.
       if self.sliced {
         self.spare2.offset = 0;
         self.spare2.length = 0;
@@ -1027,14 +1028,14 @@ where
 {
   let b = input.read_byte()? as i32;
   if b == 0xFF {
-    // negative value
+    // The 0xFF marker precedes all 32 bits, including the sign of negative zero.
     let bits = input.read_int()? as u32;
     Ok(f32::from_bits(bits))
   } else if (b & 0x80) != 0 {
-    // small integer [-1..125]
+    // Codes 0x80 through 0xFE represent integers from -1 through 125.
     Ok(((b & 0x7F) - 1) as f32)
   } else {
-    // positive float
+    // The first byte holds the high eight bits of the f32, including a clear sign bit.
     let high = b << 24;
     let mid = (input.read_short()? as u16 as i32) << 8;
     let low = input.read_byte()? as i32;
@@ -1050,18 +1051,18 @@ where
 {
   let b = input.read_byte()? as i32;
   if b == 0xFF {
-    // negative value (full i64 bits)
+    // The 0xFF marker precedes all 64 bits of the double.
     let bits = input.read_long()? as u64;
     Ok(f64::from_bits(bits))
   } else if b == 0xFE {
-    // float encoded as f32
+    // Widen the exactly representable f32, preserving signed zero.
     let bits = input.read_int()? as u32;
     Ok(f32::from_bits(bits) as f64)
   } else if (b & 0x80) != 0 {
-    // small integer [-1..124]
+    // Codes 0x80 through 0xFD represent integers from -1 through 124.
     Ok(((b & 0x7F) - 1) as f64)
   } else {
-    // positive double
+    // Reassemble the high byte, the next 32 bits, the next 16 bits and the low byte.
     let high = (b as u64) << 56;
     let mid1 = (input.read_int()? as u32 as u64) << 24;
     let mid2 = (input.read_short()? as u16 as u64) << 8;
@@ -1070,8 +1071,10 @@ where
     Ok(f64::from_bits(bits))
   }
 }
-/// Reads a long in a variable-length format. Reads between one and nine
-/// bytes. Small values typically take fewer bytes.
+/// Reads a scaled, zigzag-encoded `i64` in one to ten bytes. The header
+/// contains the low five encoded bits. If bit 5 is set, a variable-length
+/// integer supplies up to 59 more bits. Decode the sign before applying
+/// the scale selected by the two high bits.
 pub fn read_tlong<DI>(input: &mut DI) -> Result<i64>
 where
   DI: DataInput,

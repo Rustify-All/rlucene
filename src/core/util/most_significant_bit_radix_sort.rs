@@ -210,15 +210,9 @@ where
       *end_offset = accum;
     }
   }
-  /// Reorder based on start/end offsets for each bucket. When this method
-  /// returns, `start_offsets` and `end_offsets` are equal.
-  ///
-  /// # Parameters
-  /// - `from`: The starting index (inclusive).
-  /// - `to`: The ending index (exclusive).
-  /// - `start_offsets`: Start offsets per bucket.
-  /// - `end_offsets`: End offsets per bucket.
-  /// - `k`: The current position offset.
+  /// Partitions `from..to` by byte `k`. The histogram at recursion level `l`
+  /// contains bucket starts. On completion those offsets have advanced to the
+  /// corresponding exclusive ends in `self.end_offsets`.
   fn reorder(&mut self, from: usize, to: usize, l: usize, k: usize) -> Result<()> {
     self
       .delegate
@@ -395,21 +389,15 @@ where
 impl<T> IntroSorter for MSBRadixIntroSorterImpl<'_, T> where T: MSBRadixSorterBase {}
 
 pub trait MSBRadixSorterBase: Sorter {
-  /// Returns the k-th byte of the entry at the given index `i`, or `-1` if
-  /// its length is less than or equal to `k`.
-  ///
-  /// # Parameters
-  /// - `i`: The index of the entry, which must be between `0` (inclusive) and
-  ///   `max_length` (exclusive).
-  /// - `k`: The position of the byte to retrieve within the entry.
-  ///
-  /// # Returns
-  /// The k-th byte of the entry at index `i` as an `i32`, or `-1` if the
-  /// entry's length is less than or equal to `k`.
+  /// Returns byte `k` of the entry at index `i` as an unsigned value, or `-1`
+  /// when the entry has at most `k` bytes. The sorter's maximum key length
+  /// limits the byte position `k`. Implementations that use
+  /// the default bucket lookup must provide this operation.
   fn byte_at(&mut self, _i: usize, _k: usize) -> Result<i32> {
     Err(LuceneError::not_implemented(""))
   }
 
+  /// Falls back to comparison sorting after the first `k` bytes shared by the keys.
   fn get_fallback_sorter(&mut self, k: usize, length: usize) -> impl Sorter
   where
     Self: Sized,
@@ -422,15 +410,10 @@ pub trait MSBRadixSorterBase: Sorter {
     }
   }
 
-  /// Reorder based on start/end offsets for each bucket. When this method
-  /// returns, `start_offsets` and `end_offsets` are equal.
-  ///
-  /// # Parameters
-  /// - `from`: The starting index (inclusive).
-  /// - `to`: The ending index (exclusive).
-  /// - `start_offsets`: Start offsets per bucket.
-  /// - `end_offsets`: End offsets per bucket.
-  /// - `k`: The current position offset.
+  /// Reorders the entries in place by byte `k`. Bucket offsets are relative to
+  /// `from` and the last exclusive end corresponds to the end of the range.
+  /// Each swap advances the destination bucket's start. When all buckets are
+  /// full, `start_offsets` equals `end_offsets`.
   fn reorder(
     &mut self,
     from: usize,

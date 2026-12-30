@@ -57,7 +57,8 @@ pub trait KnnVectorsWriter<O>: Accountable + Closeable
 where
   O: IndexOutput,
 {
-  /// Adds a new field for indexing.
+  /// Registers a vector field and returns the writer index used when
+  /// adding its values. The default returns an unsupported-operation error.
   fn add_field<D1, D2>(
     &mut self,
     _write_state: &SegmentWriteState<D1>,
@@ -70,7 +71,8 @@ where
     Err(LuceneError::unsupported_operation(""))
   }
 
-  /// Flushes all buffered data on disk.
+  /// Flushes buffered vectors for `max_doc` documents, applying the optional
+  /// document sort map. The default returns an unsupported-operation error.
   fn flush<DM>(&mut self, _max_doc: i32, _sort_map: Option<&DM>) -> Result<()>
   where
     DM: DocMap,
@@ -128,15 +130,19 @@ where
     Ok(())
   }
 
-  /// Called once after the last field and before closing the writer.
+  /// Finalizes the output after the last field and before close. Writers
+  /// must implement this operation to support the default merge path.
   fn finish(&mut self) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  /// Merges vectors for every field and returns the merged segment's document count.
-  /// The default implementation checks each input reader and delegates vector
-  /// fields to [`Self::merge_one_field`]. The merged iterators combine segment
-  /// values in document order and skip deleted documents.
+  /// Checks the integrity of each available reader, then calls
+  /// [`Self::merge_one_field`] for each vector field in the merged segment.
+  /// The merged iterators skip deletions and emit values in document order.
+  ///
+  /// After all fields succeed, call [`Self::finish_merge`] on the inputs,
+  /// then [`Self::finish`] on the writer. Return the target segment's
+  /// document count, including documents without vectors.
   fn merge<D1, D2, CR>(
     &mut self,
     merge_state: &MergeState<'_, D1, CR>,
@@ -174,6 +180,8 @@ where
     self.finish()?;
     merge_state.segment_info.max_doc()
   }
+  /// Calls the merge completion hook on each present source reader in
+  /// order. The first error stops the loop.
   fn finish_merge<D, CR>(&self, merge_state: &MergeState<'_, D, CR>) -> Result<()>
   where
     CR: CodecReader,

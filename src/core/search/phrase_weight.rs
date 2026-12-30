@@ -130,7 +130,7 @@ where
   }
 
   fn get_sub_matches(&mut self) -> Result<Option<Self::SubMatches<'_>>> {
-    // Phrases are treated as leaves.
+    // Expose this phrase as one match without individual term submatches.
     Ok(None)
   }
 
@@ -139,7 +139,9 @@ where
   }
 }
 
-/// Weight used to score and explain phrase matches.
+/// Uses term statistics to score a phrase and a per-leaf matcher to locate
+/// occurrences. Explanations sum the occurrence weights before applying the
+/// similarity with the document norm, defaulting to a norm of one.
 pub struct PhraseWeight<
   S,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,

@@ -21,10 +21,9 @@ use crate::core::index::filtered_terms_enum::{
 use crate::core::index::terms_enum::TermsEnum;
 use crate::core::util::error::lucene_error::Result;
 use std::borrow::Cow;
-/// [`FilteredTermsEnum`] implementation for enumerating a single term.
-///
-/// For example, this can be used by [`MultiTermQuery`](crate::core::search::multi_term_query::MultiTermQuery)s that need only visit one term, but
-/// want to preserve [`MultiTermQuery`](crate::core::search::multi_term_query::MultiTermQuery) semantics such as [`MultiTermQuery`](crate::core::search::multi_term_query::MultiTermQuery).
+/// A [`FilteredTermsEnum`] that yields at most one term. A
+/// [`MultiTermQuery`](crate::core::search::multi_term_query::MultiTermQuery) can use
+/// this when its pattern reduces to one term while keeping the usual rewrite path.
 pub struct SingleTermsEnum {
   single_ref: BytesRef<Vec<u8>>,
 }

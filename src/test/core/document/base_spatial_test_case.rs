@@ -57,7 +57,7 @@ use std::collections::HashSet;
 use std::fmt::Debug;
 use std::sync::Arc;
 
-/// Name of the [`LatLonShape`](crate::core::document::lat_lon_shape::LatLonShape) indexed field.
+/// The field name shared by the spatial fixtures and their queries.
 pub(crate) const FIELD_NAME: &str = "shape";
 
 pub(super) const QUERY_RELATIONS: [QueryRelation; 4] = [
@@ -73,7 +73,9 @@ pub(super) const POINT_LINE_RELATIONS: [QueryRelation; 3] = [
   QueryRelation::Contains,
 ];
 
-/// Base test support for spherical and cartesian geometry indexing and search functionality.
+/// Shared indexing and query checks for geographic and Cartesian data.
+/// Each fixture supplies its field representation, query builders, coordinate
+/// encoder and reference predicates.
 pub trait BaseSpatialTestCase {
   type Shape: Clone + Debug;
   type Line: Clone + Debug;
@@ -85,7 +87,7 @@ pub trait BaseSpatialTestCase {
   type Encoder: Encoder;
   type Validator: Validator<Shape = Self::Shape, Encoder = Self::Encoder>;
 
-  // A particularly tricky adversary for BKD tree:
+  // Repeated coordinates give a BKD tree few distinct values to split on.
   fn test_same_shape_many_times<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -103,7 +105,7 @@ pub trait BaseSpatialTestCase {
     self.verify(random, &shapes)
   }
 
-  // Force low cardinality leaves
+  // Draw with replacement from 2 to 20 generated shapes to exercise low cardinality.
   fn test_low_cardinality_shape_many_times<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -130,7 +132,7 @@ pub trait BaseSpatialTestCase {
   where
     R: Rng + ?Sized,
   {
-    // Make sure single-leaf-node case is OK:
+    // Use a small input to exercise the single-leaf case when the shapes fit.
     self.do_test_random(random, 10)
   }
 
@@ -172,7 +174,7 @@ pub trait BaseSpatialTestCase {
           println!("  id={id} is missing");
         }
       } else {
-        // Create a new shape.
+        // Generate a shape unless the draw selected a missing value (one chance in 21).
         shapes.push(Some(self.next_shape(random)?));
       }
     }
@@ -188,11 +190,11 @@ pub trait BaseSpatialTestCase {
   #[allow(dead_code)]
   fn get_encoder(&self) -> Self::Encoder;
 
-  /// Creates the array of [`Triangle`](crate::core::document::shape_field::Triangle) values used
-  /// to index the shape.
+  /// Builds the fields for one shape. Depending on the fixture, these can
+  /// be point fields, tessellated triangle fields or a doc values representation.
   fn create_indexable_fields(&self, field: &str, shape: &Self::Shape) -> Result<Vec<Fields>>;
 
-  /// Adds a shape to a provided document.
+  /// Adds all the fields representing one shape to the document.
   fn add_shape_to_doc(&self, field: &str, doc: &mut Document, shape: &Self::Shape) -> Result<()> {
     for field in self.create_indexable_fields(field, shape)? {
       doc.add(field);
@@ -200,7 +202,7 @@ pub trait BaseSpatialTestCase {
     Ok(())
   }
 
-  /// Returns a semi-random line used for queries.
+  /// Generates a line in the coordinate system used by this fixture.
   fn next_line<R>(&self, random: &mut R) -> Result<Self::Line>
   where
     R: Rng + ?Sized;
@@ -235,9 +237,8 @@ pub trait BaseSpatialTestCase {
     &QUERY_RELATIONS
   }
 
-  /// Returns a semi-random line used for queries.
-  ///
-  /// The `shapes` parameter may be used to ensure some queries intersect indexed shapes.
+  /// Generates an independent line by default. Fixtures can use the supplied
+  /// shapes to select lines that intersect some of the indexed data.
   fn random_query_line<R>(
     &self,
     random: &mut R,
@@ -263,7 +264,7 @@ pub trait BaseSpatialTestCase {
     self.next_circle(random)
   }
 
-  /// Factory method to create a new bounding box query.
+  /// Builds a query for a rectangle from its x and y bounds using the requested relation.
   fn new_rect_query(
     &self,
     field: &str,
@@ -274,7 +275,7 @@ pub trait BaseSpatialTestCase {
     max_y: f64,
   ) -> Result<Query>;
 
-  /// Factory method to create a new line query.
+  /// Builds a query for one or more lines using the requested relation.
   fn new_line_query(
     &self,
     field: &str,
@@ -282,7 +283,7 @@ pub trait BaseSpatialTestCase {
     lines: Vec<Self::Line>,
   ) -> Result<Query>;
 
-  /// Factory method to create a new polygon query.
+  /// Builds a query for one or more polygons using the requested relation.
   fn new_polygon_query(
     &self,
     field: &str,
@@ -290,7 +291,7 @@ pub trait BaseSpatialTestCase {
     polygons: Vec<Self::Polygon>,
   ) -> Result<Query>;
 
-  /// Factory method to create a new point query.
+  /// Builds a query for one or more points using the requested relation.
   fn new_points_query(
     &self,
     field: &str,
@@ -298,7 +299,7 @@ pub trait BaseSpatialTestCase {
     points: Vec<Self::Point>,
   ) -> Result<Query>;
 
-  /// Factory method to create a new distance query.
+  /// Builds a query for a circle using the requested relation.
   fn new_distance_query(
     &self,
     field: &str,
@@ -369,6 +370,8 @@ pub trait BaseSpatialTestCase {
   where
     R: Rng + ?Sized,
   {
+    // Store the input index as a term for deletion and as a numeric value
+    // for looking up the original shape after merges renumber documents.
     let mut deleted = HashSet::new();
     for (id, shape) in shapes.iter().enumerate() {
       let mut doc = Document::new();
@@ -425,7 +428,7 @@ pub trait BaseSpatialTestCase {
     self.verify_random_distance_queries(random, reader, shapes, &mut validator)
   }
 
-  /// Tests random generated bounding boxes.
+  /// Checks random rectangles using the relations supported by this fixture.
   fn verify_random_bbox_queries<R, IR>(
     &self,
     random: &mut R,
@@ -453,7 +456,7 @@ pub trait BaseSpatialTestCase {
         );
       }
 
-      // BBox
+      // Pick the relation from the subset supported by this fixture.
       let rect = self.random_query_box(random)?;
       let relations = self.get_supported_query_relations();
       let query_relation = relations[random.random_range(0..relations.len())];
@@ -488,8 +491,8 @@ pub trait BaseSpatialTestCase {
           false
         } else if let Some(shape) = &shapes[id] {
           if query_relation == QueryRelation::Contains && self.rect_crosses_dateline(&rect) {
-            // For contains we need to call the validator for each section.
-            // It is only expected if both sides are contained.
+            // A shape contains a box crossing the date line only if it contains
+            // both parts. Split at ±180° and stop if the first part fails.
             let left = self.to_rectangle_2d(min_x, GeoUtils::MAX_LON_INCL, min_y, max_y)?;
             let right = self.to_rectangle_2d(GeoUtils::MIN_LON_INCL, max_x, min_y, max_y)?;
             validator.set_relation(query_relation);
@@ -529,7 +532,7 @@ pub trait BaseSpatialTestCase {
     Ok(())
   }
 
-  /// Tests random generated lines.
+  /// Checks random lines with Intersects, Disjoint or Contains.
   fn verify_random_line_queries<R, IR>(
     &self,
     random: &mut R,
@@ -557,6 +560,7 @@ pub trait BaseSpatialTestCase {
         );
       }
 
+      // Use the same line for the reference predicate and the index query.
       let query_line = self.random_query_line(random, shapes)?;
       let query_line_2d = self.to_line_2d(vec![query_line.clone()])?;
       let query_relation = POINT_LINE_RELATIONS[random.random_range(0..POINT_LINE_RELATIONS.len())];
@@ -606,7 +610,7 @@ pub trait BaseSpatialTestCase {
     Ok(())
   }
 
-  /// Tests random generated polygons.
+  /// Checks random polygons against the original shapes.
   fn verify_random_polygon_queries<R, IR>(
     &self,
     random: &mut R,
@@ -634,6 +638,7 @@ pub trait BaseSpatialTestCase {
         );
       }
 
+      // Build the reference geometry and the query from the same polygon.
       let query_polygon = self.random_query_polygon(random)?;
       let query_polygon_2d = self.to_polygon_2d(vec![query_polygon.clone()])?;
       let query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
@@ -684,7 +689,7 @@ pub trait BaseSpatialTestCase {
     Ok(())
   }
 
-  /// Tests random generated point queries.
+  /// Checks random points, restricting Contains to a single point.
   fn verify_random_point_queries<R, IR>(
     &self,
     random: &mut R,
@@ -714,6 +719,7 @@ pub trait BaseSpatialTestCase {
 
       let query_points = self.next_points(random)?;
       let query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
+      // For Contains, restrict both sides to the first point. Otherwise keep the full set.
       let (query_points_2d, query) = if query_relation == QueryRelation::Contains {
         (
           self.to_point_2d(vec![query_points[0].clone()])?,
@@ -770,7 +776,7 @@ pub trait BaseSpatialTestCase {
     Ok(())
   }
 
-  /// Tests random generated circles.
+  /// Checks random circles with the fixture’s distance query.
   fn verify_random_distance_queries<R, IR>(
     &self,
     random: &mut R,
@@ -798,6 +804,7 @@ pub trait BaseSpatialTestCase {
         );
       }
 
+      // Compare the distance query with the corresponding circular region.
       let query_circle = self.random_query_circle(random)?;
       let query_circle_2d = self.to_circle_2d(query_circle.clone())?;
       let query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
@@ -897,7 +904,9 @@ pub trait Encoder {
   fn quantize_y_ceil(&self, raw: f64) -> f64;
 }
 
-/// Validator used to test query results against ground truth.
+/// Computes expected matches from the source shapes for comparison with the
+/// index. The field-based helpers decode quantized points, edges and triangles
+/// before applying the query geometry's predicates.
 pub trait Validator {
   type Shape;
   type Encoder: Encoder;

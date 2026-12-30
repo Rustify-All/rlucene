@@ -92,8 +92,8 @@ impl Accountable for BinaryDocValuesFieldUpdates {
 impl DocValuesFieldUpdatesBase for BinaryDocValuesFieldUpdates {
   fn finish(&mut self) {
     let mut values = std::mem::take(self.values.bytes_mut());
-    // Iterator buffers previously contained exactly the active bytes. Truncate
-    // once without shrinking the allocation, instead of copying per iterator.
+    // Retain only the active bytes without shrinking the allocation. All iterators
+    // can share this buffer instead of copying the bytes on each creation.
     values.bytes.truncate(values.length);
     // Publish the finished byte buffer with the ranges. Iterators retain this
     // owner and keep independent offsets and lengths.
@@ -179,8 +179,8 @@ impl DocValuesFieldUpdatesBase for BinaryDocValuesFieldUpdates {
   }
 }
 
-/// # Note
-/// To implement Default, we wrap the mutable reference fields here with Option.
+/// Shares the finished offsets, lengths and bytes through an `Arc`. Each iterator
+/// keeps its own current range and borrows the corresponding bytes on demand.
 pub struct AbstractIteratorBinary {
   ranges: Arc<BinaryDocValuesRanges>,
   offset: usize,

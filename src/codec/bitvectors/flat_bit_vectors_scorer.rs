@@ -32,7 +32,9 @@ use crate::core::util::vector_util::VECTOR_UTIL;
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 
-/// A bit vector scorer for scoring byte vectors.
+/// Scores packed byte vectors by the fraction of bits that agree. The
+/// scorer counts differing bits with XOR, regardless of the supplied
+/// similarity function. Floating-point vectors are unsupported.
 #[derive(Clone, Debug, Default)]
 pub struct FlatBitVectorsScorer;
 

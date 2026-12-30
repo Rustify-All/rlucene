@@ -996,6 +996,7 @@ where
   }
   Ok(())
 }
+/// Builds a term query for the given field and text.
 fn tq(field: &str, term: &str) -> TermQuery {
   TermQuery::new(Term::from_text(field, term))
 }

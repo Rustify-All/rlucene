@@ -78,7 +78,8 @@ fn test_multi_polygon() -> Result<()> {
     Relation::CellCrossesQuery,
     polygon.relate(-60.0, 60.0, -60.0, 60.0)?
   );
-  // Cross the mainland boundary, the hole boundary, and the island boundary in turn.
+  // The first two boxes straddle the outer and hole boundaries. The last
+  // touches the island at (5, 5). All three are classified as crossing.
   assert_eq!(
     Relation::CellCrossesQuery,
     polygon.relate(49.0, 51.0, 49.0, 51.0)?
@@ -102,7 +103,8 @@ fn test_pac_man() -> Result<()> {
   ];
   let py = vec![0.0, 5.0, 9.0, 10.0, 9.0, 0.0, -9.0, -10.0, -9.0, -5.0, 0.0];
 
-  // The candidate cell crosses the polygon boundary.
+  // The arguments to relate put x in [−1, 1] and y in [2, 11]. This cell
+  // crosses the top of the polygon.
   let x_min = 2.0;
   let x_max = 11.0;
   let y_min = -1.0;
@@ -208,8 +210,8 @@ fn test_contains_random() -> Result<()> {
   }
   Ok(())
 }
-/// Generate boxes near each polygon vertex to exercise boundary cases.
-/// If a box lies inside the polygon, so must the points sampled in it.
+/// Sample ten boxes near each random polygon. For boxes classified as
+/// entirely inside, check nearby points that fall within the box.
 #[test]
 fn test_contains_edge_cases() -> Result<()> {
   let mut random = random();
@@ -312,8 +314,8 @@ fn test_intersect_random() -> Result<()> {
   }
   Ok(())
 }
-/// Generate boxes near each polygon vertex to exercise boundary cases.
-/// If a box misses the polygon, every point sampled in it must also miss.
+/// Sample ten boxes near each random polygon. A definite miss means that
+/// no point in the box may be contained in the polygon.
 #[test]
 fn test_intersect_edge_cases() -> Result<()> {
   let mut random = random();
@@ -370,31 +372,32 @@ fn test_edge_insideness() -> Result<()> {
     vec![-2.0, 2.0, 2.0, -2.0, -2.0],
     vec![],
   )?)?;
-  // Include all four corners, from bottom left to top right.
+  // All four corners of the closed square are included.
   assert!(poly.contains(-2.0, -2.0));
   assert!(poly.contains(2.0, -2.0));
   assert!(poly.contains(-2.0, 2.0));
   assert!(poly.contains(2.0, 2.0));
-  // Include points along the bottom edge.
+  // Check three interior points on the bottom edge.
   assert!(poly.contains(-1.0, -2.0));
   assert!(poly.contains(0.0, -2.0));
   assert!(poly.contains(1.0, -2.0));
-  // Top edge.
+  // Check the same x coordinates on the top edge.
   assert!(poly.contains(-1.0, 2.0));
   assert!(poly.contains(0.0, 2.0));
   assert!(poly.contains(1.0, 2.0));
-  // Right edge.
+  // Check three interior points on the right edge.
   assert!(poly.contains(2.0, -1.0));
   assert!(poly.contains(2.0, 0.0));
   assert!(poly.contains(2.0, 1.0));
-  // Left edge.
+  // Check the same y coordinates on the left edge.
   assert!(poly.contains(-2.0, -1.0));
   assert!(poly.contains(-2.0, 0.0));
   assert!(poly.contains(-2.0, 1.0));
   Ok(())
 }
 
-/// Checks intersection when the query and polygon share an edge.
+/// Checks containment and intersection for degenerate triangles on the
+/// diagonal of a square, including segments that extend past its corners.
 #[test]
 fn test_intersects_same_edge() -> Result<()> {
   let poly = create_from_polygon(&Polygon::new(
@@ -421,7 +424,8 @@ fn test_intersects_same_edge() -> Result<()> {
   assert!(poly.intersects_triangle_values(-1.0, -1.0, 3.0, 3.0, 1.0, 1.0));
   assert!(poly.intersects_triangle_values(-2.0, -2.0, 3.0, 3.0, 2.0, 2.0));
 
-  // Repeat with the remaining vertex beyond the opposite corner.
+  // Extend past the upper-right corner, starting either outside the
+  // opposite corner or exactly on it.
   assert!(!poly.contains_triangle_values(-4.0, -4.0, 7.0, 7.0, 4.0, 4.0));
   assert!(!poly.contains_triangle_values(-2.0, -2.0, 7.0, 7.0, 4.0, 4.0));
   assert!(poly.intersects_triangle_values(-4.0, -4.0, 7.0, 7.0, 4.0, 4.0));
@@ -442,7 +446,9 @@ fn test_contains_against_original() -> Result<()> {
     }
     let impl_ = create_from_polygon(&polygon)?;
 
-    // Compare random latitude and longitude samples near the polygon.
+    // The reference takes latitude first and the component takes x first.
+    // These calls both use the sample’s first coordinate as x and its second
+    // as y, reversing the latitude/longitude sample’s usual axis assignment.
     for _ in 0..1000 {
       let point = GeoTestUtil::next_point_near_polygon(&mut random, &polygon)?;
       let latitude = point[0];
@@ -499,14 +505,15 @@ fn test_relate_triangle_edge_cases() -> Result<()> {
       GeoTestUtil::create_regular_polygon(0.0, 0.0, random_radius as f64, num_vertices)?;
     let impl_ = create_from_polygon(&polygon)?;
 
-    // Tessellate the polygon using its center and adjacent vertices.
+    // Form triangles from the center and consecutive vertices, stopping
+    // before the closing edge. Each triangle must intersect the polygon.
     for j in 1..num_vertices {
       let a = [0.0, 0.0];
       let b = [polygon.get_poly_lat(j - 1), polygon.get_poly_lon(j - 1)];
       let c = if random.random_bool(0.5) {
         [polygon.get_poly_lat(j), polygon.get_poly_lon(j)]
       } else {
-        // Occasionally collapse the triangle to a line by repeating the center.
+        // Half the time, repeat the center to test a degenerate triangle.
         [a[0], a[1]]
       };
       assert!(impl_.intersects_triangle_values(a[0], a[1], b[0], b[1], c[0], c[1]));

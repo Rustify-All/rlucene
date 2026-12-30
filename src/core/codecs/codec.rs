@@ -83,34 +83,34 @@ pub trait Codec: Display {
   type CompoundFormat: CompoundFormat;
   type PointsFormat: PointsFormat;
   type KnnVectorsFormat: KnnVectorsFormat;
-  /// Encodes/decodes postings
+  /// Returns the format for term dictionaries and postings.
   fn postings_format(&self) -> Self::PostingsFormat;
-  /// Encodes/decodes docvalues
+  /// Returns the format for per-document values.
   fn doc_values_format(&self) -> Self::DocValuesFormat;
-  /// Encodes/decodes stored fields
+  /// Returns the format for stored fields.
   fn stored_fields_format(&self) -> Self::StoredFieldsFormat;
-  /// Encodes/decodes term vectors
+  /// Returns the format for term vectors.
   fn term_vectors_format(&self) -> Self::TermVectorsFormat;
 
-  /// Encodes/decodes field infos file
+  /// Returns the format for field metadata.
   fn field_infos_format(&self) -> Self::FieldInfosFormat;
 
-  /// Encodes/decodes segment info file
+  /// Returns the format for segment metadata.
   fn segment_info_format(&self) -> Self::SegmentInfoFormat;
 
   /// Encodes and decodes per-document normalization values.
   fn norms_format(&self) -> Self::NormsFormat;
 
-  /// Encodes/decodes live docs
+  /// Returns the format for live-document bits.
   fn live_docs_format(&self) -> Self::LiveDocsFormat;
 
-  /// Encodes/decodes compound files
+  /// Returns the format for compound files.
   fn compound_format(&self) -> Self::CompoundFormat;
 
-  /// Encodes/decodes points index
+  /// Returns the format for point values and their index.
   fn points_format(&self) -> Self::PointsFormat;
 
-  /// Encodes/decodes numeric vector fields
+  /// Returns the format for byte and floating-point vector fields.
   fn knn_vectors_format(&self) -> Result<Self::KnnVectorsFormat>;
 
   /// Returns the codec name written into the index.
@@ -154,6 +154,8 @@ impl Codecs {
 }
 
 #[cfg(not(test))]
+// Initialize the built-in codec on first use. Production configurations
+// share this default, and each lookup clones the current selection.
 static DEFAULT_CODEC: LazyLock<RwLock<Codecs>> = LazyLock::new(|| {
   RwLock::new(expect_invariant!(
     Codecs::new(),
@@ -814,8 +816,9 @@ where
   }
 }
 
-/// Looks up a codec by its stored name. Returns an `IllegalArgument` error
-/// if the name is unknown in this build.
+/// Resolves a stored codec name using the codecs compiled into this build.
+/// Production accepts `Lucene101`. Unit tests also recognize their test
+/// codecs. An unknown name returns an `IllegalArgument` error.
 pub fn for_name(name: &str) -> Result<Codecs> {
   match name {
     "Lucene101" => Codecs::new(),

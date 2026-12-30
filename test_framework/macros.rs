@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Returns success immediately for a test case that has no applicable Rust operation.
 #[macro_export]
 macro_rules! test_not_required_in_rust_lucene {
   () => {

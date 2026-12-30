@@ -90,6 +90,7 @@ pub trait TermVectorsWriter: Accountable + Closeable {
   /// vector fields, passing zero in that case.
   fn start_document(&mut self, num_vector_fields: i32) -> Result<()>;
 
+  /// Ends the document after writing all its vector fields. The default implementation does nothing.
   fn finish_document(&mut self) -> Result<()> {
     Ok(())
   }
@@ -104,6 +105,7 @@ pub trait TermVectorsWriter: Accountable + Closeable {
     payloads: bool,
   ) -> Result<()>;
 
+  /// Ends the field after writing all its terms. The default implementation does nothing.
   fn finish_field(&mut self) -> Result<()> {
     Ok(())
   }
@@ -112,6 +114,7 @@ pub trait TermVectorsWriter: Accountable + Closeable {
   /// enabled, call [`Self::add_position`] once per occurrence, `freq` times.
   fn start_term(&mut self, term: &BytesRef<&[u8]>, freq: i32) -> Result<()>;
 
+  /// Ends the term after writing all its occurrences. The default implementation does nothing.
   fn finish_term(&mut self) -> Result<()> {
     Ok(())
   }
@@ -130,14 +133,10 @@ pub trait TermVectorsWriter: Accountable + Closeable {
   /// [`Self::start_document`] to catch lost documents (LUCENE-1282).
   fn finish(&mut self, num_docs: i32) -> Result<()>;
 
-  /// Called by [`IndexWriter`](crate::core::index::index_writer::IndexWriter) when writing new segments.
-  ///
-  /// This is an expert API that allows the codec to consume positions and
-  /// offsets directly from the indexer.
-  ///
-  /// The default implementation calls [`Self::add_position`]. A codec can
-  /// supply its own implementation to write all positions first and then
-  /// all offsets. This internal API may change or be removed.
+  /// Consumes the indexer's position and offset streams for a new segment.
+  /// The default decodes each occurrence and calls [`Self::add_position`].
+  /// A codec may process the streams separately, for example to write all
+  /// positions before all offsets. This internal API may change or be removed.
   fn add_prox<DI, DI2>(
     &mut self,
     num_prox: usize,
@@ -150,12 +149,10 @@ pub trait TermVectorsWriter: Accountable + Closeable {
   {
     TermVectorsWriterDefaults::add_prox(self, num_prox, positions, offsets)
   }
-  /// Merges in the term vectors from the readers in `merge_state`. The default
-  /// implementation skips over deleted documents, and uses
-  /// [`Self::start_document`], [`Self::start_field`], [`Self::start_term`],
-  /// [`Self::add_position`], and [`Self::finish`], returning the number of
-  /// documents that were written. A codec can specialize merging, for example
-  /// by copying blocks of bytes directly.
+  /// Checks the available readers and writes the surviving documents in
+  /// merged order via [`Self::add_all_doc_vectors`]. Documents without vectors
+  /// still count. Passes the count to [`Self::finish`] and returns it. A codec
+  /// may specialize this operation to copy blocks of encoded data.
   fn merge<D, CR>(&mut self, merge_state: &mut MergeState<D, CR>) -> Result<i32>
   where
     CR: CodecReader,
@@ -164,7 +161,10 @@ pub trait TermVectorsWriter: Accountable + Closeable {
     TermVectorsWriterDefaults::merge(self, merge_state)
   }
 
-  /// Safe (but, slowish) default method to write every vector field in the document.
+  /// Writes the vector fields of one document, using the merged field metadata.
+  /// Without vectors, start and finish a document with zero fields. Otherwise
+  /// enumerate the terms of each field and replay each occurrence when the
+  /// field stores positions or offsets.
   fn add_all_doc_vectors<F, DM>(
     &mut self,
     vectors: Option<&F>,
@@ -182,8 +182,7 @@ pub trait TermVectorsWriter: Accountable + Closeable {
 
     let mut num_fields = vectors.size()?;
     if num_fields == -1 {
-      // Count manually when the field count is unknown. Could Fields::size
-      // eventually require an exact count?
+      // An unknown field count requires a separate pass before start_document.
       num_fields = 0;
       let mut it = vectors.iterator()?;
       while it.has_next()? {
@@ -223,7 +222,7 @@ pub trait TermVectorsWriter: Accountable + Closeable {
       }
 
       let Some(terms) = vectors.terms(field_name)? else {
-        // Fields iterator should not lie
+        // A listed field should have terms. Skip it if the reader supplies none.
         continue;
       };
 
@@ -320,6 +319,7 @@ impl TermVectorsWriterDefaults {
       let bytes;
       let this_payload = if let Some(pos_input) = positions.as_mut() {
         let code = pos_input.read_vint()?;
+        // The high bits hold the position delta. A missing stream uses -1 instead.
         position += (code as u32 >> 1) as i32;
 
         if code & 1 != 0 {
@@ -343,6 +343,7 @@ impl TermVectorsWriterDefaults {
       };
 
       let (start_offset, end_offset) = if let Some(off_input) = offsets.as_mut() {
+        // The start is relative to the previous end. The second value is the length.
         let start = last_offset + off_input.read_vint()?;
         let end = start + off_input.read_vint()?;
         last_offset = end;
@@ -380,8 +381,9 @@ impl TermVectorsWriterDefaults {
     while let Some(sub_index) = doc_id_merger.next()? {
       let sub = &doc_id_merger.get_subs()[sub_index].sub;
 
-      // NOTE: it's very important to first assign to vectors then pass it to
-      // `add_all_doc_vectors`. See LUCENE-1282.
+      // Fetch the vectors before starting the output document (LUCENE-1282).
+      // A read error aborts the merge. A missing reader or missing vectors
+      // still produces an empty entry so later document IDs stay aligned.
       let vectors = match merge_state.term_vectors_readers[sub.reader_index].as_mut() {
         Some(reader) => reader.get(sub.doc_id)?,
         None => None,

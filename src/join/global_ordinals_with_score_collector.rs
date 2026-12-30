@@ -124,7 +124,8 @@ impl CollectedOrds {
     false
   }
 
-  // Avg and NoScore override score. The scorer binds these flags once.
+  // The scorer selects these flags once. Unscored matches get a constant
+  // score of 1. Averaging divides the accumulated score by the source count.
   pub(crate) fn score<const AVG: bool, const NO_SCORE: bool>(&self, global_ordinal: i32) -> f32 {
     if NO_SCORE {
       return 1.0;

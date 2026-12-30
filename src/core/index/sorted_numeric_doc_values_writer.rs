@@ -168,7 +168,8 @@ impl<P: Borrow<PackedLongValues>, V: Borrow<LongValues>> SortedNumericDocValues
   }
 }
 
-/// Buffers up pending `[i64]` per doc, sorts, then flushes when segment flushes.
+/// Buffers and sorts the values of each document before appending them to the stream for
+/// segment flush. Equal values are retained.
 pub(crate) struct SortedNumericDocValuesWriter {
   values: SortedNumericValues,         // stream of all values
   counts: Option<SortedNumericCounts>, // count of values per doc
@@ -230,7 +231,7 @@ impl SortedNumericDocValuesWriter {
     self.update_bytes_used()?;
     Ok(())
   }
-  // finalize current_doc: this sorts the values in the current doc
+  // Sort just the active prefix for the current document and append it to the value stream.
   fn finish_current_doc(&mut self) -> Result<()> {
     if self.current_doc == -1 {
       return Ok(());
@@ -245,7 +246,8 @@ impl SortedNumericDocValuesWriter {
       };
       pending.add(value)?;
     }
-    // record the number of values for this doc
+    // A missing count stream implies one value per document with this field. Backfill
+    // those ones when the first document with multiple values is encountered.
     if let Some(counts) = self.counts.as_mut() {
       let SortedNumericCounts::Pending(counts) = counts else {
         return Err(LuceneError::illegal_state("Cannot be reused after build()"));
@@ -348,7 +350,8 @@ impl DocValuesWriter for SortedNumericDocValuesWriter {
     DM: DocMap,
     DC: DocValuesConsumer,
   {
-    // finish() normally provides the values before flush().
+    // Flush may run before finish. In that case append the last document before building
+    // the streams locally.
     if matches!(self.values, SortedNumericValues::Pending(_)) {
       self.finish_current_doc()?;
     }
@@ -806,7 +809,8 @@ impl LongValues {
     let mut offsets = vec![0; max_doc];
     let mut value_builder =
       PackedLongValues::packed_long_values_builder_default(acceptable_overhead_ratio)?;
-    // Reserve offset zero for documents without values.
+    // Offsets are one-based and point to a count followed by that document’s values.
+    // A zero offset marks a document without values.
     let mut offset_index = 1;
     let mut doc_id;
     loop {

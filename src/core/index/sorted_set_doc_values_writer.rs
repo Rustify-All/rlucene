@@ -296,8 +296,8 @@ impl SortedSetDocValues for SortedSetDocValuesWriterDocIdSetIterator {
   }
 }
 
-/// Buffers pending byte slices per document, sorts them by `i32` ordinal, then writes them during
-/// segment flush.
+/// Buffers interned term IDs and deduplicates them per document. At flush the buffered
+/// iterator maps IDs to dictionary ordinals and sorts each document’s ordinals again.
 pub(crate) struct SortedSetDocValuesWriter {
   hash: Option<DirectBytesRefHash>,
   frozen_hash: Option<Arc<DirectBytesRefHash>>,
@@ -383,7 +383,7 @@ impl SortedSetDocValuesWriter {
     self.add_one_value(value, pool)?;
     self.update_bytes_used()
   }
-  // finalize current_doc: this deduplicates the current term ids
+  // Sort insertion IDs to make duplicates adjacent before writing the document.
   fn finish_current_doc(&mut self) -> Result<()> {
     if self.current_doc == -1 {
       return Ok(());
@@ -394,7 +394,7 @@ impl SortedSetDocValuesWriter {
     let mut last_value = -1;
     let mut count = 0;
     for &term_id in &self.current_values {
-      // if it's not a duplicate
+      // Append each distinct term ID once.
       if term_id != last_value {
         let SortedSetOrdinals::Pending(pending) = &mut self.ords else {
           return Err(LuceneError::illegal_state("Cannot be reused after build()"));
@@ -404,7 +404,8 @@ impl SortedSetDocValuesWriter {
       }
       last_value = term_id;
     }
-    // record the number of unique term ids for this doc
+    // Omit counts while every document with this field has one distinct term. When the
+    // first multi-valued document arrives, backfill a one for each earlier document.
     if let Some(counts) = &mut self.counts {
       let SortedSetCounts::Pending(counts) = counts else {
         return Err(LuceneError::illegal_state("Cannot be reused after build()"));
@@ -433,9 +434,9 @@ impl SortedSetDocValuesWriter {
     if term_id < 0 {
       term_id = -term_id - 1;
     } else {
-      // reserve additional space for each unique value:
-      // 1. when indexing, when hash is 50% full, rehash() suddenly needs 2*size ints.
-      // 2. when flushing, we need 1 int per value (slot in the ord_map).
+      // Charge two i32 slots per new term to the writer’s RAM estimate. At half capacity
+      // rehashing allocates a table twice the previous size. At flush the term-to-ordinal
+      // map needs one slot per term. Could the per-field terms hash face the same peak?
       self
         .iw_bytes_used
         .add_and_get((2 * BitUtil::INT_BYTES) as i64);
@@ -978,7 +979,7 @@ where
   S: SortedSetDocValues,
 {
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    // Needed by `IndexSorter::StringSorter`.
+    // Index sorting probes the mapped document directly. Offset zero means missing.
     self.doc_id = target;
     self.init_count()?;
     Ok(self.ords.borrow().offsets[self.doc_id as usize] > 0)
@@ -1116,7 +1117,7 @@ impl DocOrds {
       doc_value_counts.set(new_doc_id, (ord_offset - start_offset) as i64)?;
 
       if start_offset != ord_offset {
-        // Record the start offset only for documents with ordinals.
+        // Offsets are one-based. Leave zero for documents with no ordinals.
         offsets[new_doc_id] = start_offset;
       }
     }

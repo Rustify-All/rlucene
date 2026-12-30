@@ -19,8 +19,11 @@ use crate::core::analysis::util::char_tokenizer::{CharTokenizer, CharTokenizerBa
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
 
-/// Splits text at whitespace. Each contiguous run of other characters forms
-/// a token. The separator set matches Lucene's `Character.isWhitespace` rule.
+/// Splits text at whitespace. Consecutive non-whitespace characters form
+/// tokens. Long runs are split after the first character that brings a
+/// token to or past the configured length in UTF-16 code units. A
+/// supplementary character can take it one unit past this threshold.
+/// The separator set matches Lucene's `Character.isWhitespace` rule.
 /// It includes the control characters U+001C through U+001F and excludes
 /// U+0085, non-breaking space (U+00A0), figure space (U+2007) and narrow
 /// non-breaking space (U+202F). These differences matter when comparing
@@ -39,7 +42,7 @@ impl WhitespaceTokenizer {
   ///
   /// # Arguments
   ///
-  /// * `max_token_len` — maximum token length the tokenizer will emit.
+  /// * `max_token_len` — token length threshold in UTF-16 code units.
   ///   Must be positive and at most [`MAX_TOKEN_LENGTH_LIMIT`](crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT)
   ///   (`1024 * 1024`).
   ///
@@ -54,7 +57,7 @@ impl WhitespaceTokenizer {
   /// # Arguments
   ///
   /// * `att` — the [`Attributes`] to use for this tokenizer.
-  /// * `max_token_len` — maximum token length the tokenizer will emit.
+  /// * `max_token_len` — token length threshold in UTF-16 code units.
   ///   Must be positive and at most [`MAX_TOKEN_LENGTH_LIMIT`](crate::core::analysis::standard::standard_tokenizer::MAX_TOKEN_LENGTH_LIMIT)
   ///   (`1024 * 1024`).
   ///

@@ -124,8 +124,8 @@ where
       state.field_infos.clone(),
       IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?,
     )?;
-    // Don't pull a merge instance, since merge instances optimize for
-    // sequential access while we consume stored fields in random order here.
+    // Read stored fields by original ID in the new document order. This can require
+    // random reads, whereas a merge instance is optimized for sequential access.
     let mut sort_writer =
       codec
         .stored_fields_format()
@@ -187,7 +187,8 @@ where
   }
 }
 
-/// A visitor that copies every field it sees in the provided [`StoredFieldsWriter`]
+/// Copies every visited field to the borrowed [`StoredFieldsWriter`], streaming binary values
+/// from the input when available.
 pub(crate) struct CopyVisitor<'a, S> {
   pub(crate) writer: &'a mut S,
 }

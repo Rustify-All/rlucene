@@ -75,8 +75,7 @@ pub trait BitSet: Bits + Accountable + BitSetExtensions {
   /// [`cardinality`](BitSet::cardinality).
   fn approximate_cardinality(&self) -> usize;
 
-  /// Returns the index of the last set bit before or on the index specified.
-  /// -1 is returned if there are no more set bits.
+  /// Returns the index of the last set bit at or before `index`, or `None` if there is none.
   fn prev_set_bit(&self, index: usize) -> Option<usize>;
 
   /// Returns the index of the first set bit starting at the index specified.

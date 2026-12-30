@@ -28,12 +28,12 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestTessellator;
 
-// Test line intersection.
+// Checks both crossing and separated segments.
 #[test]
 fn test_lines_intersect() -> Result<()> {
   let rect = GeoTestUtil::next_box_not_crossing_dateline(&mut random())?;
-  // simple case; test intersecting diagonals
-  // note: we don't quantize because the tessellator operates on non quantized vertices
+  // The diagonals of the non-wrapping rectangle intersect. Use the original
+  // coordinates because tessellation precedes index quantization.
   assert!(Tessellator::lines_intersect(
     rect.min_lon,
     rect.min_lat,
@@ -44,7 +44,7 @@ fn test_lines_intersect() -> Result<()> {
     rect.min_lon,
     rect.max_lat,
   ));
-  // test closest encoded value
+  // A vertical segment one degree west of the rectangle misses its top edge.
   assert!(!Tessellator::lines_intersect(
     rect.min_lon,
     rect.max_lat,
@@ -106,7 +106,7 @@ fn test_lucene_8454() -> Result<()> {
     r#"[168.0186121103674, -29.03714161109612], [168.163842, -29.03656], [168.1650939339767, -29.247683610268638], [168.164004, -29.036724], [168.309341, -29.036127], [168.3110870459225, -29.30068025473746], [168.311176, -29.30068], [168.312472, -29.567161], "#,
     r#"[168.31243194795024, -29.56716111631554], [168.31443, -29.812612], [168.31388505737894, -29.812615143334597], [168.315886, -30.077081], [168.169234, -30.077883], [168.16913368505345, -30.06147402418803], [168.169224, -30.077737], [168.022447, -30.078317], "#,
     r#"[168.02181920125142, -29.924959173336568], [168.0221, -30.078254], [167.875293, -30.078413], [167.8752929333776, -30.078235509309092]],"#,
-    // holes
+    // The remaining coordinate rings describe holes in the outer polygon.
     r#"[[167.43638852926597, -29.811913377451322], [167.43642819713568, -29.81191343893342], [167.43660948310222, -29.684470839430233], [167.43638852926597, -29.811913377451322]], "#,
     r#"[[167.2900169281376, -29.811700260790584], [167.29007609051774, -29.811700416752192], [167.29022481985885, -29.765019899914726], [167.2900169281376, -29.811700260790584]], "#,
     r#"[[167.72865676499967, -29.812149953736277], [167.7287401903084, -29.81214997654223], [167.72874, -29.812], [167.72893197342373, -29.81199982820994], [167.72851531939722, -29.568503012044204], [167.72851327553326, -29.568503011862287], [167.72865676499967, -29.812149953736277]], "#,
@@ -180,7 +180,9 @@ fn test_invalid_polygon_overlap() -> Result<()> {
     " (6.0391557 52.0929189, 6.0388667 52.0928373, 6.0387045 52.0928107, 6.038578 52.0927855, 6.0384897 52.0927195, 6.0384626 52.0927036, 6.0384412 52.0926911, 6.0382642 52.0926086, 6.0380309 52.092529, 6.0377877 52.0924683, 6.0377571 52.0924499, 6.0377263 52.0924189, 6.037857 52.0923747, 6.0383203 52.0923097, 6.0385012 52.0922528, 6.0385416 52.0922588, 6.0385632 52.0923458, 6.0386452 52.0924386, 6.0387875 52.0925001, 6.0391495 52.0926998, 6.0393437 52.0928496, 6.0393774 52.0928918, 6.0393715 52.092914, 6.0393239 52.0929308, 6.039246 52.0929349, 6.0391557 52.0929189),",
     " (6.0377263 52.0924189, 6.0377571 52.0924499, 6.0377877 52.0924683, 6.0380309 52.092529, 6.0382642 52.0926086, 6.0384412 52.0926911, 6.0384626 52.0927036, 6.0384897 52.0927195, 6.038578 52.0927855, 6.0387045 52.0928107, 6.0388667 52.0928373, 6.0391557 52.0929189, 6.039246 52.0929349, 6.0393239 52.0929308, 6.0393715 52.092914, 6.0393774 52.0928918, 6.0393437 52.0928496, 6.0391495 52.0926998, 6.0387875 52.0925001, 6.0386452 52.0924386, 6.0385632 52.0923458, 6.0385416 52.0922588, 6.0385012 52.0922528, 6.0383203 52.0923097, 6.037857 52.0923747, 6.0377263 52.0924189))",
   );
-  // holes are equal
+  // With intersection checks enabled, the overlapping rings produce an error
+  // at a specific vertex. Without those checks, tessellation still fails but
+  // reports only that the shape may be malformed.
   let Some(WKTShape::Polygon(polygon)) = SimpleWKTShapeParser::parse(wkt)? else {
     panic!("expected a Polygon");
   };
@@ -1165,6 +1167,7 @@ fn check_polygon_with_delta(polygon: &Polygon, delta: f64) -> Result<()> {
   Ok(())
 }
 
+/// Computes the absolute shoelace area of the outer ring and recursively subtracts the holes.
 fn area(p: &Polygon) -> f64 {
   let mut val = 0.0;
   for i in 0..p.num_points() - 1 {
@@ -1188,17 +1191,17 @@ fn area_triangles(triangles: &[Triangle]) -> Result<f64> {
 }
 
 fn check_triangle_edges_from_polygon(p: &Polygon, t: &Triangle) {
-  // first edge
+  // Compare the flag for edge 0–1 with the original polygon boundary.
   assert_eq!(
     t.is_edge_from_polygon(0),
     is_edge_from_polygon(p, t.get_x(0), t.get_y(0), t.get_x(1), t.get_y(1))
   );
-  // second edge
+  // Check the next edge, from vertex 1 to vertex 2.
   assert_eq!(
     t.is_edge_from_polygon(1),
     is_edge_from_polygon(p, t.get_x(1), t.get_y(1), t.get_x(2), t.get_y(2))
   );
-  // third edge
+  // Check the closing edge from vertex 2 back to vertex 0.
   assert_eq!(
     t.is_edge_from_polygon(2),
     is_edge_from_polygon(p, t.get_x(2), t.get_y(2), t.get_x(0), t.get_y(0))
@@ -1278,7 +1281,8 @@ fn get_index(size: usize, index: usize) -> usize {
   index - size
 }
 
-// Compute signed area of triangle
+// This determinant is twice the signed area with clockwise winding positive.
+// A zero value identifies collinear vertices.
 fn area_triangle(a_x: f64, a_y: f64, b_x: f64, b_y: f64, c_x: f64, c_y: f64) -> f64 {
   (b_y - a_y) * (c_x - b_x) - (b_x - a_x) * (c_y - b_y)
 }

@@ -35,7 +35,9 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Bounding box query for LatLonShape doc values.
+/// Tests binary geographic shape doc values against a query component.
+/// The box query supplies one rectangle. The supported relations are
+/// `Intersects`, `Within` and `Disjoint`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LatLonShapeDocValuesQuery {
   base: SpatialQuery<LatLonGeometryEnum>,
@@ -75,8 +77,8 @@ impl BaseShapeDocValuesQuery for LatLonShapeDocValuesQuery {
 
   /// Estimates the cost of testing one document against the query.
   fn match_cost(&self) -> f32 {
-    // Multiply number of terms (averaged at 100) by worst number of comparisons (estimated 60).
-    // TODO: revisit?
+    // Estimate 60 comparisons per entry for a shape with 100 entries.
+    // TODO: Account for variation in tessellation size.
     60.0 * 100.0
   }
 }

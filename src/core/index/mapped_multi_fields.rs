@@ -34,11 +34,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// A [`Fields`] implementation that merges multiple
-/// [`Fields`] instances into one,
-/// while accounting for deleted documents.
-///
-/// This implementation is used during index merging.
+/// Exposes the input fields through a single [`Fields`] view during a merge.
+/// Field and term iteration use the underlying multi-reader view. The postings
+/// iterator skips deleted documents and remaps the surviving document IDs.
 pub struct MappedMultiFields<'a, F, DM>
 where
   F: Fields,
@@ -113,7 +111,7 @@ impl<T, DM> MappedMultiTerms<T, DM> {
     }
   }
 }
-#[allow(clippy::large_enum_variant)] // Keep mapped terms iteration allocation-free.
+#[allow(clippy::large_enum_variant)] // Store either iterator inline to avoid boxing the mapped variant.
 pub enum MappedMultiTermsTE<T, DM>
 where
   T: Terms,

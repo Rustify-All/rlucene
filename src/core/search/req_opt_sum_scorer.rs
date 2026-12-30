@@ -464,16 +464,15 @@ where
   }
   fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
     self.min_score = min_score;
-    // Potentially move to a conjunction
+    // If even the global required bound falls short, the optional clause is
+    // required for every remaining competitive match.
     if self.req_max_score < self.min_score {
       self.opt_is_required = true;
       if self.req_max_score == 0.0 {
-        // If the required clause doesn't contribute scores, we can propagate the minimum
-        // competitive score to the optional clause. This happens when the required clause is a
-        // FILTER clause.
-        // In theory we could use `min_score - req_max_score` as the minimum competitive score,
-        // but this is unlikely to help in practice unless `req_max_score` is much
-        // smaller than typical scores of the optional clause.
+        // A zero required bound, as with a filter, lets us pass the entire
+        // threshold to the optional scorer. For a positive bound we could subtract
+        // it first, but the remaining threshold rarely helps unless the required
+        // bound is small compared with typical optional scores.
         self.opt_scorer.set_min_competitive_score(self.min_score)?;
       }
     }
@@ -628,14 +627,16 @@ where
         }
         let matches = self.disi.opt_scorer.matches()?;
         if !matches {
-          // Advance the iterator to make it clear it doesn't match the current doc id
+          // Move past the failed candidate and reject the document because the
+          // optional clause is required in this block.
           self.disi.opt_scorer.approx_next_doc()?;
           return Ok(false);
         }
       } else if opt_doc == req_doc {
         let matches = self.disi.opt_scorer.matches()?;
         if !matches {
-          // Advance the iterator to make it clear it doesn't match the current doc id
+          // Keep the required hit but move the optional scorer past the failed
+          // candidate so it contributes no score.
           self.disi.opt_scorer.approx_next_doc()?;
         }
       }

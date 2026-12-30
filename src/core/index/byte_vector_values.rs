@@ -25,8 +25,9 @@ use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 
-/// A read-only byte slice that keeps its backing buffer borrowed until dropped.
-/// Use [`ByteVectorValue::into_owned`] only when an independent snapshot is needed.
+/// A read-only view of vector bytes. It may borrow a slice, own a vector or hold
+/// a lock guard on a reusable buffer until dropped. Use [`ByteVectorValue::into_owned`]
+/// when an independent snapshot is needed.
 #[derive(Debug)]
 pub struct ByteVectorValue<'a>(pub(crate) ByteVectorValueStorage<'a>);
 
@@ -144,16 +145,12 @@ pub trait ByteVectorValues: KnnVectorValues {
   fn vector_value(&self, ord: usize) -> Result<Self::VectorValue<'_>>;
 
   type ByteVectorValues: ByteVectorValues;
-  /// Creates a copy of this [`KnnVectorValues`] when an independent instance is
-  /// needed.
+  /// Requests an independent reader for simultaneous access to multiple vectors.
   ///
-  /// This is useful when multiple vector values need to be accessed at the same
-  /// time, in order to avoid overwriting the underlying vector buffer returned by
-  /// a single instance.
-  ///
-  /// `Ok(Some(copy))` supplies an independent reader. With `Ok(None)`, use
-  /// `self` directly. The provider must then support simultaneous views
-  /// without locking a shared reusable buffer.
+  /// `Ok(Some(copy))` gives the caller a separate reader with its own buffer.
+  /// `Ok(None)` means the provider supports simultaneous views through `self`,
+  /// as for in-memory vectors. The default implementation returns an
+  /// unsupported-operation error.
   fn byte_copy(&self) -> Result<Option<Self::ByteVectorValues>> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -260,7 +257,7 @@ pub struct ByteVectorValuesImpl {
   vectors: Vec<Box<[u8]>>,
   dim: usize,
 }
-// TODO IMPORTANT avoid CLone ?
+// TODO: Can independent readers share the immutable bytes instead of cloning every vector?
 impl TryClone for ByteVectorValuesImpl {
   fn try_clone(&self) -> Result<Self>
   where

@@ -20,45 +20,31 @@ use crate::core::util::error::lucene_error::Result;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A reader composed from sub-readers.
+/// An [`IndexReader`] that combines the document ranges of its subreaders.
 ///
-/// Instances of this reader type can only be used to get stored fields from the
-/// underlying [`LeafReader`]s, and it is not possible to directly retrieve
-/// postings. To do that, get the
-/// [`LeafReaderContext`](crate::core::index::leaf_reader_context::LeafReaderContext)
-/// for all sub-readers via
+/// Use the composite reader for operations such as retrieving stored fields, term
+/// vectors and aggregate statistics. To read postings, use the [`LeafReader`]s
+/// in the contexts returned by
 /// [`IndexReaderContext::leaves`](crate::core::index::index_reader_context::IndexReaderContext::leaves).
+/// Each leaf has its own document IDs relative to its base in the composite reader.
 ///
-/// [`IndexReader`] instances for indexes on disk are usually constructed with a
-/// call to one of the [`directory_reader::open`](crate::core::index::directory_reader::open) methods, for example
-/// [`directory_reader::open`](crate::core::index::directory_reader::open).
-/// [`DirectoryReader`](crate::core::index::directory_reader::DirectoryReader)
-/// implements the [`CompositeReader`] trait, so it is not possible to
-/// directly get postings from it.
+/// For an index on disk, [`directory_reader::open`](crate::core::index::directory_reader::open)
+/// creates a [`DirectoryReader`](crate::core::index::directory_reader::DirectoryReader)
+/// that implements this trait.
 ///
-/// Concrete implementations are usually constructed with an opening function such as
-/// [`directory_reader::open`](crate::core::index::directory_reader::open).
+/// Document IDs are nonnegative and unique within a reader. They can change when
+/// documents are added or deleted, so do not use them as persistent identifiers
+/// across sessions.
 ///
-/// For efficiency, this API often refers to documents via document numbers:
-/// non-negative integers that each name a unique document in the index. These
-/// document numbers are ephemeral and may change as documents are added to and
-/// deleted from an index. Clients should not rely on a document having the same
-/// number between sessions.
-///
-/// Multiple threads can call shared methods concurrently when the concrete
-/// reader is `Sync`. If operations need additional coordination, use a
-/// separate application lock and keep it independent of reader internals.
+/// Shared methods can be called concurrently when the concrete reader is `Sync`.
+/// Use a separate application lock for any additional coordination, keeping it
+/// independent of reader internals.
 pub trait CompositeReader: IndexReader<ContextKind = CompositeReaderContextKind> + Sized {
   type LeafReader: LeafReader + Clone;
   type SubReader: IndexReader;
 
-  /// Expert: returns the sequential sub-readers that this reader is logically
-  /// composed of.
-  ///
-  /// This method may not return `None`.
-  ///
-  /// NOTE: In contrast to previous Lucene versions, code that wants to get all
-  /// [`LeafReader`]s this composite is composed of should use
+  /// Returns a slice of the immediate sub-readers in document order. A sub-reader
+  /// may itself be composite. To visit all [`LeafReader`]s, use
   /// [`IndexReaderContext::leaves`](crate::core::index::index_reader_context::IndexReaderContext::leaves).
   fn get_sequential_sub_readers(&self) -> &[Self::SubReader];
 

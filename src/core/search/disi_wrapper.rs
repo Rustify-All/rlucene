@@ -27,11 +27,11 @@ pub struct DisiWrapper<S> {
   // Current document ID used for queue ordering.
   pub(crate) doc: i32,
   pub(crate) cost: i64,
-  // Cost of verifying a two-phase match, supplied by the scorer.
+  // Estimated two-phase verification cost reported by the scorer.
   pub(crate) match_cost: f32,
   // WAND uses this scaled bound to sum score contributions without rounding down.
   pub(crate) scaled_max_score: i64,
-  // for MaxScoreBulkScorer
+  // Maximum score for this clause in the current MaxScore bulk-scoring window.
   pub(crate) max_window_score: f32,
 }
 impl<S> DisiWrapper<S>

@@ -25,23 +25,17 @@ use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashSet;
 
-/// Codec API for reading stored fields.
-///
-/// Implement [`StoredFields::document_with_visitor`] to read the
-/// stored fields for a document, implement `try_clone()`(creating clones of any
-/// IndexInputs used, etc), and [`CloseableRef::close`].
-///
-/// This uses [`TryClone`] rather than the built-in [`Clone`] because cloning
-/// underlying inputs can fail, and `Clone::clone` cannot return an error.
+/// Reads the stored fields of a document via [`StoredFields::document_with_visitor`].
+/// Use [`TryClone`] to give each reader its own input cursors and propagate
+/// failures when cloning them. Release the inputs with [`CloseableRef::close`].
 pub trait StoredFieldsReader: StoredFields + TryClone + CloseableRef {
   /// Checks consistency of this reader.
   ///
   /// Note that this may be costly in terms of I/O, e.g. may involve computing
   /// a checksum value against large data files.
   fn check_integrity(&self) -> Result<()>;
-  /// Returns an instance optimized for merging. This instance may only be
-  /// cloned # Note
-  /// Returning None means returning itself.
+  /// Returns a reader optimized for merging. Do not clone the merge reader.
+  /// The default returns `Ok(None)`, so the caller keeps using the original reader.
   fn get_merge_instance(&self) -> Result<Option<Self>>
   where
     Self: Sized,

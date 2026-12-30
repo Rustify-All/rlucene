@@ -22,5 +22,8 @@ struct TestCodecLoadingDeadlock;
 #[test]
 #[ignore = "Java-only: the test forks a fresh JVM to stress static class initialization and SPI loading"]
 fn test_deadlock() -> Result<()> {
+  // The original test starts a fresh JVM and races codec lookups across a
+  // barrier to expose deadlocks in class initialization and service loading.
+  // This placeholder does not run a concurrency test in Rust.
   test_not_required_in_rust_lucene!();
 }

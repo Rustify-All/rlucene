@@ -66,41 +66,34 @@ pub struct Inner<D>
 where
   D: Directory,
 {
-  // only with
+  // Once flushing by RAM has been disabled, the RAM limit can no longer
+  // bound the amount of memory accumulated by a writer.
   flush_by_ram_was_disabled: bool,
-  // only with assert
+  // Highest buffer limit seen by the memory assertion, in MiB.
   max_configured_ram_buffer: f64,
   hard_max_bytes_per_dwpt: i64,
   active_bytes: i64,
   flush_bytes: i64,
   num_pending: i32,
   full_flush: bool,
-  // only for assertion that we don't get stale DWPTs from the pool
+  // After marking, the pool must never return a writer tied to the old delete queue.
   full_flush_mark_done: bool,
-  // The flush_queue is used to concurrently distribute DWPTs that are ready to be flushed ie. when a
-  // full flush is in
-  // progress. This might be triggered by a commit or NRT refresh. The trigger will only walk all
-  // eligible DWPTs and
-  // mark them as flushable putting them in the flush_queue ready for other threads (ie. indexing
-  // threads) to help flushing
+  // A commit or near-real-time refresh can enqueue writers for a full flush.
+  // Indexing threads can help by taking ready writers from the front.
   flush_queue: VecDeque<Arc<DwptWrapper<D>>>,
-  // only for safety reasons if a DWPT is close to the RAM limit
+  // A writer nearing its RAM limit can become pending during a full
+  // flush. Check it out so it cannot grow further, then hold it here
+  // until its delete queue is eligible to flush.
   blocked_flushes: VecDeque<Arc<DwptWrapper<D>>>,
-  // flushing_writers holds all currently flushing writers. There might be writers in this list that
-  // are also in the flush_queue which means that writers in the flushing_writers list are not
-  // necessarily
-  // already actively flushing. They are only in the state of flushing and might be picked up in the
-  // future by
-  // polling the flush_queue
+  // Includes writers waiting in flush_queue as well as writers actively flushing.
+  // The flush completes only after all of them have been removed.
   flushing_writers: Vec<Arc<DwptWrapper<D>>>,
   stall_start_ns: Instant,
-  // only with assert
+  // High-water marks for the RAM assertions. Track the largest individual
+  // increase separately to allow for documents added while writers stall.
   peak_active_bytes: i64,
-  // only with assert
   peak_flush_bytes: i64,
-  // only with assert
   peak_net_bytes: i64,
-  // only with assert
   peak_delta: i64,
   num_docs_since_stalled: i32,
 }
@@ -113,7 +106,7 @@ where
   where
     L: LiveIndexWriterConfig,
   {
-    // Initialize the Inner state with defaults
+    // Initialize the counters and flush queues for the configured per-writer limit.
     let inner = Inner {
       flush_by_ram_was_disabled: false,
       max_configured_ram_buffer: 0f64,
@@ -186,12 +179,10 @@ where
     L: LiveIndexWriterConfig,
   {
     let max_ram_mb = config.get_ram_buffer_size_mb();
-    // We can only assert if we have always been flushing by RAM usage; otherwise the assert will
-    // false trip if e.g. the
-    // flush-by-doc-count * doc size was large enough to use far more RAM than the sudden change to
-    // IWC's maxRAMBufferSizeMB:
+    // Flushing by document count alone can accumulate more bytes than a later
+    // RAM limit allows. Only check the bound if RAM flushing stayed enabled.
     if max_ram_mb != DISABLE_AUTO_FLUSH as f64 && !inner.flush_by_ram_was_disabled {
-      // for this assert we must be tolerant to ram buffer changes!
+      // A smaller limit does not reclaim bytes that are already buffered.
       inner.max_configured_ram_buffer =
         CoreHelper::max_f64(max_ram_mb, inner.max_configured_ram_buffer);
       let flush_bytes = inner.flush_bytes;
@@ -200,35 +191,22 @@ where
 
       let ram = flush_bytes + active_bytes;
       let ram_buffer_bytes = (inner.max_configured_ram_buffer * 1024.0 * 1024.0) as i64;
-      // take peak_delta into account - worst case is that all flushing, pending and blocked DWPT had
-      // maxMem and the last doc had the peak_delta
+      // Use twice the largest observed RAM budget as the base allowance. Add one peak
+      // delta per pending, flushing or blocked writer and per accounting update that
+      // completed while stalled, since work already in flight can still add bytes.
 
-      // Twice the RAM buffer in bytes: we stall only after crossing this threshold.
-      // Multiply the pending, flushing, and blocked DWPT count by the peak RAM delta.
-      // These DWPTs are no longer active but have not fully flushed.
-      // all of them could theoretically be taken out of the loop once they crossed the RAM buffer
-      // and the last document was the peak delta
-      // (num_docs_since_stalled * peak_delta) -> at any given time there could be n threads in flight
-      // that crossed the stall control before we reached the limit and each of them could hold a
-      // peak document
       let expected = (2 * ram_buffer_bytes)
         + ((num_pending as i64
           + self.num_flushing_dwpt(Some(inner)) as i64
           + self.num_blocked_flushes(Some(inner)) as i64)
           * inner.peak_delta)
         + (inner.num_docs_since_stalled as i64 * inner.peak_delta);
-      // the expected ram consumption is an upper bound at this point and not really the expected
-      // consumption
+      // Check the combined active and flushing bytes against this allowance.
       if inner.peak_delta < (ram_buffer_bytes >> 1) {
-        /*
-         * if we are indexing with very low maxRamBuffer like 0.1MB memory can
-         * easily overflow if we check out some DWPT based on docCount and have
-         * several DWPT in flight indexing large documents (compared to the ram
-         * buffer). This means that those DWPT and their threads will not hit
-         * the stall control before asserting the memory which would in turn
-         * fail. To prevent this we only assert if the largest document seen
-         * is smaller than the 1/2 of the maxRamBufferMB
-         */
+        // With a small RAM budget, several threads can still be processing
+        // large documents when the document count triggers a flush. Such
+        // threads may reach this assertion before the stall check. Only test
+        // the bound if the peak increase is less than half the RAM budget.
         debug_assert!(
           ram <= expected,
           "actual mem: {} byte, expected mem: {} byte, flush mem: {}, active mem: {}, pending DWPT: {}, flushing DWPT: {}, blocked DWPT: {}, peakDelta mem: {} bytes, ramBufferBytes={}, maxConfiguredRamBuffer={}",
@@ -250,7 +228,7 @@ where
     true
   }
 
-  // only for asserts
+  // Maintain high-water marks for debug assertions.
   fn update_peaks(&self, delta: i64, inner: &mut Inner<D>) {
     let net = self.net_bytes(Some(inner));
     let active = inner.active_bytes;
@@ -261,7 +239,8 @@ where
     inner.peak_net_bytes = inner.peak_net_bytes.max(net);
     inner.peak_delta = inner.peak_delta.max(delta);
   }
-  /// Return the smallest number of bytes that we would like to make sure to not miss from the global RAM accounting.
+  /// Returns the byte threshold for reporting a writer's accumulated RAM delta.
+  /// Use the per-thread hard limit as the reference when RAM flushing is disabled.
   fn ram_buffer_granularity<L>(&self, config: &L) -> i64
   where
     L: LiveIndexWriterConfig,
@@ -270,10 +249,10 @@ where
     if ram_buffer_mb == DISABLE_AUTO_FLUSH as f64 {
       ram_buffer_mb = config.get_ram_per_thread_hard_limit_mb() as f64;
     }
-    // No more than ~0.1% of the RAM buffer size.
+    // Use 1/1024 of the reference budget, about 0.1%.
     let mut granularity = (ram_buffer_mb * 1024.0) as i64;
-    // Or 16kB, so that with e.g. 64 active DWPTs, we'd never be missing more than 64*16kB = 1MB in
-    // the global RAM buffer accounting.
+    // Cap the threshold at 16 KiB. Across 64 writers, unreported positive deltas
+    // below that threshold account for less than 1 MiB.
     granularity = granularity.min(16 * 1024);
     granularity
   }
@@ -286,27 +265,24 @@ where
     L: LiveIndexWriterConfig,
   {
     let delta = per_thread.get_commit_last_bytes_used_delta()?;
-    // in order to prevent contention in the case of many threads indexing small documents
-    // we skip ram accounting unless the DWPT accumulated enough ram to be worthwhile
+    // Batch small RAM deltas to reduce contention. If document-count flushing is enabled,
+    // run the accounting step for every completed update, even for a tiny byte delta.
     if config.get_max_buffered_docs() == DISABLE_AUTO_FLUSH
       && delta < self.ram_buffer_granularity(config)
     {
-      // Skip accounting for now, we'll come back to it later when the delta is bigger
+      // Leave the last committed byte count unchanged so this delta carries forward.
       return Ok(None);
     }
     let mut inner = self.inner.lock();
-    // we need to commit this under lock but calculate it outside of the lock to minimize the time
-    // this lock is held
-    // per document. The reason we update this under lock is that we mark DWPTs as pending without
-    // acquiring it's
-    // lock in `set_flush_pending`; this also reads committed bytes and modifies the
-    // flush/active_bytes.
-    // In the future we can clean this up to be more intuitive.
+    // Measure outside the lock to keep the critical section short. Commit
+    // the delta here because `set_flush_pending` reads the committed byte
+    // count and transfers it between counters under this same lock,
+    // without locking the per-thread writer.
     per_thread.commit_last_bytes_used(delta)?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-      // We need to differentiate here if we are pending since set_flush_pending
-      // moves the per_thread memory to the flush_bytes and we could be set to
-      // pending during a delete
+      // A delete may already have made this writer pending and moved
+      // its previous usage to `flush_bytes`. Charge the delta to the
+      // counter that now owns the writer's memory.
       if per_thread.is_flush_pending() {
         inner.flush_bytes += delta;
         if cfg!(debug_assertions) {
@@ -323,8 +299,9 @@ where
         if !per_thread.is_flush_pending()
           && per_thread.ram_bytes_used()? > inner.hard_max_bytes_per_dwpt
         {
-          // Safety check to prevent a single DWPT exceeding its RAM limit. This
-          // is super important since we can not address more than 2048 MB per DWPT
+          // Enforce the hard per-writer limit even if the policy did
+          // not select this writer. Its signed 32-bit buffer offsets
+          // cannot address more than 2 GiB.
           self.set_flush_pending(&per_thread.state, Some(&mut inner), config)?;
         }
       }
@@ -341,7 +318,7 @@ where
   }
   fn checkout<L>(
     &self,
-    inner: &mut Inner<D>, // The mutable borrow proves exclusive access to the writer state.
+    inner: &mut Inner<D>, // Exclusive access to the flush control state.
     per_thread: &MutexGuard<'_, DocumentsWriterPerThread<D>>,
     mark_pending: bool,
     config: &L,
@@ -366,11 +343,9 @@ where
     Ok(None)
   }
   fn assert_num_docs_since_stalled(&self, stalled: bool, inner: &mut Inner<D>) -> bool {
-    //  updates the number of documents "finished" while we are in a stalled state.
-    //  this is important for asserting memory upper bounds since it corresponds
-    //  to the number of threads that are in-flight and crossed the stall control
-    //  check before we actually stalled.
-    // See `assert_memory`.
+    // Track accounting updates that finish while stalled. Work already in flight can cross
+    // the stall check before the flag is set, so the debug memory bound needs an allowance
+    // for these increments. Reset the count when the stall ends.
     if stalled {
       inner.num_docs_since_stalled += 1;
     } else {
@@ -467,9 +442,8 @@ where
       self.pausing.wait(&mut inner);
     }
   }
-  /// Sets flush pending state on the given [`DocumentsWriterPerThread`] state.
-  /// The [`DocumentsWriterPerThread`] must have indexed at least one document
-  /// and must not already be pending.
+  /// Marks a non-pending writer for flushing if it has buffered documents. A writer
+  /// with no documents is left unchanged.
   pub(crate) fn set_flush_pending<L>(
     &self,
     state: &State,
@@ -554,7 +528,7 @@ where
   fn check_out_for_flush<L>(
     &self,
     per_thread: &MutexGuard<'_, DocumentsWriterPerThread<D>>,
-    inner: &mut Inner<D>, // The mutable borrow proves exclusive access to the writer state.
+    inner: &mut Inner<D>, // Exclusive access to the flush control state.
     config: &L,
   ) -> Result<Arc<DwptWrapper<D>>>
   where
@@ -586,7 +560,7 @@ where
       !inner.flushing_writers.contains(&per_thread),
       "DWPT is already flushing"
     );
-    // Record the flushing DWPT to reduce flush_bytes in do_after_flush
+    // Track this writer until do_after_flush removes its committed byte charge.
     inner.flushing_writers.push(per_thread);
   }
   pub(crate) fn next_pending_flush<L>(
@@ -606,7 +580,7 @@ where
         &mut *self.inner.lock()
       };
       if let Some(dwpt) = inner.flush_queue.pop_front() {
-        // update stall state before returning
+        // Reevaluate stalling before handing the queued writer to the caller.
         self.update_stall_state(inner, config)?;
         return Ok(Some(dwpt));
       }
@@ -641,7 +615,7 @@ where
 
   pub(crate) fn close(&self) {
     let _inner = self.inner.lock();
-    // Stop stalling producers while the writer is closing.
+    // Prevent future stall decisions from blocking producers once closing begins.
     self.closed.store(true, Ordering::SeqCst);
   }
 
@@ -657,8 +631,8 @@ where
     Ok(())
   }
 
-  /// Returns heap bytes currently consumed by buffered deletes/updates that would be freed if we pushed all deletes.
-  /// This does not include bytes consumed by already pushed delete/update packets.
+  /// Returns the RAM charged to buffered updates in the current delete queue.
+  /// Frozen packets already pushed to the update stream are excluded.
   pub(crate) fn get_delete_bytes_used(&self) -> Result<i64> {
     self.delete_queue.lock().ram_bytes_used()
   }
@@ -673,8 +647,8 @@ where
   pub(crate) fn get_and_reset_apply_all_deletes(&self) -> bool {
     self.flush_deletes.swap(false, Ordering::SeqCst)
   }
-  /// Check whether deletes need to be applied. This can be used as a pre-flight check before calling
-  /// [`Self::get_and_reset_apply_all_deletes`] to make sure that a single thread applies deletes.
+  /// Checks the request flag without consuming it. Use [`Self::get_and_reset_apply_all_deletes`]
+  /// to claim the request atomically after checking that deletes can be applied.
   pub(crate) fn get_apply_all_deletes(&self) -> bool {
     self.flush_deletes.load(Ordering::SeqCst)
   }
@@ -692,13 +666,9 @@ where
         .per_thread_pool
         .get_and_lock(writer, || self.delete_queue.lock().clone())?;
       if Arc::ptr_eq(&per_thread.state.delete_queue, &self.delete_queue.lock()) {
-        // simply return the DWPT even in a flush all case since we already hold the lock and the
-        // DWPT is not stale
-        // since it has the current delete queue associated with it. This means we have established
-        // a happens-before
-        // relationship and all docs indexed into this DWPT are guaranteed to not be flushed with
-        // the currently
-        // progress full flush.
+        // While this writer is locked, its queue identity establishes
+        // which side of the full-flush boundary it belongs to. A writer
+        // using the new queue cannot join the flush of the previous one.
         return Ok(per_thread);
       } else {
         // A full flush advanced the delete queue. Check the marking phase before unlocking,
@@ -745,17 +715,15 @@ where
 
       inner.full_flush = true;
       flushing_queue = self.delete_queue.lock().clone();
-      // Set a new delete queue - all subsequent DWPT will use this queue until
-      // we do another full flush
+      // Switch to a new delete queue. Writers created after the switch use that queue.
       self.per_thread_pool.lock_new_writers();
-      // no new thread-states while we do a flush otherwise the sequence number
-      // accounting might be off
+      // Block writer creation only while counting registered writers and switching
+      // queues, so the reserved sequence range cannot be too small.
 
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i64> {
         let size = self.per_thread_pool.size();
-        // Insert a gap in sequence number of current active thread count, in the worst case each of those
-        // threads now have one operation in flight.  It's fine
-        // if we have some sequence numbers that were never assigned:
+        // Reserve room for one in-flight operation per registered writer. Some sequence
+        // numbers in this range may never be used.
         documents_writer.reset_delete_queue(guard, size.try_convert()?)
       }));
       self.per_thread_pool.unlock_new_writers();
@@ -783,9 +751,8 @@ where
           debug_assert!(Arc::ptr_eq(&dwpt, &flushing_dwpt));
           full_flush_buffer.push(flushing_dwpt);
         } else {
-          // it's possible that we get a DWPT with 0 docs if we flush concurrently to
-          // threads getting DWPTs from the pool. In this case we simply remove it from
-          // the pool and drop it on the floor.
+          // A writer can be registered before its first document is added. Remove such
+          // a writer from the retiring generation without scheduling an empty flush.
           let checked_out = self.per_thread_pool.checkout(&next);
           debug_assert!(checked_out.is_some());
         }
@@ -832,11 +799,13 @@ where
     true
   }
 
-  /// Prunes the blockedQueue by removing all DWPTs that are associated with the given flush queue.
+  /// Move blocked writers that share `flushing_queue` into the flush queue.
+  /// Compare delete queues by identity and leave writers from other queues
+  /// blocked in their original order.
   fn prune_blocked_queue(
     &self,
     flushing_queue: &Arc<DocumentsWriterDeleteQueue>,
-    inner: &mut Inner<D>, // The mutable borrow proves exclusive access to the writer state.
+    inner: &mut Inner<D>, // Exclusive access to the flush control state.
   ) {
     let num_blocked = inner.blocked_flushes.len();
     for _ in 0..num_blocked {
@@ -952,7 +921,7 @@ where
       for dwpt_wrapper in blocked_flushes {
         let abort_result =
           std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-            // add the blocked_flushes for correct accounting in do_after_flush
+            // Register the blocked writer so do_after_flush can release its flush byte charge.
             self.add_flushing_dwpt(dwpt_wrapper.clone(), inner);
             let num_docs_in_ram = {
               let dwpt = dwpt_wrapper.dwpt.lock();
@@ -983,15 +952,14 @@ where
     inner.full_flush
   }
 
-  /// Returns the number of flushes that are already checked out but not yet actively flushing
+  /// Returns the number of checked-out writers waiting in the ready queue.
   pub(crate) fn num_queued_flushes(&self) -> usize {
     let inner = self.inner.lock();
     inner.flush_queue.len()
   }
 
-  /// Returns the number of flushes that are checked out but not yet available for flushing.
-  /// This only applies during a full flush if a DWPT needs flushing but must not be flushed
-  /// until the full flush has finished.
+  /// Returns the number of writers checked out during a full flush that are still
+  /// waiting for their delete queue to become eligible.
   pub(crate) fn num_blocked_flushes(&self, inner: Option<&Inner<D>>) -> usize {
     let inner = match inner {
       Some(inner) => inner,
@@ -1000,12 +968,13 @@ where
     inner.blocked_flushes.len()
   }
 
-  /// This method will block if too many DWPT are currently flushing and no checked out DWPT are available
+  /// Waits for a notification or timeout if the memory-based stall flag is set.
+  /// The caller rechecks whether it can help with outstanding flush work.
   pub(crate) fn wait_if_stalled(&self) {
     self.stall_control.wait_if_stalled();
   }
 
-  /// Returns `true` iff stalled.
+  /// Returns the current stall flag, independently of how many threads are waiting.
   pub(crate) fn any_stalled_threads(&self) -> bool {
     self.stall_control.any_stalled_threads()
   }
@@ -1018,8 +987,7 @@ where
       None => &*self.inner.lock(),
     };
     let mut max_ram_using_writer: Option<Arc<DwptWrapper<D>>> = None;
-    // Note: should be initialized to -1 since some DWPTs might return 0 if their RAM usage has not
-    // been committed yet.
+    // Allow a nonempty writer to win even if its committed byte count is still zero.
     let mut max_ram_so_far: i64 = -1;
     let mut count = 0;
 
@@ -1056,7 +1024,9 @@ where
     Ok(max_ram_using_writer)
   }
 
-  /// Returns the largest non-pending flushable DWPT or `None` if there is none.
+  /// Attempts to check out the non-pending writer with the most committed bytes.
+  /// Selection can race with removal. During a full flush only eligible queued work
+  /// can be returned, so the result may be another writer or `None`.
   pub(crate) fn checkout_largest_non_pending_writer<L>(
     &self,
     config: &L,

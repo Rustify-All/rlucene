@@ -20,15 +20,16 @@ use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 
-/// Reuse API, currently only used by postings during merge
+/// Merges input document streams in concatenation order or by the index
+/// sort. Each input's document map skips deleted documents and assigns the
+/// remaining documents their IDs in the merged segment.
 pub trait DocIDMerger<S> {
-  /// Reuse API, currently only used by postings during merge
+  /// Resets the merger for another pass after the inputs have been prepared for reuse.
   fn reset(&mut self) -> Result<()>;
 
-  /// Returns `None` when done.
-  /// # NOTE:
-  /// after the iterator has exhausted you should not call this method,
-  /// as it may result in unpredicted behavior.
+  /// Advances to the next live document and returns the index of the input
+  /// that supplies it. Read the mapped document ID from that input. Stop
+  /// calling this method after it returns `None`.
   fn next(&mut self) -> Result<Option<usize>>;
 }
 
@@ -127,13 +128,12 @@ impl<S> SortedDocIDMerger<S> {
   where
     S: DocIDMergerSub<C>,
   {
-    // caller may not have fully consumed the queue:
+    // Discard any queued inputs left over from a partially consumed pass.
     self.queue.clear();
     self.current = None;
     if !self.subs.is_empty() {
-      // by setting mapped_doc_id = -1, this entry is guaranteed to be
-      // the top of the queue so the first call to
-      // next() will advance it
+      // Keep the first input outside the queue and mark it unpositioned. The first
+      // call to next_with advances it before comparing it with the queued minimum.
       self.subs[0].mapped_doc_id = -1;
       self.current = Some(0);
     }
@@ -164,9 +164,9 @@ impl<S> SortedDocIDMerger<S> {
     };
 
     if next_doc < self.queue_min_doc_id {
-      // This should be the common case when index sorting is either
-      // disabled, or enabled on a low-cardinality field, or
-      // enabled on a field that correlates with index order.
+      // Keep advancing this input without touching the queue while it sorts first.
+      // Long runs are common when a low-cardinality sort key or one correlated with
+      // index order keeps documents from the same input together.
       return Ok(Some(current));
     }
 
@@ -261,9 +261,9 @@ impl<S: SubBase> DocIDMerger<S> for DocIDMergerEnum<S> {
   }
 }
 
-/// Represents one sub-reader being merged
+/// One input stream and its current document ID in the merged segment.
 pub struct Sub<S> {
-  /// Mapped doc ID
+  /// Mapped ID of the current document, or a sentinel before iteration or at exhaustion.
   pub(crate) sub: S,
   pub mapped_doc_id: i32,
 }
@@ -307,6 +307,7 @@ pub trait SubBase {
 pub(crate) trait DocIDMergerSub<C: ?Sized> {
   type DocMap: DocMap;
   fn next_doc_with(&mut self, context: &mut C) -> Result<i32>;
+  /// Maps document IDs from this input to their IDs in the merged segment.
   fn doc_map(&self) -> Result<&Self::DocMap>;
 }
 
@@ -325,6 +326,7 @@ impl<S: SubBase> DocIDMergerSub<()> for S {
 // Only the current sub advances. The mapped ID of a queued sub stays fixed.
 struct QueuedSub {
   index: usize,
+  /// Document ID after remapping, used to order the queued sub-readers.
   mapped_doc_id: i32,
 }
 struct SubCompare;
@@ -335,7 +337,8 @@ impl Compare<QueuedSub> for SubCompare {
   }
 }
 
-/// Construct this from the provided subs, specifying the maximum sub count.
+/// Uses a priority queue only when the index is sorted and `max_count` exceeds
+/// one. Otherwise concatenate the mapped streams in input order.
 pub(crate) fn of_with_max_count<S, C: ?Sized>(
   subs: Vec<Sub<S>>,
   max_count: usize,
@@ -355,7 +358,7 @@ where
     )))
   }
 }
-/// Construct this from the provided subs.
+/// Selects the merger using the number of supplied inputs as the maximum count.
 pub(crate) fn of<S>(subs: Vec<Sub<S>>, index_is_sorted: bool) -> Result<DocIDMergerEnum<S>>
 where
   S: SubBase,

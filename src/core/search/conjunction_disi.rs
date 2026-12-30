@@ -109,8 +109,9 @@ impl<D> ConjunctionDISI<D>
 where
   D: DocIdSetIterator,
 {
-  /// Selects the conjunction implementation by cost.
-  /// Minimum-cost bit sets remain eligible to lead iteration.
+  /// Chooses how to intersect at least two aligned inputs. Only bit sets with a cost
+  /// strictly above the minimum become random-access checks. A minimum-cost bit set
+  /// can therefore drive iteration, including when all inputs are bit sets.
   pub(crate) fn create_conjunction(iterators: Vec<D>) -> Result<ConjunctionDISIEnum<D>> {
     debug_assert!(iterators.len() >= 2);
     // Conjunction construction requires all iterators to start on the same document.
@@ -181,11 +182,11 @@ where
       cost.push(idx);
     }
     let cmp = DisiCmp::new(iterators.as_ref());
-    // Let the least frequent iterators drive the intersection.
+    // Use the two lowest-cost iterators as leads. Keep the inputs in their original order.
     CollectionUtil::tim_sort_with_comparator(&mut cost, cmp)?;
     let lead1 = cost[0];
     let lead2 = cost[1];
-    // Short conjunctions only need heap storage for the remaining indices.
+    // Reuse spilled storage or copy just the remaining inline indices into a vector.
     let others = if cost.spilled() {
       cost.drain(..2);
       cost.into_vec()
@@ -205,9 +206,8 @@ where
     let mut others_behind = true;
     'advance_head: loop {
       debug_assert_eq!(doc, self.all_disi[self.lead1].doc_id());
-      // find agreement between the two iterators with the lower costs
-      // we special case them because they do not need the
-      // `other.doc_id() < doc` check that the remaining iterators need.
+      // Align the two cheapest iterators first. The second lead always trails the new
+      // target, so it can advance without the position check used for other iterators.
       let next2 = self.all_disi[self.lead2].advance(doc)?;
       if next2 != doc {
         doc = self.all_disi[self.lead1].advance(next2)?;
@@ -215,7 +215,7 @@ where
           continue;
         }
       }
-      // then find agreement with other iterators
+      // Advance the remaining iterators to the candidate shared by both leads.
       for other_idx in self.others.iter() {
         if others_behind || self.all_disi[*other_idx].doc_id() < doc {
           let next = self.all_disi[*other_idx].advance(doc)?;
@@ -312,7 +312,8 @@ enum IteratorLocation {
   BitSet(usize),
 }
 
-/// Conjunction between a [`DocIdSetIterator`] and one or more BitSetIterators.
+/// Intersects a lead iterator or conjunction with one or more bit sets. The shortest
+/// bit set bounds the search. Synchronize the bit-set cursors only after all tests pass.
 pub struct BitSetConjunctionDISI<D> {
   lead: DocIdSetIteratorEnum2<D, ConjunctionDISI<D>>,
   bit_set_iterators: Vec<D>,

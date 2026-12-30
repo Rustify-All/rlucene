@@ -31,12 +31,9 @@ use wide::{f32x8 as FloatVector, i32x8 as IntVector};
 #[cfg(all(target_feature = "avx512f", target_feature = "avx512bw"))]
 use wide::{f32x16 as FloatVector, i32x16 as IntVector};
 
-/// Vector calculations used by the default provider.
-///
-/// Derived from Lucene 10.1's Panama implementation.
-///
-/// Uses safe `wide` operations on borrowed array or mapped bytes; acquiring mmap
-/// slices is a separate concern.
+/// Default vector arithmetic adapted from Lucene 10.1. The compilation target selects
+/// vector widths and the multiply-add policy. The same code can consume borrowed slices
+/// from ordinary buffers or mapped storage. Callers obtain and validate mapped views.
 #[derive(Default)]
 pub struct DefaultVectorUtilSupport;
 
@@ -63,7 +60,8 @@ impl DefaultVectorUtilSupport {
   const LANES: usize = Self::VECTOR_BITSIZE / 32;
   const HAS_FAST_INTEGER_VECTORS: bool =
     !cfg!(target_arch = "x86_64") || Self::VECTOR_BITSIZE >= 256;
-  // Conservative compile-time FMA policy; it does not detect the CPU vendor at runtime.
+  // Use mul_add on targets with FMA or non-macOS AArch64 targets with NEON.
+  // The decision depends on the compilation target.
   const HAS_FAST_FMA: bool = cfg!(target_feature = "fma")
     || cfg!(all(
       target_arch = "aarch64",
@@ -72,8 +70,8 @@ impl DefaultVectorUtilSupport {
     ));
 
   fn fma_vector(a: FloatVector, b: FloatVector, c: FloatVector) -> FloatVector {
-    // Use fused multiply-add on targets selected by the compile-time policy. The fallback
-    // rounds the product before adding.
+    // Request mul_add under the compile-time policy. The fallback computes a separate
+    // product and sum.
     if Self::HAS_FAST_FMA {
       a.mul_add(b, c)
     } else {
@@ -321,7 +319,8 @@ impl DefaultVectorUtilSupport {
       norm2 += i32x16::from_array(vb.widening_mul(vb).to_array().map(i32::from));
     }
     if vector_limit < limit {
-      // These eight values belong to the vector body, before Java float rounding.
+      // Include these eight components in the vector totals before converting them to f32.
+      // Adding them after the conversion could change the rounded result.
       let a = &a[vector_limit..vector_limit + 8];
       let b = &b[vector_limit..vector_limit + 8];
       let va = i16x8::from_array(std::array::from_fn(|j| i16::from(a[j] as i8)));
@@ -468,8 +467,8 @@ impl DefaultVectorUtilSupport {
         let vb = i16x16::from_array(std::array::from_fn(|k| i16::from(packed_block[k])));
         let va = i16x16::from_array(std::array::from_fn(|k| i16::from(lower[k] as i8)));
         let vc = i16x16::from_array(std::array::from_fn(|k| i16::from(upper[k] as i8)));
-        // Multiply bytes before zero-extending. Keep that truncation even for inputs
-        // outside the usual unsigned 4-bit value range.
+        // The wider lanes compute the product first. Masking to eight bits reproduces byte
+        // multiplication followed by zero extension, even for out-of-range inputs.
         acc0 += ((vb & i16x16::splat(0x0f)) * va) & i16x16::splat(0xff);
         acc1 += ((vb >> 4u32) * vc) & i16x16::splat(0xff);
       }
@@ -497,8 +496,8 @@ impl DefaultVectorUtilSupport {
         let vb = i16x32::from_array(std::array::from_fn(|k| i16::from(packed_block[k])));
         let va = i16x32::from_array(std::array::from_fn(|k| i16::from(lower[k] as i8)));
         let vc = i16x32::from_array(std::array::from_fn(|k| i16::from(upper[k] as i8)));
-        // Multiply bytes before zero-extending. Keep that truncation even for inputs
-        // outside the usual unsigned 4-bit value range.
+        // Keep only the low byte of each widened product to match byte multiplication
+        // followed by zero extension, even for out-of-range inputs.
         acc0 += ((vb & i16x32::splat(0x0f)) * va) & i16x32::splat(0xff);
         acc1 += ((vb >> 4u32) * vc) & i16x32::splat(0xff);
       }
@@ -608,7 +607,8 @@ impl DefaultVectorUtilSupport {
     acc.reduce_add()
   }
 
-  /// Accepts borrowed array or mapped bytes.
+  /// Computes a wrapping signed-byte dot product over equal-length slices borrowed from
+  /// an array or mapped storage.
   pub fn dot_product_memory_segment(a: &[u8], b: &[u8]) -> i32 {
     debug_assert_eq!(a.len(), b.len());
     let mut i = 0;
@@ -632,7 +632,7 @@ impl DefaultVectorUtilSupport {
     res
   }
 
-  /// Accepts borrowed array or mapped bytes.
+  /// Computes cosine similarity over signed bytes borrowed from an array or mapped storage.
   pub fn cosine_memory_segment(a: &[u8], b: &[u8]) -> f32 {
     let mut i = 0;
     // A signed byte product can reach 16,384. The scalar tail uses wrapping arithmetic for both
@@ -651,8 +651,8 @@ impl DefaultVectorUtilSupport {
         i = (a.len() - 8) / 8 * 8;
         Self::cosine_body_128(a, b, i)
       };
-      // Round the body result to float before adding it to the accumulator, then
-      // apply saturating narrowing back to int.
+      // The vector totals have already been rounded to f32. Add in floating point and
+      // narrow back to i32 with saturation before accumulating the scalar tail.
       sum = (sum as f32 + ret[0]) as i32;
       norm1 = (norm1 as f32 + ret[1]) as i32;
       norm2 = (norm2 as f32 + ret[2]) as i32;
@@ -668,7 +668,8 @@ impl DefaultVectorUtilSupport {
     (f64::from(sum) / (f64::from(norm1) * f64::from(norm2)).sqrt()) as f32
   }
 
-  /// Accepts borrowed array or mapped bytes.
+  /// Sums squared signed-byte differences over equal-length slices borrowed from an
+  /// array or mapped storage.
   pub fn square_distance_memory_segment(a: &[u8], b: &[u8]) -> i32 {
     debug_assert_eq!(a.len(), b.len());
     let mut i = 0;
@@ -743,6 +744,8 @@ impl VectorUtilSupport for DefaultVectorUtilSupport {
     let mut i = 0;
     let mut res = 0i32;
     if apacked || bpacked {
+      // Each packed byte pairs components from opposite halves of the unpacked vector.
+      // Its high nibble matches the first half and its low nibble matches the second.
       let (packed, unpacked) = if apacked { (a, b) } else { (b, a) };
       if packed.len() >= 32 {
         if Self::VECTOR_BITSIZE >= 512 {
@@ -794,6 +797,8 @@ impl VectorUtilSupport for DefaultVectorUtilSupport {
   )]
   fn find_next_geq(&self, buffer: &[i32], target: i32, mut from: usize, to: usize) -> usize {
     if Self::LANES >= 8 {
+      // Probe the value just beyond a vector. If it reaches the target, count the smaller
+      // lanes to find the first match, which may be the probe itself. Otherwise skip both.
       while from + Self::LANES < to {
         if buffer[from + Self::LANES] >= target {
           let vector = IntVector::from(&buffer[from..from + Self::LANES]);
@@ -811,8 +816,8 @@ impl VectorUtilSupport for DefaultVectorUtilSupport {
       // allow an earlier match, or fail at the first unreadable scalar access.
       let end = to.min(buffer.len());
       let target_vector = i32x4::splat(target);
-      // Descending weights identify the first matching lane across both blocks,
-      // while a zero maximum means that neither block matched.
+      // Use descending weights so the earliest matching lane gives the largest weight.
+      // A zero maximum in the four-lane remainder means there was no match.
       let mut blocks = buffer[from..end].chunks_exact(8);
       for block in &mut blocks {
         if block[7] >= target {

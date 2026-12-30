@@ -93,7 +93,7 @@ impl GroupVIntUtil {
   /// instead.
   ///
   /// # Arguments
-  /// * `in` - The input to use to read data.
+  /// * `data_input` supplies the encoded group.
   /// * `dst` - The array to read `i64` values into.
   /// * `offset` - The offset in the array to start storing `i64` values.
   pub fn read_group_vint_i64<DI>(data_input: &mut DI, dst: &mut [i64], offset: usize) -> Result<()>
@@ -122,7 +122,7 @@ impl GroupVIntUtil {
   /// instead.
   ///
   /// # Arguments
-  /// * `in` - The input to use to read data.
+  /// * `data_input` supplies the encoded group.
   /// * `dst` - The array to read `i64` values into.
   /// * `offset` - The offset in the array to start storing `i64` values.
   pub fn read_group_vint_i32<DI>(data_input: &mut DI, dst: &mut [i32], offset: usize) -> Result<()>
@@ -164,7 +164,7 @@ impl GroupVIntUtil {
   /// the buffer that would not cross boundaries.
   ///
   /// # Arguments
-  /// * `in` - The input to use to read data.
+  /// * `data_input` supplies the encoded group.
   /// * `remaining` - The number of remaining bytes allowed to read for the
   ///   current block/segment.
   /// * `pos` - The start position to read from the reader.
@@ -172,9 +172,10 @@ impl GroupVIntUtil {
   /// * `offset` - The offset in the array to start storing `i64` values.
   ///
   /// # Returns
-  /// The number of bytes read excluding the flag. This indicates the number
-  /// of positions that should be increased for the caller. It is a
-  /// non-negative number less than `MAX_LENGTH_PER_GROUP`.
+  /// Returns the number of payload bytes the caller must advance past.
+  /// The fast path consumes the flag and reads the payload by position.
+  /// Near a block boundary the sequential fallback consumes the entire
+  /// group and returns zero.
   pub fn read_group_vint_i64_with_reader<DI>(
     data_input: &mut DI,
     remaining: u64,
@@ -222,7 +223,7 @@ impl GroupVIntUtil {
   /// the buffer that would not cross boundaries.
   ///
   /// # Arguments
-  /// * `in` - The input to use to read data.
+  /// * `data_input` supplies the encoded group.
   /// * `remaining` - The number of remaining bytes allowed to read for the
   ///   current block/segment.
   /// * `pos` - The start position to read from the reader.
@@ -230,9 +231,10 @@ impl GroupVIntUtil {
   /// * `offset` - The offset in the array to start storing `i32` values.
   ///
   /// # Returns
-  /// The number of bytes read excluding the flag. This indicates the number
-  /// of positions that should be increased for the caller. It is a
-  /// non-negative number less than `MAX_LENGTH_PER_GROUP`.
+  /// Returns the number of payload bytes the caller must advance past.
+  /// The fast path consumes the flag and reads the payload by position.
+  /// Near a block boundary the sequential fallback consumes the entire
+  /// group and returns zero.
   #[inline]
   pub fn read_group_vint_i32_with_reader<DI>(
     data_input: &mut DI,

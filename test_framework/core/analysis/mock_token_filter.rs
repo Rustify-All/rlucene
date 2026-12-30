@@ -27,7 +27,7 @@ use std::sync::LazyLock;
 pub static EMPTY_STOPSET: LazyLock<CharacterRunAutomaton> =
   LazyLock::new(|| CharacterRunAutomaton::new(Automata::make_empty().expect("")).expect(""));
 
-/// Set of common english stopwords.
+/// Automaton accepting common English stop words.
 pub static ENGLISH_STOPSET: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   let automata = [
     Automata::make_string("a").expect(""),
@@ -71,11 +71,12 @@ pub static ENGLISH_STOPSET: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   CharacterRunAutomaton::new(deterministic).expect("english stopset automaton should be valid")
 });
 
-/// A tokenfilter for testing that removes terms accepted by a DFA.
+/// Removes terms accepted by a deterministic finite automaton. A union of
+/// literal terms removes those stop words. Its complement keeps only those
+/// terms. A pattern such as `.{12,}` removes terms of at least 12 characters.
 ///
-/// - Union a list of singletons to act like a stopfilter.
-/// - Use the complement to act like a keepwordfilter
-/// - Use a regex like `.{12,}` to act like a lengthfilter
+/// Skipped position increments are added to the next surviving token, or
+/// to the final increment in `end` if no more tokens survive.
 pub struct MockTokenFilter<TS>
 where
   TS: TokenStream,
@@ -125,9 +126,9 @@ where
 
   fn increment_token(&mut self) -> Result<bool> {
     self.skipped_positions = 0;
-    // TODO: As in FilteringTokenFilter, guard against emitting an initial
-    // token with zero increment when position increments are disabled.
-    // Return the first token that is not a stop word.
+    // Accumulate increments only until the next surviving token. This filter
+    // always preserves gaps. Lucene's TODO about a zero first increment
+    // concerns a mode that disables gap preservation, which is absent here.
     while self.token_filter_base.input.increment_token()? {
       if !self.is_filtered(self.token_filter_base.input.get_attribute_source())? {
         let attr = self.token_filter_base.input.get_attribute_source_mut();
@@ -138,7 +139,7 @@ where
       let attr = self.token_filter_base.input.get_attribute_source();
       self.skipped_positions += attr.get_position_increment()?;
     }
-    // End of stream reached.
+    // Leave trailing skipped positions for `end` to add to the final increment.
     Ok(false)
   }
 

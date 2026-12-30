@@ -26,6 +26,7 @@ pub(crate) enum FloorData {
 }
 
 impl FloorData {
+  /// Tests allocation identity so a frame can reuse the same floor data without comparing bytes.
   pub(crate) fn shares_storage_with(&self, bytes: &Arc<Vec<u8>>) -> bool {
     matches!(self, Self::Shared(current) if Arc::ptr_eq(current, bytes))
   }

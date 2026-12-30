@@ -15,25 +15,21 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
-/// A trait for implementations that support two-phase commit. Callers can coordinate
-/// [`TwoPhaseCommit::prepare_commit`], [`TwoPhaseCommit::commit`], and
-/// [`TwoPhaseCommit::rollback`] across several participants.
+/// A participant in a two-phase commit. The caller coordinates preparation, publication
+/// and cleanup across participants. This trait does not run a coordinator.
 pub trait TwoPhaseCommit {
-  /// The first stage of a 2-phase commit. Implementations should do as much
-  /// work as possible in this method, but avoid actual committing changes. If
-  /// the 2-phase commit fails, [`TwoPhaseCommit::rollback`] is called to
-  /// discard all changes since last successful commit.
+  /// Prepares as much work as possible without publishing the changes. If preparation
+  /// fails, the coordinator should call [`Self::rollback`] on the participants to discard
+  /// uncommitted changes.
   fn prepare_commit(&self) -> Result<i64>;
 
-  /// The second phase of a 2-phase commit. Implementations should ideally do
-  /// very little work in this method following
-  /// [`TwoPhaseCommit::prepare_commit`], and after it returns, the caller can
-  /// assume that the changes were successfully committed to the underlying
-  /// storage.
+  /// Publishes the prepared changes. Keep this phase short by doing most work in
+  /// [`Self::prepare_commit`]. A successful result means this participant has finished
+  /// committing to its underlying storage.
   fn commit(&self) -> Result<i64>;
 
-  /// Discards all changes since the last commit. When a participant fails
-  /// during [`Self::prepare_commit`] or [`Self::commit`], the coordinator calls
-  /// this method to restore the other participants to their previous state.
+  /// Discards uncommitted changes since the last successful commit. The coordinator can
+  /// request cleanup after either phase fails. Rollback does not undo an already published
+  /// commit on another participant.
   fn rollback(&self) -> Result<()>;
 }

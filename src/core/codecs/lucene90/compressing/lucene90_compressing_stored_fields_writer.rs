@@ -51,12 +51,12 @@ use crate::core::util::io_utils::IOUtils;
 use crate::core::util::packed::PackedInts;
 use crate::core::util::ram_usage_estimator::size_of_array_capacity;
 
-/// [`StoredFieldsWriter`] implementation for
-/// [`Lucene90CompressingStoredFieldsFormat`](crate::core::codecs::lucene90::compressing::lucene90_compressing_stored_fields_format::Lucene90CompressingStoredFieldsFormat).
-// NUMERIC_DOUBLE is a fixed non-negative identifier, so use bits_required's shared calculation.
+/// Number of low bits reserved for the type tag in a stored field header.
+// NUMERIC_DOUBLE is the largest tag. Its unsigned width fits every supported type.
 pub(crate) const TYPE_BITS: i32 = PackedInts::unsigned_bits_required(NUMERIC_DOUBLE as i64);
 pub(crate) const TYPE_MASK: i64 = PackedInts::max_value(TYPE_BITS);
-/// Writes stored fields in the Lucene 9.0 compressed stored fields format.
+/// [`StoredFieldsWriter`] implementation for
+/// [`Lucene90CompressingStoredFieldsFormat`](crate::core::codecs::lucene90::compressing::lucene90_compressing_stored_fields_format::Lucene90CompressingStoredFieldsFormat).
 ///
 /// This API is experimental.
 pub struct Lucene90CompressingStoredFieldsWriter<D>
@@ -236,13 +236,13 @@ where
     self
       .fields_stream
       .write_vint(((self.num_buffered_docs as i32) << 2) | dirty_bit | sliced_bit)?;
-    // save num_stored_fields
+    // Record the number of stored fields in each document.
     Self::save_ints(
       &self.num_stored_fields,
       self.num_buffered_docs,
       &mut self.fields_stream,
     )?;
-    // save lengths
+    // Record document byte lengths in the same order as the field counts.
     Self::save_ints(
       &self.lengths,
       self.num_buffered_docs,
@@ -275,8 +275,8 @@ where
 
     self.write_header(sliced, dirty_chunk)?;
     let mut byte_buffers = self.buffered_docs.get_data_input_ref()?;
-    // compress stored fields to fields_stream.
-    // Compress a large chunk in slices, borrowing each window from the input to avoid a copy.
+    // At twice the target size or more, compress the chunk in slices.
+    // Borrow each input window to avoid copying it into a temporary buffer.
     if sliced {
       let capacity = byte_buffers.length();
       let mut compressed = 0;
@@ -358,7 +358,7 @@ where
     let mut doc_id = from_doc_id;
     let max_pointer = reader.get_max_pointer();
 
-    // copy docs that belong to the previous chunk
+    // Finish any partially consumed chunk by copying its remaining documents individually.
     while doc_id < to_doc_id && reader.is_loaded(doc_id)? {
       self.copy_one_doc(reader, doc_id)?;
       doc_id += 1;
@@ -417,10 +417,9 @@ where
           }
           (code, buffered_docs)
         };
-        // copy bytes until the next chunk boundary (or end of chunk
-        // data). using the stored fields index for this
-        // isn't the most efficient, but fast enough and
-        // is a source of redundancy for detecting bad things.
+        // Consult the index for the next boundary, or use the end of the
+        // chunk data for the last chunk. The extra lookup provides an
+        // independent boundary when copying the compressed bytes.
         let end_chunk_pointer = if doc_id == sub.max_doc {
           max_pointer
         } else {
@@ -496,12 +495,13 @@ where
       },
       Err(err) => return Err(err),
     };
-    // Currently we only allow to handle the same version.
+    // Older versions require field-by-field decoding through the visitor.
     if reader.get_version() != VERSION_CURRENT {
       return Ok(MergeStrategy::Visitor);
     }
-    // Copy entire chunks only when the formats agree and no deletions require filtering
-    // individual documents.
+    // Bulk copying also requires a matching compression mode and chunk
+    // size, no live-docs mask and sufficiently few incomplete chunks.
+    // Otherwise copy serialized documents and compress them again.
     if *BULK_MERGE_ENABLED
       && discriminant(reader.get_compression_mode()) == discriminant(&self.compression_mode)
       && reader.get_chunk_size() == self.chunk_size
@@ -906,7 +906,8 @@ pub(crate) const VERSION_START: i32 = 1;
 pub(crate) const VERSION_CURRENT: i32 = VERSION_START;
 pub(crate) const META_VERSION_START: i32 = 0;
 
-// -0 isn't compressed.
+// Keep negative zero out of the one-byte integer encoding. Otherwise
+// it would lose its sign. An f64 negative zero still fits the f32 form.
 pub(crate) const NEGATIVE_ZERO_FLOAT: u32 = (-0f32).to_bits();
 pub(crate) const NEGATIVE_ZERO_DOUBLE: u64 = (-0f64).to_bits();
 
@@ -919,19 +920,14 @@ pub(crate) const SECOND_ENCODING: i32 = 0x40;
 pub(crate) const HOUR_ENCODING: i32 = 0x80;
 pub(crate) const DAY_ENCODING: i32 = 0xC0;
 
-/// Writes a float in a variable-length format. Writes between one and five
-/// bytes. Small integral values typically take fewer bytes.
+/// Encodes an `f32` in one, four or five bytes.
 ///
-/// ZFloat --> Header, Bytes*?
-///
-/// - Header -->
-///   [`DataOutput::write_byte`]
-///   (Uint8). When it is equal to `0xFF` then the value is negative and
-///   stored in the next 4 bytes. Otherwise, if the first bit is set, then
-///   the other bits in the header encode the value plus one and no other
-///   bytes are read. Otherwise, the value is a positive `f32` whose
-///   first byte is the header, and 3 bytes need to be read to complete it.
-/// - Bytes --> Potential additional bytes to read depending on the header.
+/// - Integral values from -1 through 125, except negative zero, use one
+///   byte. The high bit is set and the low seven bits hold the value plus one.
+/// - Other values with a clear sign bit, including the canonical NaN, use
+///   four bytes. Write the high byte, the middle 16 bits and the low byte.
+/// - Other values with a set sign bit, including negative zero, use `0xFF`
+///   followed by all 32 bits.
 pub(crate) fn write_zfloat<DO>(out: &mut DO, f: f32) -> Result<()>
 where
   DO: DataOutput,
@@ -943,32 +939,26 @@ where
     // small integer [-1..125]: single byte
     out.write_byte((0x80 | (1 + int_val)) as u8)?;
   } else if (float_bits >> 31) == 0 {
-    // other positive floats: 4 bytes
+    // The high byte of the bit pattern doubles as the header.
     out.write_byte((float_bits >> 24) as u8)?;
     out.write_short((float_bits >> 8) as i16)?;
     out.write_byte(float_bits as u8)?;
   } else {
-    // negative float or special: 5 bytes
+    // A separate marker leaves all four bytes available for the bit pattern.
     out.write_byte(0xFFu8)?;
     out.write_int(float_bits as i32)?;
   }
   Ok(())
 }
-/// Writes a float in a variable-length format. Writes between one and five
-/// bytes. Small integral values typically take fewer bytes.
+/// Encodes an `f64` in one, five, eight or nine bytes, in this order.
 ///
-/// ZFloat --> Header, Bytes*?
-///
-/// - Header -->
-///   [`DataOutput::write_byte`]
-///   (Uint8). When it is equal to `0xFF` then the value is negative and
-///   stored in the next 8 bytes. When it is equal to `0xFE` then the value
-///   is stored as a float in the next 4 bytes. Otherwise if the first bit
-///   is set then the other bits in the header encode the value plus one and
-///   no other bytes are read. Otherwise, the value is a positive float
-///   value whose first byte is the header, and 7 bytes need to be read to
-///   complete it.
-/// - Bytes --> Potential additional bytes to read depending on the header.
+/// - Integral values from -1 through 124, except negative zero, use one
+///   byte with the high bit set and the value plus one in the low bits.
+/// - An exact round trip through `f32` allows `0xFE` followed by four bytes.
+///   This form also preserves negative zero.
+/// - Otherwise a clear sign bit allows the high byte to serve as the header.
+///   The remaining 56 bits follow in groups of 32, 16 and 8 bits.
+/// - A set sign bit in the remaining cases requires `0xFF` and all 64 bits.
 pub(crate) fn write_zdouble<DO>(out: &mut DO, d: f64) -> Result<()>
 where
   DO: DataOutput,
@@ -980,13 +970,13 @@ where
     // small integer value [-1..124]: single byte
     out.write_byte((0x80 | (int_val + 1)) as u8)?;
   } else if d == (d as f32) as f64 {
-    // d has an accurate float representation: 5 bytes
+    // The conversion to f32 is exact, so store its bits after the marker.
     out.write_byte(0xFE)?;
     out.write_int(BitUtil::float_to_int_bits(d as f32))?;
   } else if (double_bits >> 63) == 0 {
-    // other positive doubles: 8 bytes
+    // The high byte is the header, including for the canonical NaN.
     out.write_byte((double_bits >> 56) as u8)?;
-    out.write_int((double_bits >> 24) as u32 as i32)?; // lower 32 bits as i32
+    out.write_int((double_bits >> 24) as u32 as i32)?; // Bits 55 through 24.
     out.write_short((double_bits >> 8) as i16)?;
     out.write_byte(double_bits as u8)?;
   } else {
@@ -996,29 +986,17 @@ where
   }
   Ok(())
 }
-/// Writes a long in a variable-length format. Writes between one and ten
-/// bytes. Small values or values representing timestamps with day, hour
-/// or second precision typically require fewer bytes.
+/// Encodes an `i64` in one to ten bytes, using timestamp units when possible.
 ///
-/// ZLong --> Header, Bytes*?
+/// The high two header bits select the largest applicable divisor. Code
+/// `11` denotes days (86,400,000), `10` hours (3,600,000), `01` seconds
+/// (1,000) and `00` unscaled values. These units assume milliseconds.
 ///
-/// - Header --> The first two bits indicate the compression scheme:
-///   - 00 - uncompressed
-///   - 01 - multiple of 1000 (second)
-///   - 10 - multiple of 3600000 (hour)
-///   - 11 - multiple of 86400000 (day)
-///
-///   Then the next bit is a continuation bit, indicating whether more bytes
-///   need to be read,   and the last 5 bits are the lower bits of the
-///   encoded value. In order to reconstruct the   value, you need to
-///   combine the 5 lower bits of the header with a vLong in the next bytes
-///   (if the continuation bit is set to 1). Then
-///   [`BitUtil::zig_zag_decode_i64`] it and
-///   finally multiply by the multiple corresponding to the compression
-///   scheme.
-///
-/// - Bytes --> Potential additional bytes to read depending on the header.
-// T for "timestamp"
+/// After division, zigzag-encode the signed quotient. The low five header
+/// bits hold the least significant bits of the encoding. Set bit 5 if any
+/// higher bits remain and write those bits with [`DataOutput::write_vlong`].
+/// The reader combines the parts, calls [`BitUtil::zig_zag_decode_i64`] and
+/// then restores the scale.
 pub(crate) fn write_tlong<DO>(out: &mut DO, mut l: i64) -> Result<()>
 where
   DO: DataOutput,

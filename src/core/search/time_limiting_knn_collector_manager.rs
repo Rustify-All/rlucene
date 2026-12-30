@@ -25,7 +25,9 @@ use crate::core::search::total_hits::Relation::GreaterThanOrEqualTo;
 use crate::core::search::total_hits::TotalHits;
 use crate::core::util::error::lucene_error::Result;
 
-/// A [`KnnCollectorManager`] that collects results with a timeout.
+/// Wraps the delegate’s collectors only when a timeout is configured.
+/// A wrapped collector checks for timeout when asked about early termination
+/// and again when returning the top hits.
 pub struct TimeLimitingKnnCollectorManager<K, Q> {
   delegate: K,
   query_timeout: Option<Q>,
@@ -127,7 +129,8 @@ where
 
   fn top_docs(&mut self) -> Result<TopDocs<ScoreDoc>> {
     let docs = self.collector.top_docs()?;
-    // Mark results as partial if timeout is met
+    // Keep the visit count but report it as a lower bound if the timeout
+    // requests an exit now. Otherwise preserve the delegate’s relation.
     let relation = if self.query_timeout.should_exit() {
       GreaterThanOrEqualTo
     } else {

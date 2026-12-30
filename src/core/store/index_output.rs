@@ -227,7 +227,7 @@ impl Display for IndexOutputEnum {
 }
 
 impl Closeable for IndexOutputEnum {
-  /// Closes the underlying output to further operations.
+  /// Delegates close to the active output and propagates any failure.
   fn close(&mut self) -> Result<()> {
     match self {
       Self::Fs(inner) => inner.close(),
@@ -266,13 +266,9 @@ impl IndexOutput for IndexOutputEnum {
   }
 }
 
-/// Aligns the given `offset` to multiples of `alignment_bytes` bytes by
-/// rounding up. The alignment must be a power of 2.
-///
-/// # Arguments
-/// * `offset` - The offset to be aligned.
-/// * `alignment_bytes` - The alignment to which it should be rounded (must be a
-///   power of 2).
+/// Rounds `offset` up to a multiple of `alignment_bytes`. Returns an error if
+/// the alignment is zero or not a power of two, or adding the alignment mask
+/// to the offset overflows `usize`.
 pub fn align_offset(offset: usize, alignment_bytes: usize) -> Result<usize> {
   if alignment_bytes == 0 || alignment_bytes.count_ones() != 1 {
     return Err(LuceneError::illegal_argument(

@@ -38,30 +38,20 @@ impl ArrayUtil {
   // implementation (classlib, modules/luni).
   const MIN_RADIX: i32 = 2;
   const MAX_RADIX: i32 = 36;
-  /// Parses part of a character slice into an `i32` using decimal digits.
-  ///
-  /// # Arguments
-  ///
-  /// * `chars` - The character slice to parse.
-  /// * `offset` - The starting offset in the slice.
-  /// * `len` - The number of characters to parse.
-  ///
-  /// # Returns
-  ///
-  /// * `i32` - The parsed integer.
-  ///
-  /// # Errors
-  ///
-  /// Returns a [`LuceneErrorKind::NumberFormat`](crate::core::util::error::lucene_error::LuceneErrorKind::NumberFormat) if it can't parse the chars into
-  /// an integer.
+  /// Parses `len` characters starting at `offset` as a decimal `i32`. The range
+  /// must fit in `chars`. See [`Self::parse_int`] for sign and overflow handling.
   pub fn parse_int_default(chars: &[char], offset: usize, len: usize) -> Result<i32> {
     Self::parse_int(chars, offset, len, 10)
   }
 
-  /// Parses the string argument as if it were an `i32` value and returns the
-  /// result. Returns an [`LuceneErrorKind::NumberFormat`](crate::core::util::error::lucene_error::LuceneErrorKind::NumberFormat) if the string does not
-  /// represent an `i32` quantity. The second argument specifies the radix
-  /// to use when parsing the value.
+  /// Parses `len` characters starting at `offset` in radix 2 through 36. Accepts
+  /// an optional leading minus sign and digits recognized by `char::to_digit`.
+  /// A plus sign and whitespace are invalid. Supply an in-bounds range.
+  ///
+  /// Returns a number-format error for an invalid radix, missing or invalid
+  /// digits, or overflow while accumulating the negative value. Negating
+  /// `i32::MIN` for positive input `2147483648` can panic with overflow checks
+  /// enabled. With wrapping arithmetic the sign check rejects that value.
   pub fn parse_int(chars: &[char], mut offset: usize, mut len: usize, radix: i32) -> Result<i32> {
     if !(ArrayUtil::MIN_RADIX..=ArrayUtil::MAX_RADIX).contains(&radix) {
       return Err(LuceneError::number_format("Invalid radix"));
@@ -91,6 +81,8 @@ impl ArrayUtil {
     radix: i32,
     negative: bool,
   ) -> Result<i32> {
+    // Accumulate negative values so the magnitude of i32::MIN is representable.
+    // Check the multiplication bound before incorporating the next digit.
     let max = i32::MIN / radix;
     let mut result = 0;
     for i in 0..len {
@@ -179,7 +171,8 @@ impl ArrayUtil {
         .min(max_array_length),
     )
   }
-  /// Grows to exactly `new_length`, constructing added elements with `init`.
+  /// Extends the length to exactly `new_length` using `init` for the added
+  /// elements. Equal lengths need no work. Shrinking returns an error.
   pub fn grow_exact<T, F>(vec: &mut Vec<T>, new_length: usize, init: F) -> Result<()>
   where
     F: FnMut() -> T,
@@ -226,9 +219,9 @@ impl ArrayUtil {
     }
     Ok(())
   }
-  /// Ensures at least `min_size` initialized elements for scratch use.
-  /// Existing contents may be discarded when a new allocation is needed.
-  /// Only `min_size` elements are initialized; spare capacity is not filled.
+  /// Ensures `min_size` initialized elements for scratch use. Preserve existing
+  /// elements if capacity suffices. Otherwise initialize a replacement from
+  /// scratch and discard the old contents. Leave spare capacity uninitialized.
   pub fn grow_no_copy<T, F>(vec: &mut Vec<T>, min_size: usize, init: F) -> Result<()>
   where
     F: FnMut() -> T,
@@ -246,7 +239,8 @@ impl ArrayUtil {
     }
     Ok(())
   }
-  /// Hashes the characters in `array[start..end]` in reverse order.
+  /// Hashes Unicode scalar values in `array[start..end]` from right to left,
+  /// multiplying by 31 and adding each value with wrapping `i32` arithmetic.
   pub fn hash_code(array: &[char], start: usize, end: usize) -> i32 {
     let mut code: i32 = 0;
     for i in (start..end).rev() {
@@ -255,8 +249,8 @@ impl ArrayUtil {
     code
   }
 
-  /// Sorts the given slice using the intro sort algorithm,
-  /// falling back to insertion sort for small arrays.
+  /// Sorts `a[from_index..to_index]` by `comp` with introsort. Small partitions
+  /// use insertion sort. A depleted depth budget triggers heapsort.
   pub fn do_intro_sort<T, C>(a: &mut [T], from_index: usize, to_index: usize, comp: C) -> Result<()>
   where
     C: Comparator<T>,
@@ -274,8 +268,8 @@ impl ArrayUtil {
   {
     Self::do_intro_sort(a, 0, a.len(), comp)
   }
-  /// Sorts the given slice in natural order using the intro sort algorithm,
-  /// falling back to insertion sort for small arrays.
+  /// Sorts `a[from_index..to_index]` in natural order with introsort, using
+  /// insertion sort on small partitions.
   pub fn intro_sort_with_range<T>(a: &mut [T], from_index: usize, to_index: usize) -> Result<()>
   where
     T: Ord,
@@ -293,8 +287,9 @@ impl ArrayUtil {
   {
     Self::intro_sort_with_range(a, 0, a.len())
   }
-  /// Sorts the given slice using the Tim sort algorithm
-  /// falling back to binary sort for small arrays.
+  /// Stably sorts `a[from_index..to_index]` by `comp` with TimSort. Short runs
+  /// are extended by binary insertion. The temporary slot budget is one
+  /// sixty-fourth of the whole slice length.
   pub fn do_tim_sort<T, C>(a: &mut [T], from_index: usize, to_index: usize, comp: C) -> Result<()>
   where
     T: Copy,
@@ -317,8 +312,8 @@ impl ArrayUtil {
     let len = a.len();
     Self::do_tim_sort(a, 0, len, comp)
   }
-  /// Sorts the given slice in natural order using the Tim sort algorithm,
-  /// falling back to binary sort for small arrays.
+  /// Stably sorts `a[from_index..to_index]` in natural order with TimSort,
+  /// using binary insertion to extend short runs.
   pub fn tim_sort_with_range<T>(a: &mut [T], from_index: usize, to_index: usize) -> Result<()>
   where
     T: Copy + Ord,
@@ -338,22 +333,14 @@ impl ArrayUtil {
     Self::tim_sort_with_range(a, 0, len)
   }
 
-  /// Reorganize the slice `arr[from..to]` so that the element at offset `k`
-  /// is at the same position as if `arr[from..to]` were sorted, and all
-  /// elements to its left are less than or equal to it, and all elements
-  /// to its right are greater than or equal to it.
+  /// Partitions `arr[from..to]` by `comparator` so the element at absolute index
+  /// `k` is in its sorted position. Entries before it in the range compare less
+  /// than or equal to it, and entries after it compare greater than or equal.
+  /// Neither side needs to be sorted. Entries outside the range are untouched.
   ///
-  /// This runs in linear time on average and in `n*log(n)` time in the worst
-  /// case.
-  ///
-  /// # Parameters
-  /// - `arr`: The array to be re-organized.
-  /// - `from`: The starting index for re-organization. Elements before this
-  ///   index will be left as is.
-  /// - `to`: The ending index. Elements after this index will be left as is.
-  /// - `k`: The index of the element to sort from. Value must be less than
-  ///   `to` and greater than or equal to `from`.
-  /// - `comparator`: A comparator to use for sorting.
+  /// Requires `from <= k < to`. Selection takes linear time on average. After
+  /// exceeding the depth budget the selector shuffles the remaining partition
+  /// once and continues with the same selection algorithm.
   pub fn select<T, C>(arr: &mut [T], from: usize, to: usize, k: usize, comparator: &C) -> Result<()>
   where
     C: Comparator<T>,
@@ -425,11 +412,11 @@ impl<T, C> Selector for IntroSelectorImpl<'_, T, C>
 where
   C: Comparator<T>,
 {
+  /// Exchanges two slice entries while keeping the selector's pivot
+  /// index attached to the same value.
   fn swap(&mut self, i: usize, j: usize) -> Result<()> {
-    // The data pointed to by the pivot has been swapped.
-    // We need to adjust the pivot value to ensure that
-    // the value corresponding to the pivot remains unchanged.
-    // To avoid Copying the value, we just swap the pivot index.
+    // If the swap moves the pivot, follow it to its new slot. Keeping its
+    // index avoids copying the pivot value.
     if self.pivot == i || self.pivot == j {
       self.pivot = if self.pivot == i { j } else { i };
     }
@@ -437,11 +424,12 @@ where
     Ok(())
   }
 }
-/// Comparator for a fixed number of bytes.
+/// Compares two fixed-width byte ranges or measures their common prefix,
+/// depending on the implementation.
 pub trait ByteArrayComparator {
-  /// Compare bytes starting from the given offsets.
-  ///
-  /// The return value has the same contract as [`Ord::cmp`].
+  /// Reads from offsets `a_i` and `b_i`. Ordering comparators return a negative,
+  /// zero or positive integer according to unsigned lexicographic order. The
+  /// `CommonPrefixLength` variants instead return the matching prefix length.
   fn compare(&self, a: &[u8], a_i: usize, b: &[u8], b_i: usize) -> i32;
 }
 #[derive(Clone)]

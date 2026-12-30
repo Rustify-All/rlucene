@@ -71,7 +71,7 @@ impl TermQuery {
   {
     Self::with_term_state(term, None)
   }
-  /// Returns the term searched by this query.
+  /// Clones the shared handle to the term searched by this query.
   pub fn get_term(&self) -> Arc<Term> {
     self.term.clone()
   }
@@ -175,7 +175,8 @@ impl QueryBase for TermQuery {
     IndexSearcher<IRC, SIM>: Sync,
   {
     let context = searcher.get_top_reader_context();
-    // Reuse precomputed states only for the reader they were built against.
+    // Reuse states only for the same top-level reader. Otherwise collect
+    // statistics for scoring, or allow lazy lookup when scores are unnecessary.
     let ts = match self.per_reader_term_state.take() {
       Some(v) if { v.was_built_for_id(&context.base().identity) } => v,
       _ => Arc::new(if score_mode.needs_scores() {
@@ -447,7 +448,7 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     if !context.reader().has_deletions()? {
-      // An available term state gives us an enum positioned on the term.
+      // With no deletions, the term’s document frequency is the exact hit count.
       if let Some(mut terms_enum) = self.get_terms_enum(context)? {
         terms_enum.doc_freq()
       } else {

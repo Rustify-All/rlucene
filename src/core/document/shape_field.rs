@@ -34,25 +34,23 @@ use crate::core::util::numeric_utils::NumericUtils;
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::sync::LazyLock;
-/// Shape utilities used for both LatLon (spherical) and XY (cartesian) shape fields.
+/// Encodes geographic and Cartesian shapes for spatial queries. The
+/// [`Tessellator`](crate::core::geo::tessellator::Tessellator) splits polygons
+/// into triangles. A line segment repeats its first endpoint and a point
+/// repeats the same vertex three times.
 ///
-/// [`Polygon`](crate::core::geo::polygon::Polygon)'s and [`Line`](crate::core::geo::line::Line)'s are decomposed into a triangular mesh using the [`Tessellator`](crate::core::geo::tessellator::Tessellator)
-/// utility. Each [`Triangle`] is encoded by this type and indexed as a seven-dimensional
-/// multi-value field.
-///
-/// Finding all shapes that intersect a range (e.g., bounding box), or target shape, at search
-/// time is efficient.
-///
-/// This struct defines associated methods for encoding the three vertices of tessellated
-/// triangles as a seven dimension point. The coordinates are converted from double precision
-/// values into 32 bit integers so they are sortable at index time.
+/// Each [`Triangle`] adds a seven-dimensional point to the field. Four
+/// dimensions index its bounding box, allowing queries to skip whole cells.
+/// The remaining three reconstruct the vertices and edge flags for exact
+/// tests. Geographic coordinates are quantized from `f64`, while Cartesian
+/// coordinates use sortable `f32` encodings. Both use four bytes per coordinate.
 pub struct ShapeField;
 impl ShapeField {
   /// Vertex coordinates are encoded as four-byte integers.
   pub const BYTES: usize = BitUtil::INT_BYTES;
 }
 
-/// tessellated triangles are seven dimensions; the first four are the bounding box index dimensions
+/// Stores seven dimensions per triangle and indexes the first four bounding coordinates.
 pub(crate) static TYPE_: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
@@ -116,7 +114,8 @@ impl Triangle {
     Ok(triangle)
   }
 
-  /// sets the vertices of the triangle as integer encoded values
+  /// Packs encoded vertices and boundary flags into the field's 28-byte
+  /// buffer, allocating it on first use.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn set_triangle_value(
     &mut self,
@@ -228,13 +227,13 @@ impl IndexableField for Triangle {
 /// The spatial relation an indexed shape must have to the query geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum QueryRelation {
-  /// used for INTERSECT Queries
+  /// The indexed shape and query geometry share at least one point.
   Intersects,
-  /// used for WITHIN Queries
+  /// The indexed shape lies within the query geometry.
   Within,
-  /// used for DISJOINT Queries
+  /// The indexed shape and query geometry share no points.
   Disjoint,
-  /// used for CONTAINS Queries
+  /// The indexed shape contains the query geometry.
   Contains,
 }
 
@@ -247,9 +246,13 @@ const Y_MINX_MINY_MAXX_MAXY_X: i32 = 5;
 const MAXY_MINX_MINY_X_Y_MAXX: i32 = 6;
 const MINY_MINX_Y_MAXX_MAXY_X: i32 = 7;
 
-/// A triangle is encoded using six coordinate values and a seventh integer whose low
-/// three bits identify how to reconstruct it. Triangles are oriented counterclockwise
-/// and may be rotated to limit reconstruction to eight layouts, from west to east.
+/// Packs a triangle into seven sortable integers. Rotate the vertices to
+/// start at minimum x and reverse clockwise input. The first four integers
+/// are `min_y, min_x, max_y, max_x`. The next two supply the remaining y
+/// and x coordinates, which may come from different vertices.
+///
+/// Bits 0–2 of the last integer select one of eight reconstruction layouts.
+/// Bits 3–5 record the AB, BC and CA boundary flags, respectively.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_triangle(
   bytes: &mut [u8],
@@ -292,7 +295,7 @@ pub fn encode_triangle(
       bc = temp_bool;
     }
   } else if a_x == b_x && a_x == c_x {
-    // All points have the same longitude. A must be an endpoint of the bounding segment.
+    // All x coordinates coincide. Rotate the lowest endpoint into A.
     if b_y < a_y || c_y < a_y {
       let temp_x = a_x;
       let temp_y = a_y;
@@ -401,7 +404,8 @@ pub fn encode_triangle(
   Ok(())
 }
 
-/// Decode a triangle encoded by [`encode_triangle`].
+/// Reconstructs the vertices and edge flags written by [`encode_triangle`],
+/// then normalizes repeated vertices with [`resolve_triangle_type`].
 pub fn decode_triangle(t: &[u8], triangle: &mut DecodedTriangle) -> Result<()> {
   let bits = NumericUtils::sortable_bytes_to_int(t, 6 * ShapeField::BYTES);
   // Extract the triangle reconstruction code from the low three bits.
@@ -496,6 +500,9 @@ pub fn decode_triangle(t: &[u8], triangle: &mut DecodedTriangle) -> Result<()> {
   Ok(())
 }
 
+/// Classifies by vertex equality. With two distinct vertices, rewrite the
+/// segment as A, B, A and combine the two nonzero edges' boundary flags
+/// in `ab`. Three distinct vertices retain the triangle type even if collinear.
 pub fn resolve_triangle_type(triangle: &mut DecodedTriangle) {
   if triangle.a_x == triangle.b_x && triangle.a_y == triangle.b_y {
     if triangle.a_x == triangle.c_x && triangle.a_y == triangle.c_y {
@@ -526,11 +533,11 @@ pub fn resolve_triangle_type(triangle: &mut DecodedTriangle) {
 /// Type of a decoded triangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum DecodedTriangleType {
-  /// all coordinates are equal
+  /// All three vertices coincide.
   Point,
-  /// first and third coordinates are equal
+  /// Two distinct endpoints, normalized to A, B, A.
   Line,
-  /// all coordinates are different
+  /// Three distinct vertices after classification. Also the default before decoding.
   #[default]
   Triangle,
 }
@@ -538,44 +545,44 @@ pub enum DecodedTriangleType {
 /// Represents a triangle decoded by [`decode_triangle`].
 #[derive(Clone, Debug, Default)]
 pub struct DecodedTriangle {
-  /// x coordinate, vertex one
+  /// Encoded x coordinate of vertex A.
   pub a_x: i32,
 
-  /// y coordinate, vertex one
+  /// Encoded y coordinate of vertex A.
   pub a_y: i32,
 
-  /// x coordinate, vertex two
+  /// Encoded x coordinate of vertex B.
   pub b_x: i32,
 
-  /// y coordinate, vertex two
+  /// Encoded y coordinate of vertex B.
   pub b_y: i32,
 
-  /// x coordinate, vertex three
+  /// Encoded x coordinate of vertex C.
   pub c_x: i32,
 
-  /// y coordinate, vertex three
+  /// Encoded y coordinate of vertex C.
   pub c_y: i32,
 
-  /// represent if edge ab belongs to original shape
+  /// Whether AB belongs to the original shape boundary.
   pub ab: bool,
 
-  /// represent if edge bc belongs to original shape
+  /// Whether BC belongs to the original shape boundary.
   pub bc: bool,
 
-  /// represent if edge ca belongs to original shape
+  /// Whether CA belongs to the original shape boundary.
   pub ca: bool,
 
-  /// triangle type
+  /// Geometry represented by the decoded vertices.
   pub type_: DecodedTriangleType,
 }
 
 impl DecodedTriangle {
-  /// default xtor
+  /// Creates zeroed scratch coordinates with clear edge flags and the default triangle type.
   pub fn new() -> Self {
     Self::default()
   }
 
-  /// Sets the values of the DecodedTriangle
+  /// Sets all coordinates and boundary flags without changing the geometry type.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn set_values(
     &mut self,

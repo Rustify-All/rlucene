@@ -22,24 +22,16 @@ use crate::core::search::total_hits::{Relation, TotalHits};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::sync::LazyLock;
-/// Shared empty results for requests with no hits to return, including
-/// pages beyond the available hits. Invalid negative arguments to the
-/// collector's paging method return an error.
+/// Shared empty score-sorted result with an exact hit count of zero.
 pub static EMPTY_TOP_DOCS: LazyLock<TopDocs<ScoreDoc>> =
   LazyLock::new(|| TopDocs::new(TotalHits::new(0, EqualTo), vec![]));
-/// A base trait for all collectors that return a [`TopDocs`] output.
+/// Collects top hits and builds pages of results.
 ///
-/// This collector supports customization by accepting a [`PriorityQueue`] during creation,
-/// together with reusable state for that priority queue and a total-hit counter.
-///
-/// Implementations can provide any of the methods to customize behavior.
-/// It is also possible to avoid the use of the priority queue entirely by passing `None` instead of a [`PriorityQueue`].
-/// In that case, provide all relevant methods to avoid inconsistent behavior.
-///
-/// # Notes
-/// - This trait defines the shared [`TopDocsCollector`] behavior.
-/// - The associated [`TopDocs`] represents the search results (hits + metadata).
-/// - The `total_hits` counter and the [`PriorityQueue`] are the common state shared by all implementations.
+/// Implementations supply a priority queue, the hit count and its relation
+/// to the true number of matches. Both queue accessors return references.
+/// The default paging methods use the queue to discard lower-ranked hits
+/// and extract the requested page. Collectors can customize how entries
+/// become hits and how the page is packaged in the result type.
 pub trait TopDocsCollector: Collector {
   /// The concrete priority-queue entry. The result type is provided by `TopDocsLike`.
   type Item: ScoreDocLike + Default + Into<<Self::TopDocsLike as TopDocsLike>::ScoreDocLike>;
@@ -47,12 +39,14 @@ pub trait TopDocsCollector: Collector {
   type TopDocsLike: TopDocsLike;
   fn pq(&self) -> &PriorityQueue<Self::Item, Self::Cmp>;
   fn pq_mut(&mut self) -> &mut PriorityQueue<Self::Item, Self::Cmp>;
+  /// Number of hits counted so far. See [`Self::get_total_hits_relation`].
   fn total_hits(&self) -> usize;
-  /// The total number of documents that matched this query.
+  /// Whether [`Self::total_hits`] is exact or a lower bound.
   fn get_total_hits_relation(&self) -> Relation;
 
-  /// Populates the results array with the ScoreDoc instances.
-  /// This can be overridden in case a different ScoreDoc type should be returned.
+  /// Pops `how_many` entries into the first `how_many` slots of `results`
+  /// in best-first order. By default each entry converts directly to a hit.
+  /// Field collectors also fill in the sort values for each hit.
   fn populate_results(
     &mut self,
     results: &mut [<Self::TopDocsLike as TopDocsLike>::ScoreDocLike],
@@ -66,14 +60,10 @@ pub trait TopDocsCollector: Collector {
     }
     Ok(())
   }
-  /// Returns a [`TopDocs`] instance containing the given results.
-  ///
-  /// If `results` is `None`, it means there are no results to return:
-  /// - either because there were 0 calls to `collect()`,
-  /// - or because the arguments to [`TopDocsCollector::top_docs`] were invalid.
-  ///
-  /// # Notes
-  /// Builds top docs from a score-doc slice and a starting offset.
+  /// Builds the collector's result for a page starting at rank `_start`.
+  /// The paging method passes `None` for a zero limit or a start at or
+  /// beyond the available hits, including an empty queue. It rejects
+  /// negative arguments before calling this method.
   fn new_top_docs(
     &self,
     results: Option<Vec<<Self::TopDocsLike as TopDocsLike>::ScoreDocLike>>,
@@ -81,6 +71,8 @@ pub trait TopDocsCollector: Collector {
   ) -> Self::TopDocsLike
   where
     Self: Sized;
+  /// Wraps a page in [`TopDocs`] with the collector's hit count and
+  /// relation. For `None`, returns [`Self::empty_top_docs`] with zero hits.
   fn default_new_top_docs(
     &self,
     results: Option<Vec<<Self::TopDocsLike as TopDocsLike>::ScoreDocLike>>,
@@ -115,17 +107,13 @@ pub trait TopDocsCollector: Collector {
     let size = self.top_docs_size() as i32;
     self.top_docs_with_start_limit(0, size)
   }
-  /// Returns the documents in the range `[start .. pq.size())` that were collected by this collector.
+  /// Returns the collected hits from zero-based rank `start` through the last
+  /// real hit. A start beyond the hits yields an empty result. A negative start
+  /// returns an error.
   ///
-  /// If `start >= pq.size()`, an empty [`TopDocs`] is returned.
-  ///
-  /// This method is convenient to call if the application always asks for the last results,
-  /// starting from the last "page".
-  ///
-  /// **NOTE:** you cannot call this method more than once for each search execution.
-  /// If you need to call it more than once, passing each time a different `start`,
-  /// call [`TopDocsCollector::top_docs`] once and select pages from the
-  /// complete set of collected hits.
+  /// A nonempty page removes its hits from the queue, leaving earlier ranks.
+  /// For several pages, call [`Self::top_docs`] once and select the desired
+  /// ranges from the returned hits.
   fn top_docs_with_start(&mut self, start: i32) -> Result<Self::TopDocsLike>
   where
     Self: Sized,
@@ -134,18 +122,14 @@ pub trait TopDocsCollector: Collector {
     let size = self.top_docs_size() as i32;
     self.top_docs_with_start_limit(start, size)
   }
-  /// Returns the documents in the range `[start .. start+how_many)` that were collected by this collector.
+  /// Returns at most `how_many` hits starting at zero-based rank `start`.
+  /// Clip the page to the available real hits. A start beyond the hits or a
+  /// zero limit yields an empty page without popping entries. Negative
+  /// arguments return an error.
   ///
-  /// If `start >= pq.size()`, an empty [`TopDocs`] is returned.
-  /// If `pq.size() - start < how_many`, then only the available documents in `[start .. pq.size())` are returned.
-  ///
-  /// This method is useful in cases where pagination of search results is allowed by the application,
-  /// and it attempts to optimize memory usage by allocating only as much space as requested by `how_many`.
-  ///
-  /// **NOTE:** you cannot call this method more than once for each search execution.
-  /// If you need to call it more than once, passing each time a different range,
-  /// call [`TopDocsCollector::top_docs`] once and select ranges from the
-  /// complete set of collected hits.
+  /// Reading a nonempty page discards worse entries and removes the page,
+  /// leaving the first `start` hits. To read multiple pages, call [`Self::top_docs`]
+  /// once and select ranges from the complete results.
   fn top_docs_with_start_limit(
     &mut self,
     start: i32,
@@ -192,7 +176,7 @@ pub trait TopDocsCollector: Collector {
 
     Ok(self.new_top_docs(Some(results), start))
   }
-  /// Used when a `top_docs` call has invalid parameters or too few results.
+  /// Builds an empty result with zero total hits.
   fn empty_top_docs() -> TopDocs<<Self::TopDocsLike as TopDocsLike>::ScoreDocLike>
   where
     Self: Sized,
@@ -201,18 +185,19 @@ pub trait TopDocsCollector: Collector {
   }
 }
 
+/// Queue and hit-count state shared by top document collectors.
 pub struct TopDocsCollectorBase<T, C> {
   /// The total number of documents that the collector encountered.
   pub(crate) total_hits: usize,
-  /// The priority queue which holds the top documents.
-  /// Note that different implementations of PriorityQueue give different meaning to 'top documents'.
-  /// HitQueue for example aggregates the top scoring documents,
-  /// while other PQ implementations may hold documents sorted by other criteria.
+  /// Holds the top hits under the supplied comparator, with the least
+  /// competitive retained hit at the root. A score queue keeps the highest
+  /// scores, while field queues order hits by their sort keys.
   pub(crate) pq: PriorityQueue<T, C>,
   /// Whether `total_hits` is exact or a lower bound.
   pub(crate) total_hits_relation: Relation,
 }
 impl<T, C> TopDocsCollectorBase<T, C> {
+  /// Starts with the supplied queue and an exact count of zero hits.
   pub fn new(pq: PriorityQueue<T, C>) -> Self {
     Self {
       total_hits: 0,

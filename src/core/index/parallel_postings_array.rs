@@ -20,7 +20,8 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::Result;
 
 pub(crate) struct ParallelPostingsArray {
-  // Each record is [term text start, current stream address, byte-pool start].
+  // Each record holds the term text offset, the integer-pool offset of the stream
+  // addresses and the byte-pool start of the first slices.
   pub(crate) starts: Vec<[i32; 3]>,
 }
 

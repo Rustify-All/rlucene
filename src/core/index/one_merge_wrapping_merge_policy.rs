@@ -32,12 +32,11 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
-/// Applies a wrapper to each [`OneMerge`](crate::core::index::merge_policy::OneMerge)
-/// returned by the underlying merge policy.
+/// Wraps each [`OneMerge`](crate::core::index::merge_policy::OneMerge) selected for
+/// existing segments, including forced and full-flush merges. For imports, the
+/// underlying policy’s codec-reader plan passes through unchanged.
 ///
-/// # Experimental
-///
-/// This API is experimental and may change in incompatible ways.
+/// This API is experimental and may change incompatibly.
 pub struct OneMergeWrappingMergePolicy<D>
 where
   D: Directory,
@@ -62,7 +61,7 @@ impl<D> OneMergeWrappingMergePolicy<D>
 where
   D: Directory,
 {
-  /// Wraps `in_` and applies `wrap_one_merge` to each merge it selects.
+  /// Applies `wrap_one_merge` to the segment merges selected by `in_`.
   pub fn new<T, W>(in_: T, wrap_one_merge: W) -> Self
   where
     T: Into<MergePolicyEnum<D>>,

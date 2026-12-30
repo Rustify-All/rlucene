@@ -27,8 +27,7 @@ pub trait SortableBytesRefArray<'a> {
   fn clear(&mut self);
   /// Returns the number of values appended so far
   fn size(&self) -> usize;
-  /// Sort all values by the provided comparator and return an iterator over
-  /// the sorted values  */
+  /// Iterator over the stored values in comparator order.
   type Iter;
   /// Sorts the stored values using `comp` and returns an iterator in sorted order.
   fn iterator<C>(&'a self, comp: C) -> Result<Self::Iter>

@@ -42,7 +42,10 @@ use crate::core::util::error::lucene_error::Result;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
-/// Distance query for LatLonDocValuesField.
+/// Matches a document if at least one latitude/longitude doc value lies
+/// in the inclusive box. Lower bounds round up and upper bounds round down
+/// on the encoded grid. A longitude range that crosses the dateline covers
+/// the two intervals on either side of it.
 #[derive(Debug, Clone)]
 pub struct LatLonDocValuesBoxQuery {
   id: Identity,

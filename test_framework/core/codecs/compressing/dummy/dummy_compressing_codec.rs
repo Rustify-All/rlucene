@@ -101,16 +101,18 @@ impl Compressor for DummyCompressor {
 
 impl Closeable for DummyCompressor {}
 
-/// Compression codec that does not compress data, useful for testing.
-// In its own module to make sure the compressing codec types are visible
-// enough to let people write their own compression mode.
+/// Exercises the chunked stored fields and term vector formats without
+/// compressing the bytes. The decoder reads through the end of the requested
+/// slice and sets its offset and length in the output buffer.
+// Keeping this mode in a child module exercises the visibility needed to
+// implement a custom mode outside the parent codec module.
 #[derive(Clone)]
 pub struct DummyCompressingCodec {
   base: CompressingCodec,
 }
 
 impl DummyCompressingCodec {
-  /// Constructor that allows configuring the chunk size.
+  /// Configures the chunk byte target, document limit, suffix and block shift.
   pub fn new(
     chunk_size: i32,
     max_docs_per_chunk: i32,
@@ -130,7 +132,7 @@ impl DummyCompressingCodec {
     })
   }
 
-  /// Default constructor.
+  /// Uses 16 KiB chunks, at most 128 documents per chunk, an empty suffix and a block shift of 10.
   pub fn default_instance() -> Result<Self> {
     Self::new(1 << 14, 128, false, 10)
   }

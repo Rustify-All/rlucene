@@ -53,8 +53,9 @@ impl PosixNativeAccess {
   }
 
   fn to_advice(read_advice: &ReadAdvice) -> Option<Advice> {
-    // Translate normal, random and sequential reads to the corresponding OS hints.
-    // Preloading is handled separately, so it needs no special advice here.
+    // Map normal, random and sequential access to their POSIX hints.
+    // RandomPreload maps to Normal here. The directory’s preload policy
+    // decides separately whether to touch pages when opening the file.
     match read_advice {
       ReadAdvice::Normal | ReadAdvice::RandomPreload => Some(Advice::Normal),
       ReadAdvice::Random => Some(Advice::Random),

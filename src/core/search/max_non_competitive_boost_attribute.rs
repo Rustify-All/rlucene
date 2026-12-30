@@ -17,29 +17,22 @@
 use crate::core::index::BytesRef;
 use crate::core::util::attribute::Attribute;
 
-/// Add this [`Attribute`] to a fresh [`AttributeSource`](crate::core::util::attribute_source::AttributeSource) before calling
-/// [`MultiTermQuery::get_terms_enum`](crate::core::search::multi_term_query::MultiTermQuery::get_terms_enum). [`FuzzyQuery`](crate::core::search::fuzzy_query::FuzzyQuery) is using this to control
-/// its internal behaviour to only return competitive terms.
-///
-/// **Please note:** A [`RewriteMethod`](crate::core::search::multi_term_query::RewriteMethod)
-/// adds this attribute to an empty [`AttributeSource`](crate::core::util::attribute_source::AttributeSource)
-/// shared by all segments during query rewriting. The attribute source is passed to each segment's
-/// [`MultiTermQuery::get_terms_enum`](crate::core::search::multi_term_query::MultiTermQuery::get_terms_enum)
-/// call. Top-terms rewrite implementations use it to publish the current non-competitive boost.
+/// Publishes the weakest boost and its tie-breaking term during top-terms rewriting.
+/// The rewrite keeps a queue across leaves and updates the active terms enumerator’s
+/// attributes when the queue is full. [`FuzzyQuery`](crate::core::search::fuzzy_query::FuzzyQuery)
+/// can use this cutoff to narrow the edit distance for subsequent candidates.
 ///
 /// This API is for internal use.
 pub trait MaxNonCompetitiveBoostAttribute: Attribute {
-  /// This is the maximum boost that would not be competitive.
+  /// Sets the boost cutoff. At equal boost, term order can still decide which term wins.
   fn set_max_non_competitive_boost(&mut self, max_non_competitive_boost: f32);
 
-  /// This is the maximum boost that would not be competitive. Default is
-  /// negative infinity, which means every term is competitive.
+  /// Returns the boost cutoff. The default, negative infinity, admits every finite boost.
   fn get_max_non_competitive_boost(&self) -> f32;
 
-  /// This is the term or `None` of the term that triggered the boost change.
+  /// Sets the term used to break ties at the cutoff, or clears it with `None`.
   fn set_competitive_term(&mut self, competitive_term: Option<BytesRef<Vec<u8>>>);
 
-  /// This is the term or `None` of the term that triggered the boost change.
-  /// Default is `None`, which means every term is competitoive.
+  /// Borrows the term at the cutoff, if supplied. The default is `None`.
   fn get_competitive_term(&self) -> Option<&BytesRef<Vec<u8>>>;
 }

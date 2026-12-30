@@ -24,10 +24,8 @@ use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::access::ByteSource;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Exposes a multi-valued iterator view over a single-valued iterator.
-///
-/// This can be used if you want to have one multi-valued implementation that
-/// works for both single-valued and multi-valued types.
+/// Presents sorted DocValues as a sorted set with one ordinal per document that
+/// has a value. Successful document advances cache that ordinal for `next_ord`.
 pub struct SingletonSortedSetDocValues<S> {
   pub(crate) inner: Option<S>,
   ord: i64,
@@ -51,7 +49,7 @@ where
       .ok_or_else(|| LuceneError::illegal_state("wrapped SortedDocValues is not available"))
   }
 
-  /// Creates a multi-valued view over the provided SortedDocValues.
+  /// Takes ownership of a sorted cursor that is still before its first document.
   pub fn new(inner: S) -> Result<Self> {
     if inner.doc_id() != -1 {
       return Err(LuceneError::illegal_state(format!(
@@ -65,6 +63,8 @@ where
     })
   }
 
+  /// Takes the wrapped values before iteration begins. Returns an error if
+  /// the iterator has advanced or the values have already been taken.
   pub fn get_sorted_doc_values(&mut self) -> Result<S> {
     let inner = self.inner_ref()?;
     if inner.doc_id() != -1 {

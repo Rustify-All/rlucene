@@ -24,7 +24,9 @@ use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
 
-/// A delegating Directory that records which files were written to and deleted.
+/// Tracks names created through this directory, including temporary files,
+/// copies and rename destinations. Successful deletes and renames remove the
+/// old names. The set represents tracked files, not a history of operations.
 pub struct TrackingDirectoryWrapper<D> {
   pub(crate) in_: D,
   created_filenames: Mutex<HashSet<String>>,
@@ -39,7 +41,7 @@ impl<D> TrackingDirectoryWrapper<D> {
     }
   }
 
-  /// NOTE: returns a copy of the created files.
+  /// Returns an independent snapshot of the tracked names.
   pub fn get_created_files(&self) -> HashSet<String> {
     self.created_filenames.lock().clone()
   }

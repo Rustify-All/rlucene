@@ -440,7 +440,7 @@ fn zz_unpack_attribute_with_offset(packed: &str, offset: usize, result: &mut [i3
 /// For lexical state `l = 2 * k` with nonnegative `k`, entries `l` and `l + 1`
 /// give the DFA start states normally and at the beginning of a line, respectively.
 const ZZ_LEXSTATE: [usize; 2] = [0, 0];
-/// This character denotes the end of file
+/// End-of-input sentinel returned in place of a token type.
 pub const YYEOF: i32 = -1;
 
 /// Lexical States
@@ -566,7 +566,8 @@ impl StandardTokenizerImpl {
       self.zz_buffer.shrink_to_fit();
     }
   }
-  /// Translates raw input code points to DFA table row
+  /// Maps a Unicode scalar to a character class. The current DFA state
+  /// selects the transition row and this class selects the column.
   fn zz_cmap(input: i32, top: &[i32], blocks: &[u8]) -> u8 {
     let input = input as usize;
     let offset = input & 255;
@@ -576,13 +577,12 @@ impl StandardTokenizerImpl {
       blocks[top[input >> 8] as usize | offset]
     }
   }
-  /// Refills the input buffer.
+  /// Moves the current match and any unread input to the start of the
+  /// buffer and fills the remaining UTF-16 window. Returns `false` if the
+  /// scanner can consume another character. A full window can end the
+  /// current match even when the reader has more input.
   ///
-  /// Returns `false` if and only if input is available after refilling.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if any I/O error occurs.
+  /// Propagates read errors and rejects a zero count for a nonempty read.
   #[inline(never)]
   fn zz_refill(&mut self) -> Result<bool> {
     // Make room by moving the unread text to the beginning of the buffer.
@@ -753,23 +753,14 @@ impl StandardTokenizerImpl {
       .iter()
       .collect()
   }
-  /// Returns the character at the given position from the matched text.
-  ///
-  /// Reads the character directly from the scan buffer without allocating the string
-  /// returned by [`Self::yytext`].
-  ///
-  /// # Parameters
-  ///
-  /// * `position` - The position of the character to fetch. A value from `0` to
-  ///   `yylength() - 1`.
-  ///
-  /// # Returns
-  ///
-  /// The character at `position`.
+  /// Reads the `char` at zero-based character index `position` in the
+  /// match without allocating the string returned by [`Self::yytext`].
+  /// Use an index smaller than [`Self::yylength`].
   pub fn yycharat(&self, position: usize) -> char {
     self.zz_buffer[self.zz_start_read + position]
   }
-  /// Returns the length of the matched text region.
+  /// Returns the number of Rust `char` values in the match. The scanner
+  /// tracks its UTF-16 length separately for token offsets.
   pub fn yylength(&self) -> usize {
     self.zz_marked_pos - self.zz_start_read
   }
@@ -798,14 +789,13 @@ impl StandardTokenizerImpl {
       "{message}"
     )
   }
-  /// Pushes the specified number of characters back into the input stream.
+  /// Shortens the match by `number` Rust characters so the next scan
+  /// reads them again. Subtract their UTF-16 widths from the length used
+  /// to advance the input offset.
   ///
-  /// They will be read again by the next call of the scanning method.
+  /// # Panics
   ///
-  /// # Parameters
-  ///
-  /// * `number` - The number of characters to be read again. This number must not
-  ///   be greater than `yylength()`.
+  /// Panics if `number` exceeds [`Self::yylength`].
   pub fn yypushback(&mut self, number: usize) {
     if number > self.yylength() {
       Self::zz_scan_error(ZZ_PUSHBACK_2BIG);
@@ -817,14 +807,9 @@ impl StandardTokenizerImpl {
       .map(|ch| ch.len_utf16())
       .sum::<usize>();
   }
-  /// Resumes scanning until the next regular expression is matched, the end of
-  /// input is reached, or an I/O error occurs.
-  ///
-  /// Returns the next token.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if any I/O error occurs.
+  /// Runs the DFA until it recognizes a token or reaches the end of the
+  /// input. Returns a token type or `YYEOF`. Unrecognized text matched by
+  /// the fallback rule is skipped. Reader errors propagate to the caller.
   pub fn get_next_token(&mut self) -> Result<i32> {
     // Cache the scanner tables locally.
     let zz_trans = ZZ_TRANS.as_slice();

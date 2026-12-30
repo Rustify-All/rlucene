@@ -25,9 +25,9 @@ use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::top_knn_collector::TopKnnCollector;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::hnsw::blocking_float_heap::BlockingFloatHeap;
-/// TopKnnCollectorManager responsible for creating [`TopKnnCollector`] instances. When
-/// concurrency is supported, the [`BlockingFloatHeap`] is used to track the global top scores
-/// collected across all leaves.
+/// Creates [`TopKnnCollector`] instances. If the searcher has more than one leaf,
+/// share a [`BlockingFloatHeap`] of competitive scores even when the leaves are
+/// searched sequentially.
 pub struct TopKnnCollectorManager {
   // Number of nearest neighbors requested across leaves.
   k: usize,
@@ -61,12 +61,10 @@ impl KnnCollectorManager for TopKnnCollectorManager {
     = KnnCollectorEnum<MultiLeafKnnCollector<'a, TopKnnCollector>, TopKnnCollector>
   where
     Self: 'a;
-  /// Return a new [`TopKnnCollector`] instance.
-  ///
-  /// # Arguments
-  ///
-  /// * `visited_limit` - the maximum number of nodes that the search is allowed to visit
-  /// * `context` - the leaf reader context
+  /// Creates a [`TopKnnCollector`] with a budget of `visited_limit` node
+  /// visits for this leaf. When the manager has a shared score queue,
+  /// wrap the collector in a [`MultiLeafKnnCollector`] to share competitive
+  /// similarities across leaves. The choice is independent of the leaf context.
   fn new_collector<LR>(
     &self,
     visited_limit: usize,

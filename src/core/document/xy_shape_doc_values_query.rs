@@ -35,7 +35,9 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Bounding box query for XYShape doc values.
+/// Tests binary Cartesian shape doc values against a query component.
+/// The box query supplies one rectangle. The supported relations are
+/// `Intersects`, `Within` and `Disjoint`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct XYShapeDocValuesQuery {
   base: SpatialQuery<XYGeometryEnum>,

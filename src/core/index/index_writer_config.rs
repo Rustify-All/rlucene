@@ -61,22 +61,17 @@ impl<D> IndexWriterConfig<D>
 where
   D: Directory,
 {
-  /// Creates a new config using the default analyzer.
-  ///
-  /// By default, [`TieredMergePolicy`](crate::core::index::tiered_merge_policy::TieredMergePolicy)
-  /// is used for merging. This merge policy is free to select non-contiguous
-  /// merges, which means doc IDs may not remain monotonic over time. If this is
-  /// a problem, switch to a log-style merge policy.
+  /// Creates a configuration with [`StandardAnalyzer`] and
+  /// [`TieredMergePolicy`](crate::core::index::tiered_merge_policy::TieredMergePolicy).
+  /// Tiered merging can select noncontiguous segments and change relative document
+  /// order. Consider a log merge policy if merges must select adjacent segments.
   pub fn new() -> Result<Self> {
     Self::with_analyzer(StandardAnalyzer::new())
   }
 
-  /// Creates a new config with the provided analyzer.
-  ///
-  /// By default, [`TieredMergePolicy`](crate::core::index::tiered_merge_policy::TieredMergePolicy)
-  /// is used for merging. This merge policy is free to select non-contiguous
-  /// merges, which means doc IDs may not remain monotonic over time. If this is
-  /// a problem, switch to a log-style merge policy.
+  /// Creates a configuration with the supplied analyzer and the same tiered
+  /// merge policy as [`Self::new`]. It can select noncontiguous segments.
+  /// A log merge policy restricts selection to adjacent segments.
   pub fn with_analyzer<T>(analyzer: T) -> Result<Self>
   where
     T: Into<AnalyzerEnum>,
@@ -86,25 +81,28 @@ where
     })
   }
 
-  /// Sets the RAM buffer size while retaining the construction-time builder.
+  /// Sets the RAM budget in MiB for automatic flushing. The default policy counts
+  /// queued deletes as well as active indexing buffers.
   pub fn set_ram_buffer_size_mb(&mut self, ram_buffer_size_mb: f64) -> &mut Self {
     LiveIndexWriterConfig::set_ram_buffer_size_mb(&self.base, ram_buffer_size_mb);
     self
   }
 
-  /// Sets the document flush threshold while retaining the construction-time builder.
+  /// Sets the per-thread document limit for automatic flushing. The default is
+  /// [`DISABLE_AUTO_FLUSH`] for this trigger.
   pub fn set_max_buffered_docs(&mut self, max_buffered_docs: i32) -> &mut Self {
     LiveIndexWriterConfig::set_max_buffered_docs(&self.base, max_buffered_docs);
     self
   }
 
-  /// Sets compound-file use while retaining the construction-time builder.
+  /// Sets whether newly flushed segments use compound files. The merge policy
+  /// decides the layout for merged segments.
   pub fn set_use_compound_file(&mut self, use_compound_file: bool) -> &mut Self {
     LiveIndexWriterConfig::set_use_compound_file(&self.base, use_compound_file);
     self
   }
 
-  /// Sets the merge policy while retaining the construction-time builder.
+  /// Sets the policy that selects segments to merge.
   pub fn set_merge_policy<T>(&mut self, merge_policy: T) -> &mut Self
   where
     T: Into<MergePolicyEnum<D>>,
@@ -113,7 +111,8 @@ where
     self
   }
 
-  /// Sets the flushing behavior.
+  /// Selects the policy that marks per-thread writers for flushing and requests
+  /// application of buffered deletes.
   pub fn set_flush_policy<T>(&mut self, flush_policy: T) -> &mut Self
   where
     T: Into<FlushPolicyEnum>,
@@ -131,24 +130,21 @@ where
     self
   }
 
-  /// Sets if calls to [`IndexWriter::close`](crate::core::index::index_writer::IndexWriter::close) should first commit before closing.
-  ///
-  /// Use `true` to match the behavior of Lucene 4.x.
+  /// Controls [`IndexWriter::close`](crate::core::index::index_writer::IndexWriter::close).
+  /// The default, `true`, commits pending changes before shutdown. With `false`,
+  /// close rolls back uncommitted changes.
   pub fn set_commit_on_close(&mut self, commit_on_close: bool) -> &mut Self {
     self.base.commit_on_close = commit_on_close;
     self
   }
 
-  /// Expert: sets the amount of time to wait for full-flush merges during
-  /// commit or getting a reader from the writer.
+  /// Sets the wait in milliseconds for selected merges during commit preparation
+  /// and near-real-time reader creation. A nonpositive value skips this optional
+  /// merge work. When the wait expires, the snapshot uses outputs collected so far.
+  /// Later completions can still update the live index.
   ///
-  /// If this time is reached, commit proceeds based on segments merged up to
-  /// that point. The merges are not aborted and will still run to completion
-  /// independent of the commit or get-reader call, like natural segment merges.
-  ///
-  /// Set to `0` to disable merging on full flush. If a serial merge scheduler is
-  /// used and a non-zero timeout is configured, full-flush merges always wait
-  /// for the merge to finish without honoring the configured timeout.
+  /// The wait starts after scheduling. A serial scheduler runs its merges inline,
+  /// so this setting does not bound the total time spent in the call.
   pub fn set_max_full_flush_merge_wait_millis(
     &mut self,
     max_full_flush_merge_wait_millis: i64,
@@ -179,17 +175,14 @@ where
     self
   }
 
-  /// Expert: sets the compatibility version to use for this index.
+  /// Sets the creation major version for a new index. Accepts the current major
+  /// version (the default) or the preceding one. Appending preserves the existing
+  /// index creation version. Importing indexes requires matching creation versions.
+  /// Choosing an earlier version affects future compatibility.
   ///
-  /// If the index is created, it will use the given major version for
-  /// compatibility. It is sometimes useful to set the previous major version for
-  /// compatibility because adding indexes only accepts indexes written with the
-  /// same major version as the current index. If the index already exists, this
-  /// value is ignored. The default value is the major version of the latest
-  /// version.
+  /// # Errors
   ///
-  /// NOTE: Changing the creation version reduces backward compatibility
-  /// guarantees.
+  /// Returns an error if the requested major version is outside the supported range.
   pub fn set_index_created_version_major(
     &mut self,
     index_created_version_major: i32,
@@ -213,19 +206,10 @@ where
     Ok(self)
   }
 
-  /// Expert: allows an optional [`IndexDeletionPolicyEnum`] implementation to
-  /// be specified.
-  ///
-  /// This controls when prior commits are deleted from the index. The default
-  /// policy is keep-only-last-commit, which removes all prior commits as soon as
-  /// a new commit is done. A custom policy can keep previous point-in-time
-  /// commits alive for some time, allowing readers to refresh to the new commit
-  /// without having the old commit deleted underneath them.
-  ///
-  /// This is necessary on filesystems that do not support delete-on-last-close
-  /// semantics, which point-in-time search normally relies on.
-  ///
-  /// Only takes effect when [`IndexWriter`](crate::core::index::index_writer::IndexWriter) is first created.
+  /// Selects the commit retention policy when creating the writer. The default
+  /// retains only the newest commit. Keeping older snapshots for a grace period
+  /// can give readers time to refresh on filesystems without deletion on last
+  /// close. Actual file removal depends on the remaining references.
   pub fn set_index_deletion_policy<T>(&mut self, deletion_policy: T) -> &mut Self
   where
     T: Into<IndexDeletionPolicyEnum<D>>,
@@ -234,7 +218,9 @@ where
     self
   }
 
-  /// Sets the [`Sort`] order to use for all flushed and merged segments.
+  /// Sets the [`Sort`] for flushed and merged segments. Every field must supply
+  /// an index sorter. The configuration records the named sort fields for update
+  /// validation after all sorters have been checked.
   pub fn set_index_sort<T>(&mut self, sort: T) -> Result<&mut Self>
   where
     T: Into<Arc<Sort>>,
@@ -271,25 +257,15 @@ where
     self
   }
 
-  /// Sets the soft deletes field.
+  /// Names the doc values field whose presence marks a document as soft-deleted.
+  /// The default `None` disables this feature. Once applied, the marker hides the
+  /// document from the writer’s live view. A merge policy can retain marked
+  /// documents by changing the live-docs mask used for merging.
   ///
-  /// A soft delete field is a doc-values field that marks a document as
-  /// soft-deleted if the document has at least one value in that field. A
-  /// soft-deleted document is treated as if it has been hard-deleted through the
-  /// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) API. Merges reclaim soft-deleted as well as hard-deleted
-  /// documents, and index readers obtained from the writer reflect all deleted
-  /// documents in their live docs.
-  ///
-  /// Soft deletes allow documents to be retained across merges if the merge
-  /// policy modifies the live docs of a merge reader.
-  ///
-  /// There is currently no API support to undelete a soft-deleted document; it
-  /// must be re-indexed.
-  ///
-  /// The default is `None`, which disables soft deletes. If soft deletes are
-  /// enabled, documents can still be hard-deleted. Hard-deleted documents are
-  /// not considered soft-deleted even if they have a value in the soft deletes
-  /// field.
+  /// While the document is still present, a document-ID update can clear the
+  /// marker with [`IndexWriter::try_update_doc_value`](crate::core::index::index_writer::IndexWriter::try_update_doc_value).
+  /// A hard deletion takes precedence when counting deletions, even when a marker
+  /// is present. Removed documents must be indexed again.
   pub fn set_soft_deletes_field<T>(&mut self, soft_deletes_field: T) -> &mut Self
   where
     T: Into<String>,
@@ -299,7 +275,7 @@ where
     self
   }
 
-  /// Set event listener to record key events in [`IndexWriter`](crate::core::index::index_writer::IndexWriter).
+  /// Sets the listener for the start and end of the commit-time full-flush merge wait.
   pub fn set_index_writer_event_listener<T>(&mut self, event_listener: T) -> &mut Self
   where
     T: Into<IndexWriterEventListenerEnum>,
@@ -308,9 +284,8 @@ where
     self
   }
 
-  /// Set the merged segment warmer.
-  ///
-  /// Takes effect on the next merge.
+  /// Sets the optional warmer used when a merge opens a pooled reader before
+  /// publishing its output. Passing `None` disables warming.
   pub fn set_merged_segment_warmer(
     &mut self,
     merge_segment_warmer: Option<IndexReaderWarmerEnum<D>>,
@@ -324,18 +299,11 @@ where
     self.base.merged_segment_warmer.read().clone()
   }
 
-  /// Sets the parent document field.
-  ///
-  /// If this optional property is set, [`IndexWriter`](crate::core::index::index_writer::IndexWriter) adds an internal field to
-  /// every root document added to the index writer. A document is considered a
-  /// parent document if it is the last document in a document block indexed via
-  /// block document APIs, and individual documents added via single-document
-  /// methods are also considered parent documents.
-  ///
-  /// This property is optional for indexes that do not use document blocks in
-  /// combination with index sorting. In order to maintain the API guarantee that
-  /// document order within a block is not altered by [`IndexWriter`](crate::core::index::index_writer::IndexWriter), a marker for
-  /// parent documents is required.
+  /// Names the internal field marking the last document in each block. A document
+  /// added on its own also receives the marker. The marker allows index sorting
+  /// to preserve document order within a block. For indexes created with major
+  /// version 10 or later, adding a multi-document block with index sorting enabled
+  /// requires a parent field.
   pub fn set_parent_field<T>(&mut self, parent_field: T) -> &mut Self
   where
     T: Into<String>,
@@ -345,20 +313,14 @@ where
     self
   }
 
-  /// Sets whether [`IndexWriter`](crate::core::index::index_writer::IndexWriter) should pool readers without requiring a
-  /// near-real-time reader to have been opened from the writer.
-  ///
-  /// If set to `false`, [`IndexWriter`](crate::core::index::index_writer::IndexWriter) will still pool readers once a reader is
-  /// opened from the writer.
-  ///
-  /// Only takes effect when [`IndexWriter`](crate::core::index::index_writer::IndexWriter) is first created.
+  /// Controls pooling from writer startup. Opening a near-real-time reader enables
+  /// pooling even if it was disabled at construction.
   pub fn set_reader_pooling(&mut self, reader_pooling: bool) -> &mut Self {
     self.base.reader_pooling = reader_pooling;
     self
   }
-  /// Set the comparator for sorting leaf readers. A [`DirectoryReader`](crate::core::index::directory_reader::DirectoryReader) opened
-  /// from an [`IndexWriter`](crate::core::index::index_writer::IndexWriter) with this configuration will have its leaf readers
-  /// sorted with the provided leaf sorter.
+  /// Sets an optional comparator for the leaves of directory readers opened from
+  /// this writer. Leaf order determines document bases in the composite reader.
   pub fn set_leaf_sorter(&mut self, leaf_sorter: Option<LeafSorter<D>>) -> &mut Self {
     self.base.leaf_sorter = leaf_sorter;
     self
@@ -408,36 +370,35 @@ pub enum OpenMode {
   CreateOrAppend,
 }
 
-/// Denotes a flush trigger is disabled.
+/// Disables an individual automatic flush trigger.
 pub const DISABLE_AUTO_FLUSH: i32 = -1;
 
-/// Disabled by default (because IndexWriter flushes by RAM usage by default).
+/// Legacy count limit for buffered delete terms. The default flush policy uses
+/// the memory occupied by the queue and does not consult this constant.
 pub const DEFAULT_MAX_BUFFERED_DELETE_TERMS: i32 = DISABLE_AUTO_FLUSH;
 
-/// Disabled by default (because IndexWriter flushes by RAM usage by default).
+/// The default policy starts with the per-thread document count trigger disabled.
 pub const DEFAULT_MAX_BUFFERED_DOCS: i32 = DISABLE_AUTO_FLUSH;
 
-/// Default value is 16 MB (which means flush when buffered docs consume approximately 16 MB RAM).
+/// Default automatic flush budget of 16 MiB for active buffers and queued deletes.
 pub const DEFAULT_RAM_BUFFER_SIZE_MB: f64 = 16.0;
 
-/// Default setting (true) for `set_reader_pooling`.
-///
-/// We changed this default to true with concurrent deletes/updates (LUCENE-7868),
-/// because we will otherwise need to open and close segment readers more frequently.
-/// False is still supported, but will have worse performance since readers will
-/// be forced to aggressively move all state to disk.
+/// Reader pooling is enabled by default (LUCENE-7868). Reusing readers avoids
+/// repeated opens, closes and writes of pending state during concurrent deletes
+/// and updates. A near-real-time open also enables pooling.
 pub const DEFAULT_READER_POOLING: bool = true;
 
-/// Default value is 1945. Change using `set_ram_per_thread_hard_limit_mb`.
+/// Per-thread RAM limit in MiB. Flush control checks this independently of the
+/// normal automatic flush thresholds.
 pub const DEFAULT_RAM_PER_THREAD_HARD_LIMIT_MB: i32 = 1945;
 
-/// Default value for compound file system for newly written segments (set to `true`).
-/// For batch indexing with very large ram buffers use `false`.
+/// Newly flushed segments use compound files by default. Disabling conversion
+/// can reduce extra I/O when bulk indexing with large buffers.
 pub const DEFAULT_USE_COMPOUND_FILE_SYSTEM: bool = true;
 
 /// Default value for whether calls to [`IndexWriter::close`](crate::core::index::index_writer::IndexWriter::close) include a commit.
 pub const DEFAULT_COMMIT_ON_CLOSE: bool = true;
 
-/// Default value for time to wait for merges on commit or getReader (when using a
+/// Default time in milliseconds to wait for merges on commit or when opening a near-real-time reader (with a
 /// [`MergePolicy`](crate::core::index::merge_policy::MergePolicy) that implements [`MergePolicy::find_full_flush_merges`](crate::core::index::merge_policy::MergePolicy::find_full_flush_merges)).
 pub const DEFAULT_MAX_FULL_FLUSH_MERGE_WAIT_MILLIS: i64 = 500;

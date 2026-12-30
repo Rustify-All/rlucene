@@ -34,7 +34,8 @@ use crate::test_framework::core::util::test_util::{DefaultNormsFormat, TestUtil}
 use std::sync::Arc;
 use std::thread::ThreadId;
 
-/// Just like the default but with additional asserts.
+/// Wraps the default norms format. Checks that document IDs increase within
+/// the segment and that a merge reader is used on its creating thread.
 pub struct AssertingNormsFormat {
   in_: DefaultNormsFormat,
 }

@@ -54,10 +54,12 @@ pub trait TermToBytesRefAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
 
-  /// Retrieve this attribute’s [`BytesRef`]. The bytes are updated from the current term.
-  /// The returned reference stays valid only until the next call to
-  /// `increment_token()`.
-  /// Implementations may reuse the existing buffer or create a new one.
+  /// Returns the current term's bytes if present. A character term
+  /// encodes its valid text into a reusable buffer. A binary term can
+  /// return `None` if no bytes have been set.
+  ///
+  /// The result borrows the attribute. Copy the bytes before advancing
+  /// the stream if they must outlive the current token.
   fn get_bytes_ref(&mut self) -> Result<Option<&BytesRef<Vec<u8>>>>;
 }
 

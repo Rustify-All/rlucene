@@ -38,7 +38,7 @@ use std::sync::Arc;
 ///
 /// At indexing time, the indexer calls
 /// [`compute_norm(field_state: &FieldInvertState)`](Self::compute_norm)
-/// to allow your implementation to set a per-document normalization value. This norm byte
+/// to allow your implementation to set a per-document normalization value. This encoded value
 /// is later accessible via
 /// [`LeafReader::get_norm_values`](crate::core::index::leaf_reader::LeafReader::get_norm_values).
 /// Lucene makes no assumption about its contents, but it’s most commonly used for length
@@ -78,8 +78,8 @@ use std::sync::Arc;
 /// [indexing](crate::core::index::index_writer::IndexWriter::add_document_with_similarity)
 /// and [searching](crate::core::search::index_searcher::IndexSearcher::set_similarity).
 pub trait Similarity: Display + Send + Sync + 'static {
-  /// Resolves the TF-IDF similarity used to compute inverse document frequency for a field.
-  /// Per-field wrappers delegate to the similarity selected for this field.
+  /// Returns a TF-IDF model for this field if available. The default returns
+  /// `None`. Per-field implementations can delegate to their selected model.
   fn as_tfidf(&self, _field: &str) -> Option<TFIDFSimilarity> {
     None
   }
@@ -91,40 +91,26 @@ pub trait Similarity: Display + Send + Sync + 'static {
   fn get_discount_overlaps(&self) -> bool {
     true
   }
-  /// Computes the normalization value for a field at index-time.
+  /// Computes a field’s norm at indexing time from its [`FieldInvertState`].
+  /// For `IndexOptions::Docs`, encode the number of distinct terms. Otherwise use
+  /// the token count, subtracting overlaps when [`Self::get_discount_overlaps`] is
+  /// enabled. [`SmallFloat::int_to_byte4`] packs the count into a byte which is
+  /// sign-extended through `i8` to `i64`. Longer fields generally score lower.
   ///
-  /// The default implementation uses [`SmallFloat::int_to_byte4`] to encode the number of terms
-  /// into a single byte.
+  /// The built-in models share this encoding. Switching between compatible
+  /// models can reuse existing norms. Reindex to apply a different encoding to
+  /// documents already in the index.
   ///
-  /// **Warning:** The default implementation is used by Lucene's supplied similarity implementations,
-  /// allowing you to swap in a different [`Similarity`] at runtime without reindexing. If you
-  /// provide a different implementation, you **must** reindex documents for the change to take effect.
+  /// The indexing chain stores zero for a field with no indexed tokens and rejects
+  /// a zero norm for a nonempty field. For scoring a match, one is the most
+  /// favorable norm. For any valid frequency and norms with `n1 > n2` in unsigned
+  /// order, the scorer must satisfy
   ///
-  /// Matches in longer fields generally contribute less to the score. For
-  /// `IndexOptions::Docs`, the default norm encodes the number of unique terms.
-  /// Other fields use the token count, discounting overlaps if configured.
-  ///
-  /// For a given term-document frequency, greater unsigned norms must produce scores that are
-  /// lower or equal. That is, for two encoded norms `n1` and `n2` (treated as unsigned) where
-  /// `n1 > n2`, it must hold that:
   /// ```text
   /// SimScorer::score(freq, n1) <= SimScorer::score(freq, n2)
   /// ```
-  /// for any valid `freq`.
   ///
-  /// `0` is not a legal norm value; `1` produces the highest possible scores.
-  ///
-  /// # Experimental
-  ///
-  /// This API is experimental and may change in future releases.
-  ///
-  /// # Arguments
-  ///
-  /// - `state`: accumulated state of term processing for this field (`FieldInvertState`).
-  ///
-  /// # Returns
-  ///
-  /// The default encoding sign-extends the norm byte from `i8` to `i64`.
+  /// This API is experimental.
   fn compute_norm(&self, state: &FieldInvertState) -> Result<i64> {
     let num_terms = if state.get_index_options() == IndexOptions::Docs {
       state.get_unique_term_count()
@@ -210,11 +196,10 @@ pub trait SimScorer {
   ///
   fn score(&self, freq: f32, norm: i64) -> f32;
 
-  /// Explains the score for a document. Takes ownership of `freq`, which
-  /// describes how the sloppy term frequency was computed. Pass the encoded
-  /// norm from [`Similarity::compute_norm`] or `1` when norms are disabled.
-  /// The default implementation reports the score and frequency. Models can
-  /// provide more detail about the factors in their formula.
+  /// Explains a document’s score using the supplied frequency explanation and the
+  /// encoded norm, or one when norms are disabled. The default converts the frequency
+  /// to `f32`, scores it and includes it in the description without retaining the
+  /// input as a child. Models can provide more detailed explanations.
   fn explain(&self, freq: Explanation, norm: i64) -> Result<Explanation> {
     let freq_value = freq.get_value().to_f32().ok_or_else(|| {
       LuceneError::illegal_argument(format!("cannot convert to f32: {}", freq.get_value()))

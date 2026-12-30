@@ -40,9 +40,9 @@ use std::sync::Arc;
 pub(crate) type DocBits = Arc<CodecLiveDocsBits>;
 
 enum LiveDocsState {
-  // Read-only live docs.
+  // Read-only live bits that can be shared with readers.
   ReadOnly(DocBits),
-  // Writable live docs.
+  // Private bits that can be updated until the next snapshot is taken.
   Writable(FixedBitSet),
 }
 
@@ -85,9 +85,10 @@ impl Bits for LiveDocsState {
   }
 }
 
-/// This struct handles accounting and applies pending deletes for live segment readers.
+/// Tracks hard deletions for one segment and writes a new live-document generation
+/// when there are pending changes.
 pub(crate) struct PendingDeletes {
-  // SegmentInfo::id
+  // Stable segment ID used to find the matching commit metadata.
   pub(crate) info_id: Arc<str>,
   live_docs: Option<LiveDocsState>,
   pub(crate) pending_delete_count: i32,
@@ -138,7 +139,7 @@ impl PendingDeletes {
     }
   }
   pub(crate) fn get_mutable_bits(&mut self) -> Result<&mut FixedBitSet> {
-    // If we pull mutable bits but we haven't been initialized something is completely off.
+    // Existing deletions must be loaded before the first mutation.
     debug_assert!(
       self.live_docs_initialized,
       "can't delete if liveDocs are not initialized",
@@ -229,7 +230,7 @@ impl PendingDeletesBase for PendingDeletes {
   }
 
   fn get_live_docs(&mut self) -> Option<DocBits> {
-    // Prevent modifications to the returned live docs
+    // Publish a read-only snapshot. The next mutation will copy these bits.
     self.live_docs.take().map(|live_docs| {
       let bits = match live_docs {
         LiveDocsState::ReadOnly(bits) => bits,
@@ -287,7 +288,7 @@ impl PendingDeletesBase for PendingDeletes {
     }
     Ok(())
   }
-  /// Resets the pending docs
+  /// Resets the pending count. The current live-document mask is left in place.
   fn drop_changes(&mut self) {
     self.pending_delete_count = 0;
   }
@@ -305,19 +306,16 @@ impl PendingDeletesBase for PendingDeletes {
       None => return Err(LuceneError::illegal_state("liveDocs must be initialized")),
     };
     debug_assert!(info.info.max_doc()? == self.max_doc);
-    // We have new deletes
+    // Pending deletions require an initialized live-document mask.
     debug_assert_eq!(
       live_docs.length(),
       info.info.max_doc()? as usize,
       "liveDocs.length must match maxDoc"
     );
-    // Do this so we can delete any created files on
-    // error; this saves all codecs from having to do
-    // it:
+    // Track files here so the caller can clean up a partial write for any codec.
     let tracking_dir = TrackingDirectoryWrapper::new(dir);
-    // We can write directly to the actual name (vs to a
-    // .tmp & renaming it) because the file is not live
-    // until segments file is written:
+    // Write directly to the new generation’s final name. A commit cannot expose it
+    // until its segments file references the new generation.
     let mut success = false;
     let write_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       let codec = info.info.get_codec()?;
@@ -335,7 +333,7 @@ impl PendingDeletesBase for PendingDeletes {
     if !success {
       // Use a fresh file name on retry without changing the current live-docs generation.
       info.advance_next_write_del_gen();
-      // Delete any partially created file(s):
+      // Best-effort cleanup of files created by this failed attempt.
       IOUtils::delete_files_ignoring_exceptions(
         &tracking_dir.in_,
         tracking_dir.take_created_files(),
@@ -402,15 +400,18 @@ impl fmt::Display for PendingDeletes {
 
 pub(crate) trait PendingDeletesBase: Display {
   fn get_info_id(&self) -> &str;
-  /// Marks a document as deleted in this segment and return true if a document got actually deleted or if the document was already deleted.
+  /// Marks a hard deletion. Returns `true` only when the hard live bit changed.
+  /// A soft-deleted document can still be hard-deleted once.
   fn delete<D>(&mut self, doc_id: i32, info: &SegmentCommitInfo<D>) -> Result<bool>;
-  /// Returns a snapshot of the hard live docs.
+  /// Returns a snapshot of documents surviving hard deletions, ignoring soft deletes.
   fn get_hard_live_docs(&mut self) -> Option<DocBits>;
-  /// Returns a snapshot of the current live docs.
+  /// Returns the current live-document snapshot, including any soft-delete filtering.
   fn get_live_docs(&mut self) -> Option<DocBits>;
-  /// Returns the number of pending deletes that are not yet flushed to disk.
+  /// Returns the net deletion count still pending, including adjustments for
+  /// soft-deleted documents that have since been hard-deleted.
   fn num_pending_deletes(&self) -> i32;
-  /// Called once a new reader is opened for this segment ie. when deletes or updates are applied.
+  /// Supplies a newly opened segment reader so unresolved masks or a newer
+  /// soft-delete generation can be incorporated.
   fn on_new_reader<D>(
     &mut self,
     reader: &SegmentReader<D>,
@@ -419,10 +420,12 @@ pub(crate) trait PendingDeletesBase: Display {
   where
     D: Directory;
   fn drop_changes(&mut self);
-  /// Writes the live docs to disk and returns `true` if any new docs were written.
+  /// Writes pending hard deletions and returns `true` if a new live-document file
+  /// was written. Soft-delete count changes alone do not require that file.
   fn write_live_docs<D1, D2>(&mut self, dir: D1, info: &mut SegmentCommitInfo<D2>) -> Result<bool>
   where
     D1: Directory;
+  /// Checks whether all documents in this segment are deleted, including pending deletes.
   fn is_fully_deleted<D>(
     &mut self,
     info: &SegmentCommitInfo<D>,
@@ -443,7 +446,8 @@ pub(crate) trait PendingDeletesBase: Display {
   where
     D: Directory;
 
-  /// Returns true if the given reader needs to be refreshed to see the latest deletes
+  /// Checks whether the mask identity or total deletion count has changed since
+  /// this reader was opened.
   fn needs_refresh<D>(
     &mut self,
     reader: &SegmentReader<D>,
@@ -459,17 +463,18 @@ pub(crate) trait PendingDeletesBase: Display {
     };
     Ok(live_docs_changed || reader.num_deleted_docs()? != self.get_del_count(info))
   }
-  /// Returns the number of deleted docs in the segment.
+  /// Adds recorded hard and soft deletions to the net pending change.
   fn get_del_count<D>(&self, info: &SegmentCommitInfo<D>) -> i32 {
     info.get_del_count() + info.get_soft_del_count() + self.num_pending_deletes()
   }
-  /// Returns the number of live documents in this segment
+  /// Returns `max_doc` minus all recorded and pending deletions.
   fn num_docs<D>(&self, info: &SegmentCommitInfo<D>) -> Result<i32> {
     debug_assert!(info.info.max_doc()? == self.max_doc());
     let max_doc = info.info.max_doc()?;
     Ok(max_doc - self.get_del_count(info))
   }
-  // Call only from assert!
+  // For debug assertions, count live bits and compare the result with both the
+  // pending state and the reader’s document counts.
   fn verify_doc_counts<D, T>(&mut self, reader: &T, info: &SegmentCommitInfo<D>) -> Result<bool>
   where
     T: CodecReader,
@@ -521,6 +526,8 @@ pub(crate) trait PendingDeletesBase: Display {
     Ok(true)
   }
   fn max_doc(&self) -> i32;
+  /// Called for each field update. Implementations that track soft deletes can
+  /// use the updates to revise the live documents. The default does nothing.
   fn on_doc_values_update<D>(
     &mut self,
     _field_info: &FieldInfo,
@@ -529,9 +536,8 @@ pub(crate) trait PendingDeletesBase: Display {
   ) -> Result<()> {
     Ok(())
   }
-  /// Returns `true` if this `PendingDeletes` must be initialized before [`delete`](Self::delete);
-  /// otherwise it is ready to accept deletes.
-  /// A `PendingDeletes` can be initialized by providing it a reader via [`on_new_reader`](Self::on_new_reader).
+  /// Returns whether this implementation requests reader initialization through
+  /// [`Self::on_new_reader`] before deletion. Soft deletes can require a combined mask.
   fn must_init_on_delete(&self) -> bool;
 }
 

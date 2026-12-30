@@ -33,20 +33,10 @@ use crate::queries::function::value_source::ValueSourceComparatorSource;
 pub trait FieldComparatorSource: Display + Clone {
   type Comparator: FieldComparator;
 
-  /// Creates a comparator for the field in the given index.
-  ///
-  /// # Arguments
-  /// - `field_name`: The name of the field to create a comparator for.
-  /// - `num_hits`: The number of hits.
-  /// - `pruning`: The pruning strategy to use.
-  /// - `reversed`: Whether the sorting should be reversed.
-  ///
-  /// # Returns
-  /// A new [`FieldComparator`] instance.
-  ///
-  /// # Errors
-  /// Returns an error if the comparator could not be created due to I/O
-  /// issues or invalid parameters.
+  /// Creates a comparator for `field_name` with space for `num_hits` slots.
+  /// `pruning` specifies which hits may be skipped and `reversed` indicates
+  /// whether the sort reverses the comparator’s order. Propagates errors
+  /// such as invalid parameters or failures opening the required data.
   fn new_comparator(
     &self,
     field_name: &str,

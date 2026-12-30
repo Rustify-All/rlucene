@@ -901,6 +901,8 @@ where
     Ok(())
   }
 
+  /// Queues competitive arcs leaving `node` using the default path context.
+  /// The final arc is eligible only when `allow_empty_string` is true.
   pub fn add_start_paths(
     &mut self,
     node: &Arc<O::V>,
@@ -911,8 +913,9 @@ where
     self.add_start_paths_with_context(node, start_output, allow_empty_string, input, 0.0, "", -1)
   }
 
-  /// Adds all leaving arcs, including 'finished' arc, if the node is final, from this node into
-  /// the queue.
+  /// Considers outgoing arcs for the queue using the supplied path context.
+  /// The final arc of a final node represents the empty suffix and is eligible
+  /// only when `allow_empty_string` is true. Only competitive paths are queued.
   #[allow(clippy::too_many_arguments)]
   pub fn add_start_paths_with_context<T>(
     &mut self,

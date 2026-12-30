@@ -237,6 +237,8 @@ impl TestUtil {
     Ok(())
   }
 
+  /// Compares strings lexicographically by Unicode scalar value, with a shorter
+  /// prefix sorting before its extension.
   pub fn string_codepoint_comparator(a: &str, b: &str) -> std::cmp::Ordering {
     let mut a_chars = a.chars();
     let mut b_chars = b.chars();
@@ -802,6 +804,7 @@ impl TestUtil {
     result
   }
 
+  /// Generates a realistic Unicode string using the default maximum length of 20.
   pub fn random_realistic_unicode_string<R>(random: &mut R) -> String
   where
     R: Rng + ?Sized,
@@ -967,7 +970,7 @@ impl TestUtil {
   /// See LUCENE-4111 for more information.
   ///
   /// Parameters:
-  /// - `max_length`: A hint for the maximum length of the regexpish string.
+  /// - `max_len` is a hint for the maximum length of the regexpish string.
   ///   The result may exceed it slightly.
   fn random_regexpish_string_with_len<R>(random: &mut R, max_len: usize) -> String
   where

@@ -56,6 +56,7 @@ use std::sync::Arc;
 /// implementing this trait to execute the merges selected by a
 /// [`MergePolicy`](crate::core::index::merge_policy::MergePolicy).
 /// The default merge scheduler is [`ConcurrentMergeScheduler`].
+/// Call [`CloseableRef::close`] to release the scheduler's resources.
 ///
 /// This API is experimental.
 pub trait MergeScheduler: CloseableRef {
@@ -71,8 +72,8 @@ pub trait MergeScheduler: CloseableRef {
   type Directory<D>: Directory
   where
     D: Directory;
-  /// Wraps the incoming [`Directory`] so that merge I/O can be throttled with
-  /// [`RateLimitedIndexOutput`](crate::core::store::rate_limited_index_output::RateLimitedIndexOutput).
+  /// Returns the directory for merge output. A scheduler can pass the directory
+  /// through unchanged or throttle writes using [`RateLimitedIndexOutput`](crate::core::store::rate_limited_index_output::RateLimitedIndexOutput).
   fn wrap_for_merge<D>(&self, _in_: D) -> Result<Self::Directory<D>>
   where
     D: Directory;
@@ -97,25 +98,25 @@ pub trait MergeScheduler: CloseableRef {
   }
 }
 
-/// Provides access to new merges and executes the actual merge
+/// Supplies pending merges to the scheduler and executes the selected work.
 pub trait MergeSource<D>: Send
 where
   D: Directory,
 {
   type Reader: CodecReader;
 
-  /// The [`MergeScheduler`] calls this method to retrieve the next merge
-  /// requested by the [`MergePolicy`](crate::core::index::merge_policy::MergePolicy).
+  /// Takes the next queued merge, or returns `None` when the queue is empty.
   fn get_next_merge(&self) -> Result<Option<OneMerge<D, Self::Reader>>>;
 
-  /// Does finishing for a merge.
+  /// Notifies the source that scheduling or execution of this merge has finished.
+  /// The caller can supply writer state if it already holds the lock.
   fn on_merge_finished(&self, merge: &MergeStat, inner: Option<&mut Inner<D>>);
 
-  /// Expert: returns true if there are merges waiting to be scheduled.
+  /// Returns whether any merges are waiting to be scheduled.
   fn has_pending_merges(&self, inner: Option<&mut Inner<D>>) -> Result<bool>;
 
-  /// Merges the indicated segments, replacing them in the stack
-  /// with a single segment.
+  /// Executes one merge. An ordinary segment merge replaces its inputs with one
+  /// output unless that output is dropped. Reader imports have no segments to replace.
   fn merge(&self, merge: OneMerge<D, Self::Reader>) -> Result<()>
   where
     D: 'static;
@@ -208,6 +209,7 @@ impl<D> CloseableRef for MergeSchedulerDirectory<D>
 where
   D: Directory,
 {
+  /// Closes the selected directory, delegating to the wrapper for rate-limited writes.
   fn close(&self) -> Result<()> {
     match self {
       Self::Direct(directory) => directory.close(),

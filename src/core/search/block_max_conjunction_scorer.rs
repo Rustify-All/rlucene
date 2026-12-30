@@ -33,8 +33,9 @@ pub type BlockMaxConjunctionScorerDisi<S> = DocIdSetIteratorEnum2<
   DocIdSetIteratorImpl<S>,
   TwoPhaseIteratorAsDocIdSetIterator<TwoPhaseIteratorImpl<S>>,
 >;
-/// Scorer for conjunctions that checks the maximum scores of each clause
-/// in order to potentially skip over blocks that cannot have competitive matches.
+/// Conjunction scorer that skips blocks whose combined score bound is below the competitive
+/// threshold. If any clause needs two-phase matching, first align the approximations and
+/// then check the required matches in order of increasing match cost.
 pub struct BlockMaxConjunctionScorer<D: DocIdSetIterator> {
   disi: D,
 }
@@ -65,7 +66,7 @@ impl<S: Scorer> BlockMaxConjunctionScorer<DocIdSetIteratorImpl<S>> {
     if match_cost.is_empty() {
       Ok(BlockMaxConjunctionScorerDisi::A(approx))
     } else {
-      // Move spilled storage; copy inline indices into an exactly sized Vec.
+      // Move spilled storage or copy the inline (index, cost) pairs into the owned vector.
       let match_cost = if match_cost.spilled() {
         match_cost.into_vec()
       } else {
@@ -394,12 +395,10 @@ where
   }
 
   fn advance_shallow(&mut self, target: i32) -> Result<i32> {
-    // We use block boundaries of the lead scorer.
-    // It is tempting to fold in other clauses as well to have better bounds of
-    // the score, but then there is a risk of not progressing fast enough.
+    // Only the lead sets the block boundary. Taking the earliest end across clauses
+    // could shrink each step too much to make useful progress.
     let result = self.scorers[0].advance_shallow(target)?;
-    // But we still need to shallow-advance other clauses, in order to have
-    // better score upper bounds
+    // Shallow-advance the other clauses too so their score bounds reflect the target.
     for scorer in self.scorers.iter_mut().skip(1) {
       scorer.advance_shallow(target)?;
     }
@@ -421,9 +420,8 @@ where
       }
 
       if doc > self.upto {
-        // This check is useful when scorers return information about blocks
-        // that do not actually have any matches. Otherwise `doc` will always
-        // be in the current block already since it is always the result of
+        // The lead may have advanced past the end of a block with no matching postings.
+        // Check the new block and skip any that cannot be competitive.
         let next_target = self.advance_target(doc)?;
         if next_target != doc {
           doc = self.scorers[0].approx_advance(next_target)?;
@@ -433,16 +431,15 @@ where
 
       debug_assert!(doc <= self.upto);
       let len = self.scorers.len();
-      // then find agreement with other iterators
+      // Align each remaining approximation with the lead.
       for i in 1..len {
         let other = &mut self.scorers[i];
-        // `other.doc` may already equal `doc` if the loop continued in `advance_head`.
-        // on the previous iteration and the advance on the lead scorer exactly matched.
+        // A previous restart may already have brought the lead to this iterator’s document.
         if other.approx_doc_id() < doc {
           let next = other.approx_advance(doc)?;
           if next > doc {
-            // iterator beyond the current doc - advance lead and continue to the new highest
-            // doc.
+            // This clause overshot the lead. Skip noncompetitive blocks, advance the lead
+            // and restart alignment at its new document.
             let v = self.advance_target(next)?;
             doc = self.scorers[0].approx_advance(v)?;
             continue 'advance_head;
@@ -525,7 +522,7 @@ pub struct TwoPhaseIteratorImpl<S> {
 }
 impl<S> TwoPhaseIteratorImpl<S> {
   fn new(approx: DocIdSetIteratorImpl<S>, has_tpi_idx: Vec<(usize, f32)>) -> Self {
-    // Accumulate this cost estimate in f64 without compensated summation.
+    // Sum the two-phase check costs in f64 and narrow to f32 once.
     let match_cost = has_tpi_idx
       .iter()
       .map(|&(_, cost)| f64::from(cost))

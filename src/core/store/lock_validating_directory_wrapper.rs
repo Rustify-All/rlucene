@@ -22,7 +22,9 @@ use crate::core::util::HasIdentity;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
 
-/// This struct makes a best-effort check that a provided [`Lock`] is valid before any destructive filesystem operation.
+/// Checks the supplied write lock before deletion, regular output creation,
+/// file or metadata synchronization, renaming and copying. These checks are
+/// best effort. Temporary output creation delegates directly without a check.
 pub struct LockValidatingDirectoryWrapper<D>
 where
   D: Directory,

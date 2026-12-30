@@ -41,70 +41,43 @@ pub(crate) const SIMILARITY_FUNCTIONS: [VectorSimilarityFunction; 4] = [
   VectorSimilarityFunction::MaximumInnerProduct,
 ];
 
-/// Lucene 9.0 Field Infos format.
+/// Lucene 9.4 field information format (`.fnm`).
 ///
-/// Field names are stored in the field info file with the suffix `.fnm`.
+/// An [index header](CodecUtil::write_index_header) and a variable-length
+/// field count precede the field records. A [footer](CodecUtil::write_footer)
+/// follows the last record.
 ///
-/// # FieldInfos (`.fnm`) Structure
-/// `Header, FieldsCount, <FieldName, FieldNumber, FieldBits, DocValuesBits,
-/// DocValuesGen, Attributes, DimensionCount, DimensionNumBytes>^FieldsCount,
-/// Footer`
+/// # Field record in write order
 ///
-/// # Data Types
-/// - **Header** → [`CodecUtil::check_index_header`]
-/// - **FieldsCount** → [`DataOutput::write_vint`]
-/// - **FieldName** → [`DataOutput::write_string`]
-/// - **FieldBits, IndexOptions, DocValuesBits** → [`DataOutput::write_byte`]
-/// - **FieldNumber, DimensionCount, DimensionNumBytes** →
-///   [`DataOutput::write_int`]
-/// - **Attributes** → [`DataOutput::write_map_of_strings`]
-/// - **DocValuesGen** → [`DataOutput::write_long`]
-/// - **Footer** → [`CodecUtil::write_footer`](CodecUtil::write_footer)
-///
-/// # Field Descriptions
-/// - **FieldsCount**: The number of fields in this file.
-/// - **FieldName**: Name of the field as a UTF-8 string.
-/// - **FieldNumber**: The field's number. Unlike previous versions, fields are
-///   explicitly numbered rather than implicitly by order.
-/// - **FieldBits**: A byte containing field options:
-///   - `0x1`: Term vectors stored.
-///   - `0x2`: Norms omitted for the indexed field.
-///   - `0x4`: Payloads stored for the indexed field.
-/// - **IndexOptions**: A byte containing index options:
-///   - `0`: Not indexed.
-///   - `1`: Indexed as `DOCS_ONLY`.
-///   - `2`: Indexed as `DOCS_AND_FREQS`.
-///   - `3`: Indexed as `DOCS_AND_FREQS_AND_POSITIONS`.
-///   - `4`: Indexed as `DOCS_AND_FREQS_AND_POSITIONS_AND_OFFSETS`.
-/// - **DocValuesBits**: A byte containing per-document value types:
-///   - High-order bits represent `norms` options.
-///   - Low-order bits represent [`DocValues`](crate::core::index::doc_values::DocValues) options:
-///     - `0`: No DocValues.
-///     - `1`: [`NumericDocValues`](crate::core::index::numeric_doc_values::NumericDocValues) ([`DocValuesType::Numeric`]).
-///     - `2`: [`BinaryDocValues`](crate::core::index::binary_doc_values::BinaryDocValues) ([`DocValuesType::Binary`]).
-///     - `3`: [`SortedDocValues`](crate::core::index::sorted_doc_values::SortedDocValues) ([`DocValuesType::Sorted`]).
-/// - **DocValuesGen**: The generation count of the field's [`DocValues`](crate::core::index::doc_values::DocValues).
-///   - `-1`: No [`DocValues`](crate::core::index::doc_values::DocValues) updates.
-///   - `>0`: Updates stored by [`DocValuesFormat`](crate::core::codecs::doc_values_format::DocValuesFormat).
-/// - **Attributes**: A key-value map of codec-private attributes.
-/// - **PointDimensionCount, PointNumBytes**: Non-zero if the field is indexed
-///   as points (e.g., using [`LongPoint`](crate::core::document::long_point::LongPoint)).
-/// - **VectorDimension**: Non-zero if the field is indexed as vectors.
-/// - **VectorEncoding**: A byte indicating the encoding of vector values:
-///   - `0`: `BYTE` (samples stored as signed bytes).
-///   - `1`: `FLOAT32` (samples stored in IEEE 32-bit floating point format).
-/// - **VectorSimilarityFunction**: A byte representing the similarity function
-///   used:
-///   - `0`: `EUCLIDEAN`
-///     [`VectorSimilarityFunction::Euclidean`].
-///   - `1`: `DOT_PRODUCT`
-///     [`VectorSimilarityFunction::DotProduct`].
-///   - `2`: `COSINE`
-///     [`VectorSimilarityFunction::Cosine`].
-///   - `3`: `MAXIMUM_INNER_PRODUCT`
-///     [`VectorSimilarityFunction::MaximumInnerProduct`].
+/// 1. The UTF-8 name ([`DataOutput::write_string`]) and explicit field number
+///    ([`DataOutput::write_vint`]). The number need not match the record index.
+/// 2. One flags byte. Bits `0x01`, `0x02` and `0x04` indicate stored term vectors,
+///    omitted norms and stored payloads. Bit `0x08` identifies the soft-deletes
+///    field. Since format version 1, `0x10` identifies the parent field.
+/// 3. One [`IndexOptions`] byte. Codes 0 through 4 mean unindexed, documents
+///    only, documents and frequencies, also positions, and also offsets.
+/// 4. One [`DocValuesType`] byte. Codes 0 through 5 denote `None`, `Numeric`,
+///    `Binary`, `Sorted`, `SortedSet` and `SortedNumeric`, respectively. Norms
+///    are controlled by the flags byte.
+/// 5. Starting with version 2, a separate [`DocValuesSkipIndexType`] byte
+///    encodes `None` (0) or `Range` (1). Earlier versions omit this byte and
+///    the reader defaults to `None`.
+/// 6. The 64-bit DocValues generation ([`DataOutput::write_long`]). A value
+///    of `-1` means there are no updates. A positive generation identifies
+///    updated values stored by the [DocValues format](crate::core::codecs::doc_values_format::DocValuesFormat).
+/// 7. Codec-private attributes ([`DataOutput::write_map_of_strings`]).
+/// 8. The point dimension count. Only if nonzero, the indexed dimension
+///    count and the bytes per dimension follow. All three use variable-length
+///    integers, as for a field indexed with [`LongPoint`](crate::core::document::long_point::LongPoint).
+/// 9. The vector dimension as a variable-length integer, followed by one
+///    encoding byte and one similarity byte, even for dimension zero.
+///    [`VectorEncoding`] code 0 denotes signed bytes and 1 denotes IEEE 754
+///    32-bit floats. [`VectorSimilarityFunction`] codes 0 through 3 denote
+///    `Euclidean`, `DotProduct`, `Cosine` and `MaximumInnerProduct`, respectively.
 ///
 /// # Experimental
+///
+/// This codec format may change in future versions.
 pub struct Lucene94FieldInfosFormat;
 impl Lucene94FieldInfosFormat {
   /// File extension for field information.
@@ -112,9 +85,10 @@ impl Lucene94FieldInfosFormat {
   // Codec header
   pub const CODEC_NAME: &'static str = "Lucene94FieldInfos";
   pub const FORMAT_START: i32 = 0;
-  // this doesn't actually change the file format but uses up one more bit in
-  // an existing bit pattern
+  // The parent marker uses a spare bit in the flags byte, so version 1
+  // leaves the field record size unchanged.
   pub const FORMAT_PARENT_FIELD: i32 = 1;
+  // Version 2 adds a skip-index byte after the DocValues type for every field.
   pub const FORMAT_DOCVALUE_SKIPPER: i32 = 2;
   pub const FORMAT_CURRENT: i32 = Self::FORMAT_DOCVALUE_SKIPPER;
 
@@ -337,8 +311,8 @@ impl FieldInfosFormat for Lucene94FieldInfosFormat {
               };
               let dv_gen = input.read_long()?;
               let attributes = input.read_map_of_strings()?;
-              // Reuse a shared map for empty attributes or a match among the recently decoded
-              // fields.
+              // Share the empty map separately. Keep the two most recently used
+              // nonempty maps and promote a hit in the second slot to the first.
               let attributes = if attributes.is_empty() {
                 Arc::clone(empty)
               } else if recent_attributes[0].as_ref() == &attributes {

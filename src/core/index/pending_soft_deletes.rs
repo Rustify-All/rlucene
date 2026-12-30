@@ -103,13 +103,13 @@ impl PendingSoftDeletes {
       // metadata first so those segments need no reader just to count deletions.
       debug_assert_eq!(do_on_new_reader(field_info), on_new_reader);
       if on_new_reader {
-        // Read the soft-delete values once to establish an accurate count.
+        // Read the soft-delete values when initializing the combined live-document mask.
         let reader =
           reader.ok_or_else(|| LuceneError::illegal_state("reader should not be None"))?;
         self.on_new_reader(reader, info)?;
       } else {
-        // we are safe here since we don't have any doc values for the soft-delete field on disk
-        // no need to open a new reader
+        // No soft-delete DocValues need to be read. Remember the available generation
+        // or use -1 if the field is missing.
         self.dv_generation = match field_info {
           None => -1,
           Some(field_info) => field_info.get_doc_values_gen(),
@@ -179,7 +179,7 @@ impl PendingDeletesBase for PendingSoftDeletes {
   {
     self.base.on_new_reader(reader, info)?;
     self.hard_deletes.on_new_reader(reader, info)?;
-    // only re-calculate this if we haven't seen this generation
+    // Apply the soft-delete column only for a newer DocValues generation.
     if self.dv_generation < info.get_doc_values_gen() {
       let new_del_count;
       let mut iterator = get_doc_values_doc_id_set_iterator(&self.field, reader)?;
@@ -197,7 +197,7 @@ impl PendingDeletesBase for PendingSoftDeletes {
           new_del_count = 0;
         }
       } else {
-        // This segment has no soft-delete field, so there are no soft deletions to apply.
+        // The reader supplies no DocValues iterator for this field.
         new_del_count = 0;
       }
       debug_assert!(
@@ -223,8 +223,7 @@ impl PendingDeletesBase for PendingSoftDeletes {
   }
 
   fn drop_changes(&mut self) {
-    // After either merge outcome, drop pending hard deletes so they are not written again. Keep
-    // the soft-delete state intact.
+    // Discard the pending hard-delete count while retaining the soft-delete state.
     self.hard_deletes.drop_changes()
   }
 
@@ -236,7 +235,7 @@ impl PendingDeletesBase for PendingSoftDeletes {
     // deletes are not counted twice when the hard-delete count is checked.
     info.set_soft_del_count(info.get_soft_del_count() + self.base.pending_delete_count)?;
     self.base.drop_changes();
-    // delegate the write to the hard deletes - it will only write if somebody used it.
+    // Only pending hard deletions require a new live-document file.
     self.hard_deletes.write_live_docs(dir, info)
   }
 
@@ -250,7 +249,7 @@ impl PendingDeletesBase for PendingSoftDeletes {
   where
     D: Directory,
   {
-    // initialize to ensure we have accurate counts - only needed in the soft-delete case
+    // Resolve any outstanding soft-delete counts before testing for an empty segment.
     self.ensure_initialized(info, reader, field_infos, on_new_reader)?;
     debug_assert!(info.info.max_doc()? == self.base.max_doc);
     Ok(self.get_del_count(info) == info.info.max_doc()?)
@@ -383,17 +382,11 @@ where
   Ok(count)
 }
 
-/// Clears all bits in the given bitset that are set and are also in the given
-/// [`DocIdSetIterator`].
+/// Applies soft-delete updates to the combined live-document mask. For each
+/// document from `iterator`, a present value clears its bit and a reset sets it.
 ///
-/// # Arguments
-///
-/// * `iterator` - The doc ID set iterator to apply.
-/// * `bits` - The bit set to apply the deletes to.
-///
-/// # Returns
-///
-/// The number of bits changed by this function.
+/// Returns the signed change in the deletion count. A newly cleared bit contributes
+/// one, a restored bit subtracts one, and writing the same state contributes zero.
 pub(crate) fn apply_soft_deletes<I, F>(
   iterator: &mut I,
   bits: &mut FixedBitSet,
@@ -414,7 +407,7 @@ where
       // Only count a deletion if the document was still live.
       if bits.get_and_clear(doc_index) {
         new_deletes += 1;
-        // A later reset can reverse this count only if it restores a cleared bit.
+        // A reset below subtracts one only when it restores a previously cleared bit.
       }
     } else if !bits.get_and_set(doc_index)? {
       new_deletes -= 1;

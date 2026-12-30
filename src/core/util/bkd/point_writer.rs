@@ -33,11 +33,11 @@ pub(crate) trait PointWriter: Closeable {
   /// Add a new point from a PointValue
   fn append_point_value<V: PointValue + ?Sized>(&mut self, point_value: &V) -> Result<()>;
 
-  /// Returns a PointReader iterator to step through all previously added
-  /// points
+  /// Reader for this writer's in-memory or on-disk storage.
   type PointReader<I>: PointReader
   where
     I: IndexInput;
+  /// Opens a reader for `length` points starting at the zero-based index `start_point`.
   fn get_reader<D>(
     &mut self,
     start_point: usize,

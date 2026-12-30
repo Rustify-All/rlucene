@@ -73,7 +73,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-// Multi-term queries matching 16 terms or fewer run as a regular disjunction.
+// Use a Boolean disjunction for at most 16 terms, subject to the searcher’s clause limit.
 pub(crate) const BOOLEAN_REWRITE_TERM_COUNT_THRESHOLD: usize = 16;
 
 /// Shared state and operations of the standard and blended constant-score rewrites.
@@ -193,17 +193,13 @@ pub trait RewritingWeightBase {
     T: Terms,
     TermsPosting<T>: 'static;
 
-  /// Rewrite the query as either a [`Weight`] or a [`DocIdSetIterator`], wrapped in a
-  /// [`WeightOrDocIdSetIterator`].
+  /// Continues a multi-term rewrite as a [`Weight`] or [`DocIdSetIterator`] in a
+  /// [`WeightOrDocIdSetIterator`]. The caller collects up to the smaller of 16 terms and
+  /// the clause limit, then probes for one more term. If those terms exhaust the iterator,
+  /// or one covers every document with the field, the Boolean path suffices.
   ///
-  /// Before this is called, the weight attempts to collect found terms up to a
-  /// threshold. If fewer terms than the threshold are found, the query is rewritten
-  /// into a [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery) and this method is not called. This is only called if it
-  /// is determined that there are more found terms.
-  ///
-  /// When this method is invoked, `terms_enum` is positioned on the next
-  /// "uncollected" term. Terms that were already collected are provided in
-  /// `collected_terms`.
+  /// Here `collected_terms` contains the saved prefix and `terms_enum` is already positioned
+  /// on the first term beyond it. Process that term before advancing again.
   #[allow(clippy::too_many_arguments)]
   fn rewrite_inner<T, TE, IRC, SIM>(
     &self,
@@ -298,8 +294,8 @@ impl<Q, R> RewritingWeight<Q, R> {
       let term_and_state = TermAndState::new(term, state, doc_freq, total_term_freq);
 
       if field_doc_count == doc_freq {
-        // If the term contains every document with a value for the field, we can ignore all
-        // other terms:
+        // This term covers every document with the field. It alone represents the union
+        // under constant scoring, so discard the saved prefix and stop enumerating.
         terms.clear();
         terms.push(term_and_state);
         return Ok(true);
@@ -421,7 +417,8 @@ macro_rules! impl_rewriting_weight {
             return Ok(None);
           }
 
-          // Estimate the Boolean query's cost here and defer rewriting until get() or bulk_scorer().
+          // Sum document frequencies now and defer the Boolean rewrite to get() or bulk_scorer().
+          // TODO: Consider building the Boolean query eagerly and delegating the cost estimate.
           let mut sum_term_cost: i64 = 0;
           for collected_term in &collected_terms {
             sum_term_cost += collected_term.doc_freq as i64;
@@ -721,17 +718,11 @@ fn empty_scorer(score_mode: ScoreMode, score: f32) -> ConstantScoreDisiScorer<Em
 }
 
 impl<Q, R> RewritingWeight<Q, R> {
-  /// Estimate the cost. If the MTQ can provide its term count, we can do a better job
-  /// estimating.
-  /// Cost estimation reasoning is:
-  /// 1. If we don't know how many query terms there are, we assume that every term could be
-  ///    in the MTQ and estimate the work as the total docs across all terms.
-  /// 2. If we know how many query terms there are...
-  ///    2a. Assume every query term matches at least one document (`query_terms_count`).
-  ///    2b. Determine the total number of docs beyond the first one for each term.
-  ///    That count provides a ceiling on the number of extra docs that could match beyond
-  ///    that first one. (We omit the first since it's already been counted in 2a).
-  ///    See: LUCENE-10207
+  /// Estimates postings work for a large multi-term rewrite (LUCENE-10207). If the query
+  /// term count is unknown, use the field’s sum of document frequencies. Otherwise budget
+  /// one document per query term and add potential extra postings across the whole field.
+  /// When the dictionary size is known, subtract one posting per indexed term to avoid
+  /// counting that first document twice. If it is unknown, retain the entire frequency sum.
   fn estimate_cost<T>(terms: &T, query_terms_count: i64) -> Result<i64>
   where
     T: Terms,

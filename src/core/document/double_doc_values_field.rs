@@ -30,9 +30,10 @@ use crate::core::util::number::Number;
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 
-/// Stores the raw bits of an `f64` as numeric doc values using [`f64::to_bits`].
-/// Use a separate [`StoredField`](super::stored_field::StoredField) if the
-/// value should also be available as a stored field.
+/// Stores the raw bits of an `f64` as numeric doc values, including the
+/// original NaN payload. To recover the number, cast the `i64` bits to
+/// `u64` and pass them to [`f64::from_bits`]. Use a separate
+/// [`StoredField`](super::stored_field::StoredField) for stored retrieval.
 pub struct DoubleDocValuesField {
   parent_field: NumericDocValuesField,
 }

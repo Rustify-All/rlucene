@@ -49,7 +49,7 @@ pub const VERSION_CURRENT: i32 = VERSION_START;
 /// `2 * max_conn + 1` slots, so a large limit costs considerable memory.
 pub const MAXIMUM_MAX_CONN: usize = 512;
 
-/// Default number of maximum connections per node
+/// Default neighbor limit per node above level zero. Level zero allows twice this many.
 pub const DEFAULT_MAX_CONN: usize = OtherDEFAULT_MAX_CONN;
 
 /// The maximum size of the queue to maintain while searching during graph construction. This
@@ -61,7 +61,7 @@ pub const MAXIMUM_BEAM_WIDTH: usize = 3200;
 pub const DEFAULT_BEAM_WIDTH: usize =
   crate::core::util::hnsw::hnsw_graph_builder::DEFAULT_BEAM_WIDTH;
 
-/// Default to use single thread merge
+/// Graph merges use one worker by default.
 pub const DEFAULT_NUM_MERGE_WORKER: usize = 1;
 
 /// Format for storing, reading and merging the vector data on disk.
@@ -72,41 +72,45 @@ pub static FLAT_VECTORS_FORMAT: LazyLock<Lucene99FlatVectorsFormat<DefaultFlatVe
   });
 
 pub(crate) const DIRECT_MONOTONIC_BLOCK_SHIFT: i32 = 16;
-/// Lucene 9.9 vector format, which encodes numeric vector values into an associated graph connecting
-/// the documents having values. The graph is used to power HNSW search. The format consists of two
-/// files, and requires a [`FlatVectorsFormat`](crate::core::codecs::hnsw::flat_vectors_format::FlatVectorsFormat) to store the actual vectors:
+/// Lucene 9.9 HNSW index for searching documents with vector values.
+/// The graph uses two files. A [`FlatVectorsFormat`](crate::core::codecs::hnsw::flat_vectors_format::FlatVectorsFormat)
+/// stores the vectors themselves.
 ///
-/// ## .vex (vector index)
+/// ## Graph data (`.vex`)
 ///
-/// Stores graphs connecting the documents for each field organized as a list of nodes' neighbours
-/// as following:
+/// For each field, visit levels from zero upwards and nodes in ordinal
+/// order within each level. Each neighbor list starts with its length
+/// as a `vint`. Sorted neighbor ordinals follow as `vint` deltas, with
+/// the first measured from zero.
 ///
-/// - For each level:
-///   - For each node:
-///     - **`vint`** the number of neighbor nodes
-///     - **`vint` array** of delta-encoded neighbor ordinals
-/// - After all levels are encoded, memory offsets for each node's neighbor nodes are appended to
-///   the end of the file. The offsets are encoded by [`DirectMonotonicWriter`](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter).
+/// After the lists for this field, [`DirectMonotonicWriter`](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter)
+/// encodes the start of each list relative to the field's graph data.
+/// A node on several levels has one offset per level.
 ///
-/// ## .vem (vector metadata) file
+/// ## Graph metadata (`.vem`)
 ///
-/// For each field:
+/// Each field entry stores, in order,
 ///
-/// - **`int32`** field number
-/// - **`int32`** vector similarity function ordinal
-/// - **`vlong`** offset to this field's index in the .vex file
-/// - **`vlong`** length of this field's index data, in bytes
-/// - **`vint`** dimension of this field's vectors
-/// - **`i32`** the number of documents having values for this field
-/// - **`vint`** the maximum number of connections (neighbours) that each node can have
-/// - **`vint`** number of levels in the graph
-/// - Graph nodes by level. For each level:
-///   - **`vint`** the number of nodes on this level
-///   - **`vint` array** for levels above zero, listing nodes on this level as
-///     delta-encoded level-zero ordinals.
+/// - Three `i32` values for the field number, vector encoding ordinal
+///   and similarity function ordinal.
+/// - Two `vlong` values for the start and byte length of the neighbor
+///   lists in `.vex`, excluding their offset table.
+/// - The vector dimension (`vint`) and number of documents with vectors
+///   (`i32`).
+/// - The upper-level neighbor limit (`vint`) and level count (`vint`).
+///   A zero level count ends the entry.
+/// - For each level above zero, its node count followed by that many
+///   delta-encoded level-zero ordinals, all as `vint` values. Level zero
+///   implicitly contains every vector ordinal in order.
+/// - The offset table's file position (`i64`), block shift (`vint`),
+///   direct monotonic block metadata and table length in bytes (`i64`).
+///
+/// A field number of `-1` ends the field entries.
+///
+/// This experimental format may change in future versions.
 pub struct Lucene99HnswVectorsFormat {
-  /// Controls how many nearest-neighbor candidates connect to a newly inserted
-  /// node. Defaults to [`DEFAULT_MAX_CONN`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph).
+  /// Neighbor limit per node above level zero. Level zero allows twice this
+  /// many neighbors. Defaults to [`DEFAULT_MAX_CONN`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph).
   max_conn: usize,
   /// Number of candidates tracked during the graph search for each new node.
   /// Defaults to [`DEFAULT_BEAM_WIDTH`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph).
@@ -134,10 +138,14 @@ impl Lucene99HnswVectorsFormat {
   ///
   /// # Arguments
   ///
-  /// - `max_conn`: the maximum number of connections to a node in the HNSW graph
-  /// - `beam_width`: the size of the queue maintained during graph construction.
-  /// - `num_merge_workers`: number of workers (threads) that will be used when doing merge.
-  /// - `merge_exec`: executor used by all vector writers generated by this format to do the merge.
+  /// - `max_conn` limits the neighbors per node on upper levels. Level zero
+  ///   allows up to `2 * max_conn` neighbors.
+  /// - `beam_width` sets the candidate queue size during graph construction.
+  /// - `num_merge_workers` sets the worker count for concurrent graph merges.
+  /// - `merge_exec` supplies the thread pool shared by this format's vector
+  ///   writers. A supplied pool takes precedence over the merge state's
+  ///   executor. With `None`, graph construction uses that executor.
+  ///   A supplied pool with `num_merge_workers == 1` is rejected.
   ///
   /// # Errors
   ///

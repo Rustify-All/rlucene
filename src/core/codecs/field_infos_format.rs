@@ -20,11 +20,11 @@ use crate::core::store::IOContext;
 use crate::core::store::directory::Directory;
 use crate::core::util::error::lucene_error::Result;
 
-/// Encodes/decodes FieldInfos
+/// Reads and writes [`FieldInfos`] for one segment and segment suffix.
 ///
 /// # Experimental
 pub trait FieldInfosFormat {
-  /// Reads the FieldInfos previously written.
+  /// Loads the field definitions for `segment_info` and `segment_suffix` from `directory`.
   fn read<D, D2>(
     &self,
     directory: &D2,
@@ -35,7 +35,7 @@ pub trait FieldInfosFormat {
   where
     D2: Directory;
 
-  /// Writes the provided FieldInfos.
+  /// Stores `infos` in `directory` under the supplied segment name and suffix.
   fn write<D, D2>(
     &self,
     directory: &D2,

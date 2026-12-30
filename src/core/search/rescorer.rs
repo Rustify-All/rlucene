@@ -49,7 +49,8 @@ pub trait Rescorer {
     TD: TopDocsLike,
     IndexSearcher<IRC, SIM>: Sync;
 
-  /// Explains how the score for the specified document was computed.
+  /// Explains the second-pass score for `doc_id` using the supplied searcher
+  /// and the first-pass explanation for that document.
   fn explain<IRC, SIM>(
     &self,
     searcher: &IndexSearcher<IRC, SIM>,

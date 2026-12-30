@@ -20,24 +20,19 @@ use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
 use std::sync::Arc;
 
-/// A policy defining which filters should be cached.
-///
-/// Implementations of this trait must be thread-safe.
-///
-/// See also: [`UsageTrackingQueryCachingPolicy`], [`LRUQueryCache`](crate::core::search::lru_query_cache::LRUQueryCache).
+/// Decides which queries are worth caching. A policy shared by searchers must
+/// support concurrent calls. See [`UsageTrackingQueryCachingPolicy`] and
+/// [`LRUQueryCache`](crate::core::search::lru_query_cache::LRUQueryCache).
 pub trait QueryCachingPolicy {
-  /// Callback that is called every time that a cached filter is used.
-  /// This is typically useful if the policy wants to track usage statistics
-  /// in order to make decisions.
+  /// Records query use for policy decisions. The LRU wrapper notifies the policy
+  /// at most once per wrapped weight, even if several leaves request scorers.
+  /// The query need not already be cached.
   fn on_use(&self, query: &Query);
 
-  /// Whether the given [`Query`] is worth caching.
-  ///
-  /// This method will be called by the
-  /// [`QueryCache`](crate::core::search::query_cache::QueryCache) to know whether to cache.
-  /// It will first attempt to load a [`DocIdSet`](crate::core::search::doc_id_set::DocIdSet) from the cache. If it is not cached yet
-  /// and this method returns `true` then a cache entry will be generated.
-  /// Otherwise an uncached scorer will be returned.
+  /// Returns whether to consider populating the cache for `query`. The LRU
+  /// scorer path consults this after an eligible lookup misses. Even if the
+  /// policy agrees, the supplier can still skip a costly clause. A count miss
+  /// falls back to the underlying weight without populating the cache.
   fn should_cache(&self, query: &Query) -> Result<bool>;
 }
 

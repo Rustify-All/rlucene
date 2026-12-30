@@ -22,11 +22,8 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::number::format_java_float;
-/// Represents a circle on the XY plane.
-///
-/// NOTES:
-///
-/// The x and y coordinates and the radius use `f32` precision.
+/// A Cartesian circle with `f32` coordinates. The center and radius use
+/// the same units.
 #[derive(Clone, Copy, Debug)]
 pub struct XYCircle {
   /// Center x coordinate.
@@ -38,7 +35,8 @@ pub struct XYCircle {
 }
 
 impl XYCircle {
-  /// Creates a new circle from the supplied x/y center and radius.
+  /// Creates a circle with a finite center and a strictly positive, finite
+  /// radius. A zero radius returns an error.
   pub fn new(x: f32, y: f32, radius: f32) -> Result<Self> {
     if radius <= 0.0 {
       return Err(LuceneError::illegal_argument(format!(

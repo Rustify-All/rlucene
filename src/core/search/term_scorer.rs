@@ -30,7 +30,7 @@ use crate::core::search::similarities_impl::similarities::SimScorer;
 use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::util::error::lucene_error::Result;
 
-/// Expert: A Scorer for documents matching a Term.
+/// Scores documents in a term’s postings using their frequency and optional norms.
 pub struct TermScorer<S: DocIdSetIterator, N> {
   norms: Option<N>,
   pub(crate) state: S,
@@ -206,6 +206,7 @@ where
 /// Constructor-selected state for a term scorer. The state type stays fixed while iterating.
 #[doc(hidden)]
 pub trait TermScorerState: DocIdSetIterator {
+  /// Returns the term frequency in the current document.
   fn freq(&mut self) -> Result<i32>;
   type Scorer: SimScorer;
 
@@ -222,7 +223,8 @@ where
   PE: PostingsEnum,
   SS: SimScorer,
 {
-  /// Construct a scorer that will iterate all documents.
+  /// Iterates the term’s postings without skipping noncompetitive blocks.
+  /// A slow impacts adapter supplies the maximum-score cache.
   pub fn from_postings(postings_enum: PE, scorer: SS, norms: Option<N>) -> Self {
     let max_score_cache = MaxScoreCache::new(SlowImpactsEnum::new(postings_enum), scorer);
     Self {
@@ -237,7 +239,9 @@ where
   IE: ImpactsEnum,
   SS: SimScorer,
 {
-  /// Select the concrete impacts scorer before document iteration.
+  /// Uses impacts for competitive skipping in a top-level scoring clause.
+  /// Other clauses keep the impacts and score cache but iterate the postings
+  /// directly. Select the variant once, before iteration.
   pub fn from_impacts(
     impacts_enum: IE,
     scorer: SS,

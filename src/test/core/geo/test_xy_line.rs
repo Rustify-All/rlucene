@@ -24,14 +24,14 @@ use std::hash::{Hash, Hasher};
 #[allow(dead_code)] // for quick search
 struct TestXYLine;
 
-// Lucene rejects a missing x array when constructing a line.
+// The line constructor requires an x vector, so the null-array case is ignored.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_line_null_xs() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Lucene rejects a missing y array when constructing a line.
+// The line constructor requires a y vector, so the null-array case is ignored.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_ys() -> Result<()> {
@@ -115,7 +115,8 @@ fn test_line_negative_infinite() {
   }
 }
 
-/// Checks equality and hash consistency for copies and distinct geometries.
+/// Checks equality and matching hashes for a copy. When the second random
+/// sample differs, this test also expects its hash to differ.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

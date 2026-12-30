@@ -59,7 +59,8 @@ where
   where
     F: FnOnce() -> Result<Option<FlushTicket<D>>>,
   {
-    // Increment the ticket count first; freezing opens a window in which `any_changes` can fail.
+    // Increment before freezing removes changes from the global buffer. Otherwise
+    // any_changes could miss them before the new ticket reaches the queue.
     let mut inner = self.inner.lock();
     self.inc_tickets();
     let mut success = false;
@@ -72,7 +73,7 @@ where
         success = true;
         Ok(Some(id))
       } else {
-        // No frozen updates means no ticket. The unsuccessful path undoes the count increment.
+        // An empty freeze needs no ticket. Undo the increment here and on errors or panics.
         Ok(None)
       }
     }));
@@ -82,7 +83,7 @@ where
     unwrap_caught_result!(result)
   }
   fn inc_tickets(&self) {
-    // incrementAndGet
+    // Use the count after the increment for the assertion.
     let new_count = self.ticket_count.fetch_add(1, Ordering::SeqCst) + 1;
     debug_assert!(new_count > 0);
   }
@@ -103,8 +104,8 @@ where
       .get_mut(ticket_index)
       .ok_or_else(|| LuceneError::illegal_state("could not get ticket"))?;
     debug_assert!(ticket.has_segment);
-    // the actual flush is done asynchronously and once done the FlushedSegment
-    // is passed to the flush ticket
+    // The segment is written outside this lock. Attach it to its reserved ticket
+    // once the flush completes, even if earlier tickets are still pending.
     ticket.set_segment(segment);
     Ok(())
   }
@@ -115,7 +116,8 @@ where
       .get_mut(&ticket_idx)
       .ok_or_else(|| LuceneError::illegal_state("could not get ticket"))?;
     debug_assert!(ticket.has_segment);
-    // to free the queue we mark tickets as failed just to clean up the queue.
+    // Make the ticket publishable without a segment. Its frozen updates still
+    // belong in the stream, and later tickets must not be blocked by this failure.
     ticket.set_failed();
     Ok(())
   }
@@ -140,8 +142,8 @@ where
             let ticket = value.get(id).ok_or_else(|| {
               LuceneError::illegal_state("id in inner.queue but not in inner.value")
             })?;
-            // Inspect and take the head under the queue lock so its readiness cannot change
-            // between those operations.
+            // Remove the ready head's payload under the queue lock. Leave its ID at the
+            // front until the consumer finishes, preserving the publication order.
             if ticket.can_publish() {
               let (id, head) = value.remove_entry(id).ok_or_else(|| {
                 LuceneError::illegal_state("flush ticket is missing from the value map")
@@ -154,12 +156,9 @@ where
         }
       };
       if let Some((id, head)) = publishable {
-        /*
-         * if we block on publish -> lock IW -> lock BufferedDeletes we don't block
-         * concurrent segment flushes just because they want to append to the queue.
-         * the downside is that we need to force a purge on fullFlush since there could
-         * be a ticket still in the queue.
-         */
+        // Publish outside the queue lock while retaining the purge lock. The consumer
+        // can wait on the writer or buffered updates without preventing new tickets
+        // from being appended. A full flush forces a purge to collect remaining work.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| consumer(head)));
         {
           // Retire the published ticket even if the consumer failed or panicked.
@@ -246,15 +245,15 @@ where
     debug_assert!(self.segment.is_none());
     self.failed = true;
   }
-  /// Returns the flushed segment, or `None` if this flush ticket doesn’t have a segment.
-  /// This can occur when the ticket represents a flushed global frozen updates package.
+  /// Borrows the attached segment, if present. A deletes-only ticket, a pending or
+  /// failed flush, or a ticket whose segment was already taken can have no segment.
   pub(crate) fn get_flushed_segment(&self) -> Option<&FlushedSegment<D>> {
     self.segment.as_ref()
   }
   pub(crate) fn take_flushed_segment(&mut self) -> Option<FlushedSegment<D>> {
     self.segment.take()
   }
-  /// Returns a frozen global deletes package.
+  /// Borrows the frozen global updates if the ticket still holds a packet.
   #[allow(dead_code)]
   pub(crate) fn get_frozen_updates(&self) -> Option<&FrozenBufferedUpdates> {
     self.frozen_updates.as_ref()

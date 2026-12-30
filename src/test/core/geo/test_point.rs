@@ -73,7 +73,7 @@ fn test_equals_and_hash_code() -> Result<()> {
     || !CoreHelper::compare_f64(point.get_lon(), other_point.get_lon()).is_eq()
   {
     assert_ne!(point, other_point);
-    // It is possible to have hashcode collisions.
+    // Unequal points can have the same hash, so only assert inequality of the points.
   } else {
     assert_eq!(point, other_point);
 

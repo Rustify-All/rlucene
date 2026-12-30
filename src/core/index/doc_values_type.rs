@@ -16,33 +16,29 @@
  */
 use strum_macros::{Display, EnumCount, FromRepr};
 
-/// DocValues types. Note that DocValues is strongly typed, so a field cannot
-/// have different types across different documents.
+/// Doc values types. Documents can omit a value, but a field must use a consistent
+/// doc values type across documents.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, FromRepr, Hash, EnumCount, Display)]
 #[repr(u8)]
 pub enum DocValuesType {
   /// No doc values for this field.
   None,
-  /// A per-document Number.
+  /// One `i64` value per document that has this field.
   Numeric,
   /// Per-document bytes.
   /// Values may be larger than 32,766 bytes, but different codecs may
   /// enforce their own limits.
   Binary,
-  /// Pre-sorted bytes. Fields with this type only store distinct byte
-  /// values and store an additional offset pointer per document to
-  /// dereference the shared bytes. The stored bytes are presorted and
-  /// allows access via document id, ordinal, and by-value. Values must be <=
-  /// 32,766 bytes.
+  /// One byte sequence per document with a value. Each document stores an ordinal
+  /// into a shared, sorted dictionary of distinct byte sequences. Values can be
+  /// looked up by ordinal or by bytes. Each value is limited to 32,766 bytes.
   Sorted,
-  /// A pre-sorted sequence of numeric values. Fields with this type store values in
-  /// sorted order according to `i64::cmp`.
+  /// Numeric values in ascending `i64` order within each document. Repeated values
+  /// are retained.
   SortedNumeric,
-  /// A pre-sorted set of byte sequences. Fields with this type only store distinct
-  /// byte values and store additional offset pointers per document to
-  /// dereference the shared bytes. The stored bytes are presorted and
-  /// allows access via document id, ordinal, and by-value. Values must be <=
-  /// 32,766 bytes.
+  /// A sorted set of distinct byte sequences per document. Each document refers
+  /// to a shared sorted dictionary by ordinal. Duplicate values within a document
+  /// collapse to one ordinal. Each value is limited to 32,766 bytes.
   SortedSet,
 }
 
@@ -59,7 +55,7 @@ impl DocValuesType {
   }
 }
 
-/// Use Default for padding
+/// Default and padding entries represent fields without doc values.
 impl Default for DocValuesType {
   fn default() -> Self {
     DocValuesType::None

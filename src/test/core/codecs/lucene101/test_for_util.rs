@@ -27,7 +27,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::RngExt;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Block packing tests use free test functions.
 struct TestForUtil;
 #[test]
 fn test_encode_decode() -> Result<()> {
@@ -47,7 +47,7 @@ fn test_encode_decode() -> Result<()> {
   let end_pointer;
 
   {
-    // encode
+    // OR the values to determine each block’s bit width. Write the width before the packed data.
     let mut out = dir.create_output(
       "test.bin",
       IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?,
@@ -73,7 +73,7 @@ fn test_encode_decode() -> Result<()> {
   }
 
   {
-    // decode
+    // Check both the decoded values and the number of bytes consumed after each width byte.
     let input = dir.open_input("test.bin", &IOContext::read_once_io_context()?)?;
     let mut pdu = PostingDecodingUtil::new(input);
     let mut for_util = ForUtil::new();

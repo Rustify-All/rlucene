@@ -24,11 +24,12 @@ use crate::core::store::mmap_directory::MMapDirectory;
 use crate::core::store::nio_fs_directory::NIOFSDirectory;
 use crate::core::util::error::lucene_error::Result;
 
-/// Supplies file inputs for a filesystem directory. The storage backend chooses
-/// how to read `path`, while the directory owns locking and file management.
+/// Supplies inputs for a filesystem directory. The backend chooses how to
+/// read files while the directory manages their names and locks.
 pub trait FSDirectoryBase: Display + Send + Sync {
   type Output: IndexInput<IndexInput = Self::Output, RandomAccessSlice: Send + Sync> + Send + Sync;
-  /// Opens the file at `path` for reading, using `context` to guide access.
+  /// Opens `name` relative to the directory `path`. The I/O context describes
+  /// the expected access pattern.
   fn open_input(&self, name: &str, context: &IOContext, path: &Path) -> Result<Self::Output>;
 }
 

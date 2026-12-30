@@ -35,16 +35,10 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::fmt::{Debug, Formatter};
 use std::hash::Hash;
-/// Implements the wildcard search query. Supported wildcards are `*`, which matches any
-/// character sequence (including the empty one), and `?`, which matches any single
-/// character. '\' is the escape character.
-///
-/// Note this query can be slow, as it needs to iterate over many terms. In order to prevent
-/// extremely slow WildcardQueries, a Wildcard term should not start with the wildcard `*`
-///
-/// This query uses the [`ConstantScoreBlendedRewrite`] rewrite method.
-///
-/// See [`AutomatonQuery`].
+/// Matches a term pattern using [`AutomatonQuery`]. An unescaped `*` matches
+/// zero or more characters, `?` matches one character, and `\` quotes the next
+/// character. A leading `*` can force a scan of many dictionary terms. The
+/// default rewrite is [`ConstantScoreBlendedRewrite`].
 #[derive(Clone)]
 pub struct WildcardQuery {
   base: AutomatonQuery,
@@ -55,16 +49,16 @@ impl WildcardQuery {
     self.base.get_rewrite_method()
   }
 
-  /// String equality with support for wildcards
+  /// Matches any sequence of characters, including the empty sequence.
   pub const WILDCARD_STRING: char = '*';
 
-  /// Char equality with support for wildcards
+  /// Matches one Unicode scalar value.
   pub const WILDCARD_CHAR: char = '?';
 
-  /// Escape character
+  /// Quotes the next character. A final backslash matches itself.
   pub const WILDCARD_ESCAPE: char = '\\';
 
-  /// Constructs a query for terms matching `term`.
+  /// Compiles `term` with the default determinization work limit and rewrite.
   pub fn new<TermInput>(term: TermInput) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -73,7 +67,7 @@ impl WildcardQuery {
     Self::with_determinize_work_limit(term, Operations::DEFAULT_DETERMINIZE_WORK_LIMIT as i32)
   }
 
-  /// Constructs a query for terms matching `term`.
+  /// Compiles `term` with the given work limit and [`ConstantScoreBlendedRewrite`].
   pub fn with_determinize_work_limit<TermInput>(
     term: TermInput,
     determinize_work_limit: i32,
@@ -85,7 +79,8 @@ impl WildcardQuery {
     Self::with_rewrite(term, determinize_work_limit, ConstantScoreBlendedRewrite)
   }
 
-  /// Constructs a query for terms matching `term`.
+  /// Compiles the pattern under the given work limit and wraps the character
+  /// automaton with the supplied rewrite method.
   pub fn with_rewrite<R, TermInput>(
     term: TermInput,
     determinize_work_limit: i32,
@@ -216,8 +211,10 @@ impl PartialEq for WildcardQuery {
   }
 }
 
-/// Converts wildcard syntax to a finite automaton subject to the supplied
-/// determinization work limit. This API is for internal use.
+/// Builds and determinizes a concatenation of character automata under the
+/// supplied work limit. The pattern is read from [`Term::text`], which falls
+/// back to the printable byte representation for invalid UTF-8. This API is
+/// for internal use.
 pub fn to_automaton(wildcard_query: &Term, determinize_work_limit: i32) -> Result<Automaton> {
   let wildcard_text = wildcard_query.text()?;
   let mut chars = wildcard_text.chars();

@@ -20,14 +20,15 @@ use crate::core::index::docs_with_field_set::DocsWithFieldSet;
 use crate::core::index::vector_buffer::{VectorBuffers, VectorElement};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Vectors' writer for a field
+/// Buffers the vectors and tracks the document IDs for a single field.
 pub trait FlatFieldVectorsWriter: KnnFieldVectorsWriter {
-  /// Returns a list of vectors to be written.
+  /// Returns the vector buffers for the field. The default implementation
+  /// returns an unsupported-operation error.
   fn get_vectors(&self) -> Result<VectorBuffers> {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  /// Returns the DocsWithFieldSet for the field writer.
+  /// Borrows the set of document IDs that have a vector for this field.
   fn get_docs_with_field_set(&self) -> &DocsWithFieldSet;
 
   /// Indicates that this writer is done and no new vectors are allowed to be added.
@@ -36,6 +37,9 @@ pub trait FlatFieldVectorsWriter: KnnFieldVectorsWriter {
   /// Returns true if the writer is done and no new vectors are allowed to be added.
   fn is_finished(&self) -> bool;
 
+  /// Appends the vector for `doc_id` to the supplied typed buffer and
+  /// records the document ID. Supply at most one vector per document, in
+  /// increasing document order, before calling [`Self::finish`].
   fn flat_add_value<T: VectorElement, V: VectorInput + ?Sized>(
     &mut self,
     doc_id: i32,

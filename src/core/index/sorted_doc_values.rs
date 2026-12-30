@@ -31,31 +31,23 @@ use crate::core::util::ToInt;
 use crate::core::util::automation::compiled_automaton::{AutomatonType, CompiledAutomaton};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Per-document bytes with presorted values. This is fundamentally an iterator
-/// over the `i32` ordinals per document, with random-access APIs to resolve an
-/// `i32` ordinal to [`BytesRef`].
-///
-/// Per-document values in a [`SortedDocValues`] are deduplicated, dereferenced,
-/// and sorted into a dictionary of unique values. A pointer to the dictionary
-/// value (ordinal) can be retrieved for each document. Ordinals are dense and
-/// in increasing sorted order.
+/// A document iterator with at most one byte sequence per document. Distinct values form a
+/// sorted dictionary with dense, zero-based `i32` ordinals. Read the current document’s
+/// ordinal with [`Self::ord_value`] and resolve it with [`Self::lookup_ord`].
 pub trait SortedDocValues: DocValuesIterator {
-  /// Storage returned by an ordinal lookup; callers can borrow its active bytes
-  /// or use `BytesRefValue::into_owned` to retain the value.
+  /// Result of a dictionary lookup. Borrow the active bytes or use
+  /// [`BytesRefValue::into_owned`] to keep them across lookups.
   type OrdValue<'a>: BytesRefValue<'a>
   where
     Self: 'a;
 
-  /// Returns the ordinal for the current doc ID.
-  ///
-  /// This method must only be called after `advance_exact(doc_id)` returns
-  /// `true`.
-  ///
-  /// # Returns
-  /// A dense ordinal (starts at 0, then increments in sorted order).
+  /// Returns the current document’s dictionary ordinal. Position the iterator on a document
+  /// with a value first, for example by a successful `advance_exact` or `next_doc` that has
+  /// not reached the end.
   fn ord_value(&mut self) -> Result<i32>;
 
-  /// Visits the borrowed cursor while preserving its state, values and errors.
+  /// Passes this cursor by mutable reference to the visitor. Any movement by the visitor
+  /// also changes the position seen by the caller.
   fn visit<V: SortedDocValuesVisitor>(&mut self, visitor: V) -> V::Output
   where
     Self: Sized,
@@ -63,34 +55,22 @@ pub trait SortedDocValues: DocValuesIterator {
     visitor.visit(self)
   }
 
-  /// Resolves the provided ordinal to the associated dictionary value.
-  ///
-  /// The returned [`BytesRef`] may be reused across calls,
-  /// use [`BytesRefValue::into_owned`] to retain it beyond the lookup borrow.
-  ///
-  /// # Arguments
-  /// * `ord` - An ordinal in the range `[0, get_value_count())`
-  ///
-  /// # Returns
-  /// The dictionary value corresponding to the ordinal.
+  /// Looks up the dictionary value for an ordinal in `0..get_value_count()`.
+  /// The returned [`BytesRef`] may borrow a reusable buffer. Call
+  /// [`BytesRefValue::into_owned`] to retain the bytes across lookups.
+  /// The default returns an error until a concrete reader supplies the lookup.
   fn lookup_ord(&mut self, _ord: i32) -> Result<Self::OrdValue<'_>> {
     Err(LuceneError::need_implemented("this method not implement"))
   }
 
-  /// Returns the number of unique sorted values in this doc values set.
-  ///
-  /// This is equivalent to one plus the maximum ordinal.
+  /// Returns the number of distinct values in the dictionary. A nonempty dictionary has
+  /// one more value than its maximum ordinal. The default implementation returns an error.
   fn get_value_count(&self) -> Result<i32> {
     Err(LuceneError::need_implemented("this method not implement"))
   }
-  /// If `key` exists, returns its ordinal, else returns `-insertion_point -
-  /// 1`, like `[T]::binary_search`.
-  ///
-  /// # Arguments
-  /// * `key` - Key to look up
-  ///
-  /// # Returns
-  /// * Ordinal of the key if found, otherwise `-insertion_point - 1`
+  /// Searches the dictionary in byte order. A match returns its ordinal. A miss returns
+  /// `-insertion_point - 1`, where the insertion point is the first larger ordinal or the
+  /// dictionary size if every entry is smaller.
   fn lookup_term<BS: ByteSource>(&mut self, key: &BytesRef<BS>) -> Result<i32> {
     let mut low = 0;
     let mut high = self.get_value_count()? - 1;
@@ -107,15 +87,13 @@ pub trait SortedDocValues: DocValuesIterator {
         return Ok(mid); // key found
       }
     }
-    Ok(-(low + 1)) // key not found
+    Ok(-(low + 1)) // Encode the insertion point so a miss is always negative.
   }
   type TermsEnum<'a>: TermsEnum
   where
     Self: 'a;
-  /// Returns a [`TermsEnum`] over the
-  /// values. The enum supports
-  /// [`TermsEnum::ord`] and
-  /// [`TermsEnum::seek_exact_with_ord`].
+  /// Iterates over the dictionary in sorted order. The iterator supports
+  /// [`TermsEnum::ord`] and [`TermsEnum::seek_exact_with_ord`].
   fn terms_enum(&mut self) -> Result<Self::TermsEnum<'_>>;
   fn default_terms_enum(&mut self) -> Result<SortedDocValuesTermsEnum<&mut Self>>
   where
@@ -153,7 +131,7 @@ pub trait SortedDocValues: DocValuesIterator {
   }
 }
 
-/// An operation that retains a concrete borrowed sorted-values cursor.
+/// An operation on a mutable borrow of a concrete sorted-values cursor.
 pub trait SortedDocValuesVisitor {
   type Output;
 

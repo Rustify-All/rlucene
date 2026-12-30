@@ -37,20 +37,14 @@ use crate::core::util::automation::automaton::Automaton;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Formatter};
 use std::hash::Hash;
-/// A [`Query`] that matches documents whose terms fall within a specified range.
-///
-/// This query matches documents containing terms that fall within the given
-/// range according to [`BytesRef`].
-///
-/// **NOTE**: [`TermRangeQuery`] is significantly slower than point-based ranges
-/// see [`PointRangeQuery`](crate::core::search::point_range_query::PointRangeQuery) because it must visit all terms that match the range
-/// and merge their matches.
-///
-/// This query uses the [`ConstantScoreBlendedRewrite`]
-/// rewrite method.
+/// Matches documents containing a term within a range in [`BytesRef`] byte order.
+/// The default [`ConstantScoreBlendedRewrite`] visits matching terms and combines
+/// their postings. A wide range can be much slower than an equivalent
+/// [`PointRangeQuery`](crate::core::search::point_range_query::PointRangeQuery).
 #[derive(Clone)]
 pub struct TermRangeQuery {
-  // The lower endpoint's bytes are owned by base.term.
+  // The base term owns the lower bytes. Distinguish an absent lower bound
+  // from a lower bound equal to the empty byte sequence.
   has_lower_term: bool,
   upper_term: Option<BytesRef<Vec<u8>>>,
   include_lower: bool,
@@ -62,23 +56,10 @@ impl TermRangeQuery {
     self.base.get_rewrite_method()
   }
 
-  /// Constructs a query selecting all terms greater than or equal to `lower_term`
-  /// but less than or equal to `upper_term`.
-  ///
-  /// If an endpoint is `None`, it is considered "open". Either or both endpoints
-  /// may be open. Open endpoints may not be exclusive (it is not possible to
-  /// select all but the first or last term without explicitly specifying the
-  /// term to exclude).
-  ///
-  /// # Parameters
-  ///
-  /// - `field`: The field that holds both lower and upper terms.
-  /// - `lower_term`: The term text at the lower end of the range.
-  /// - `upper_term`: The term text at the upper end of the range.
-  /// - `include_lower`: If `true`, `lower_term` is included in the range.
-  /// - `include_upper`: If `true`, `upper_term` is included in the range.
-  ///
-  /// Uses `CONSTANT_SCORE_BLENDED_REWRITE` as the default rewrite method.
+  /// Selects terms of `field` between the supplied byte endpoints using
+  /// [`ConstantScoreBlendedRewrite`]. Include a supplied endpoint when its
+  /// corresponding flag is true. `None` leaves that side unbounded regardless
+  /// of the flag.
   pub fn new<T>(
     field: T,
     lower_term: Option<BytesRef<Vec<u8>>>,
@@ -98,22 +79,11 @@ impl TermRangeQuery {
       ConstantScoreBlendedRewrite,
     )
   }
-  /// Constructs a query selecting all terms greater than or equal to `lower_term`
-  /// but less than or equal to `upper_term`.
-  ///
-  /// If an endpoint is `None`, it is considered "open". Either or both endpoints
-  /// may be open. Open endpoints may not be exclusive (it is not possible to
-  /// select all but the first or last term without explicitly specifying the
-  /// term to exclude).
-  ///
-  /// # Parameters
-  ///
-  /// - `field`: The field that holds both lower and upper terms.
-  /// - `lower_term`: The term text at the lower end of the range.
-  /// - `upper_term`: The term text at the upper end of the range.
-  /// - `include_lower`: If `true`, `lower_term` is included in the range.
-  /// - `include_upper`: If `true`, `upper_term` is included in the range.
-  /// - `rewrite_method`: The rewrite method used when building the final query.
+  /// Builds a byte range on `field` using `rewrite_method`. For a present lower
+  /// or upper endpoint, `include_lower` or `include_upper` controls whether equality
+  /// matches. Either or both endpoints can be `None`. The binary interval treats
+  /// an absent endpoint as unbounded, while the query retains the original flags
+  /// for display and inspection.
   pub fn with_rewrite<T, R>(
     field: T,
     lower_term: Option<BytesRef<Vec<u8>>>,
@@ -144,10 +114,8 @@ impl TermRangeQuery {
       base,
     })
   }
-  /// Factory that creates a new [`TermRangeQuery`] using `String` values
-  /// for term text.
-  ///
-  /// Uses [`ConstantScoreBlendedRewrite`] as the default rewrite method.
+  /// Encodes the supplied text endpoints as UTF-8 bytes and uses
+  /// [`ConstantScoreBlendedRewrite`].
   pub fn new_string_range<F, T, T2>(
     field: F,
     lower_term: Option<T>,
@@ -170,8 +138,8 @@ impl TermRangeQuery {
     )
   }
 
-  /// Factory that creates a new [`TermRangeQuery`] using `String` values
-  /// for term text.
+  /// Encodes the supplied text endpoints as UTF-8 bytes and applies the chosen
+  /// rewrite method. Missing endpoints stay unbounded.
   pub fn new_string_range_with_rewrite<F, R, T, T2>(
     field: F,
     lower_term: Option<T>,
@@ -208,12 +176,12 @@ impl TermRangeQuery {
     self.upper_term.as_ref()
   }
 
-  /// Returns `true` if the lower endpoint is inclusive.
+  /// Returns the supplied lower inclusion flag, even for an absent lower bound.
   pub fn includes_lower(&self) -> bool {
     self.include_lower
   }
 
-  /// Returns `true` if the upper endpoint is inclusive.
+  /// Returns the supplied upper inclusion flag, even for an absent upper bound.
   pub fn includes_upper(&self) -> bool {
     self.include_upper
   }
@@ -226,7 +194,8 @@ impl QueryBase for TermRangeQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
-  /// Formats the term range relative to the supplied field.
+  /// Formats the range relative to `field`. A bare `*` denotes an open end and
+  /// an endpoint equal to `*` is escaped. Invalid UTF-8 returns an error.
   fn to_string(&self, field: &str) -> Result<String> {
     // TODO: Format raw term bytes too, as range endpoints need not be valid UTF-8.
     let lower_str = match self.lower_term() {

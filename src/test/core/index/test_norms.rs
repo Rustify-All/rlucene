@@ -48,7 +48,8 @@ use rand::rngs::StdRng;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
-/// Test that norms info is preserved during index life - including separate norms, addDocument, addIndexes, forceMerge.
+/// Check that norms reflect token counts after indexing and that a merge
+/// preserves the distinction between an empty field and an absent field.
 #[allow(dead_code)] // for quick search
 pub struct TestNorms;
 

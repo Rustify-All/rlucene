@@ -60,6 +60,7 @@ impl RoaringDocIdSet {
     }
   }
 
+  /// Returns the exact number of document IDs across all blocks.
   pub(crate) fn cardinality(&self) -> usize {
     self.cardinality
   }

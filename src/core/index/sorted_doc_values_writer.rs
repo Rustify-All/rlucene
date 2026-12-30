@@ -345,8 +345,8 @@ impl<V: Borrow<PackedLongValues>, M: Borrow<Vec<i32>>> SortedDocValues
   }
 }
 
-/// Buffers pending byte slices per document, sorts them by `i32` ordinal, then writes them during
-/// segment flush.
+/// Buffers one interned term ID per document with a value. Sorting the dictionary builds a
+/// map from insertion IDs to lexicographic ordinals for use at segment flush.
 pub(crate) struct SortedDocValuesWriter {
   hash: Option<DirectBytesRefHash>,
   frozen_hash: Option<Arc<DirectBytesRefHash>>,
@@ -429,9 +429,9 @@ impl SortedDocValuesWriter {
     if term_id < 0 {
       term_id = -term_id - 1;
     } else {
-      // reserve additional space for each unique value:
-      // 1. when indexing, when hash is 50% full, rehash() suddenly needs 2*size ints.
-      // 2. when flushing, we need 1 int per value (slot in the ord_map).
+      // Charge two i32 slots per new term to the writer’s RAM estimate. At half capacity
+      // rehashing allocates a table twice the previous size. At flush the term-to-ordinal
+      // map needs one slot per term. Could the per-field terms hash face the same peak?
       self
         .iw_bytes_used
         .add_and_get((2 * BitUtil::INT_BYTES) as i64);
@@ -822,7 +822,7 @@ where
   M: Borrow<Vec<i32>>,
 {
   fn advance_exact(&mut self, target: i32) -> Result<bool> {
-    // Needed by `IndexSorter::StringSorter`.
+    // Index sorting can probe a mapped document directly. An ordinal of -1 means missing.
     self.doc_id = target;
     Ok(<M as Borrow<Vec<i32>>>::borrow(&self.ords)[target as usize] != -1)
   }
@@ -863,7 +863,7 @@ where
       if <M as Borrow<Vec<i32>>>::borrow(&self.ords)[doc_index] != -1 {
         break;
       }
-      // skip missing docs
+      // Skip documents whose mapped ordinal is -1.
     }
     Ok(self.doc_id)
   }

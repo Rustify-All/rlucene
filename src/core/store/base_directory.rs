@@ -22,11 +22,10 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::SeqCst;
 
-/// Base implementation for a concrete [`Directory`] that uses a
-/// [`LockFactory`] for locking.
+/// A [`Directory`] that exposes its shared open state and [`LockFactory`]
+/// through [`BaseDirectoryBase`].
 ///
-/// # Note
-/// This is an experimental API.
+/// This API is experimental.
 pub trait BaseDirectory: Directory {
   type LockFactory: LockFactory<Lock = Self::Lock>;
   fn get_lock_factory(&self) -> &BaseDirectoryBase<Self::LockFactory>;

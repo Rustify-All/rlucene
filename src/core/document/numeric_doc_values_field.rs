@@ -99,18 +99,14 @@ impl NumericDocValuesField {
     let parent_field = Field::new(name, value, file_type);
     Self { parent_field }
   }
-  /// Create a range query that matches all documents whose value is between `lower_value` and
-  /// `upper_value` included.
+  /// Matches a value in `lower_value..=upper_value`. Use `i64::MIN` or
+  /// `i64::MAX` for an unbounded end. To exclude the lower or upper bound,
+  /// use `checked_add(1)` or `checked_sub(1)` respectively. Overflow means
+  /// the requested range is empty.
   ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value = i64::MIN` or `upper_value = i64::MAX`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass `lower_value + 1` or `upper_value - 1`.
-  ///
-  /// Note: such queries cannot efficiently advance to the next match, which makes them slow if
-  /// they are not ANDed with a selective query. As a consequence, they are best used wrapped in an
-  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery), alongside a range query that executes on points, such as
-  /// [`LongPoint::new_range_query`](crate::core::document::long_point::LongPoint::new_range_query).
+  /// Advancing to the next match can be slow. Combine the query with a
+  /// selective clause or use an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery)
+  /// with [`LongPoint::new_range_query`](super::long_point::LongPoint::new_range_query).
   pub fn new_slow_range_query<T>(
     field: T,
     lower_value: i64,

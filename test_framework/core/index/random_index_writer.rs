@@ -743,6 +743,9 @@ where
     }
   }
 
+  /// May change the live configuration and, if no reader was requested, force a
+  /// merge before closing. Always attempts to close the writer, preserving any
+  /// earlier error or panic from these steps.
   pub fn close<R>(&self, r: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,

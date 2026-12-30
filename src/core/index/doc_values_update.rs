@@ -21,14 +21,14 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::Display;
 use std::sync::Arc;
 
-/// An in-place update to a DocValues field.
+/// A pending update that sets or clears a doc values field. Buffered updates select
+/// documents by term and an exclusive document ID limit.
 pub struct DocValuesUpdate {
   pub(crate) doc_values_type: DocValuesType,
   pub term: Option<Arc<Term>>,
   pub field: String,
-  // Exclusive document ID limit for buffered updates. Using i32::MAX for
-  // the common unrestricted case lets prepare_for_apply reuse the update
-  // when the requested limit is unchanged.
+  // Exclusive limit, commonly i32::MAX for an unrestricted update. The test helper
+  // prepare_for_apply returns None when this limit already matches the requested one.
   pub doc_id_upto: i32,
   pub has_value: bool,
   pub sub_update: DocValuesUpdateEnum,
@@ -120,7 +120,7 @@ pub trait DocValuesUpdateBase {
   #[cfg(test)]
   fn prepare_for_apply(&mut self) -> DocValuesUpdateEnum;
 }
-/// An in-place update to a binary DocValues field.
+/// Binary update payload. `None` clears the field, while an empty byte sequence is a value.
 pub struct BinaryDocValuesUpdate {
   value: Option<BytesRef<Vec<u8>>>,
 }
@@ -152,7 +152,7 @@ impl DocValuesUpdateBase for BinaryDocValuesUpdate {
     DocValuesUpdateEnum::Binary(BinaryDocValuesUpdate::new(self.value.clone()))
   }
 }
-/// An in-place update to a numeric doc values field.
+/// Numeric update payload. `None` clears the field and `Some(0)` sets the value to zero.
 #[derive(Clone)]
 pub struct NumericDocValuesUpdate {
   value: Option<i64>,

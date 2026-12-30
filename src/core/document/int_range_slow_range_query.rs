@@ -32,7 +32,9 @@ use crate::core::util::error::lucene_error::Result;
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 
-/// Intersects int ranges stored in binary doc values.
+/// Tests `i32` ranges for intersection using binary doc values. The shared
+/// query compares encoded bounds. The typed bounds are retained for
+/// equality, hashing and display.
 #[derive(Clone, Debug)]
 pub struct IntRangeSlowRangeQuery {
   base: BinaryRangeFieldRangeQuery,

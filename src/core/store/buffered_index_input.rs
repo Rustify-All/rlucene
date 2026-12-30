@@ -30,7 +30,9 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::group_vint_util::{GroupVIntUtil, IntReader};
 use crate::core::util::{ReadableCursorExt, TryIntoInt};
-/// An [`IndexInput`] that buffers reads from a [`BufferedIndexInputBase`].
+/// Buffers sequential and absolute reads from a [`BufferedIndexInputBase`].
+/// Sequential reads have exclusive access to the cache. Absolute reads lock
+/// the shared cache and can reposition the sequential file pointer on a miss.
 pub struct BufferedIndexInput<T> {
   buffer_size: usize,
   resource_desc: Arc<str>,
@@ -43,7 +45,8 @@ struct BufferedIndexInputState {
   buffer: Cursor<Vec<u8>>,
   /// Absolute file position of the first buffered byte.
   buffer_start: usize,
-  /// File pointer for sequential reads; random cache repositioning also updates it.
+  /// Sequential file pointer. An absolute read that refills the cache resets
+  /// this to the new buffer start, which can precede the requested position.
   pos: usize,
   /// Number of valid bytes in the buffer.
   length: usize,
@@ -78,8 +81,9 @@ impl<T> Display for BufferedIndexInputAccess<'_, T> {
 }
 
 impl<T> BufferedIndexInput<T> {
-  /// Wraps `sub_index_input` with a buffer of `buffer_size` bytes and uses
-  /// `resource_desc` to identify the input in diagnostics.
+  /// Wraps `sub_index_input`, identifying it by `resource_desc` in diagnostics.
+  /// Rejects sizes below [`MIN_BUFFER_SIZE`] and allocates the buffer on the
+  /// first refill.
   pub fn with_buffer_size(
     sub_index_input: T,
     resource_desc: &str,
@@ -146,7 +150,8 @@ impl<T> BufferedIndexInput<T> {
   }
 }
 
-/// Returns default buffer sizes for the given [`IOContext`].
+/// Uses [`MERGE_BUFFER_SIZE`] for merges and [`BUFFER_SIZE`] for flushes and
+/// ordinary reads.
 pub fn buffer_size(io_context: &IOContext) -> usize {
   match io_context.get_context() {
     Context::Merge => MERGE_BUFFER_SIZE,
@@ -200,7 +205,7 @@ where
     self
       .sub_index_input
       .read_internal(&mut self.buffer, new_length, start)?;
-    // Adjust buffer_start to include unaligned bytes
+    // Include the retained prefix when converting back to file coordinates.
     self.buffer_start = start - remain_unaligned_bytes;
     Ok(())
   }
@@ -321,7 +326,7 @@ where
       // Determine the number of bytes available in the buffer from the
       // requested position.
       let available = self.buffer.remain_between(buffer_offset, self.length);
-      // If the buffer contains all the data required for the request:
+      // A complete cache hit needs no refill or temporary storage.
       if available >= total_bytes {
         let src = &self.buffer.get_ref()[buffer_offset..(buffer_offset + total_bytes)];
         Self::process_data(src, &mut target[0..len], len, type_size, &converter);
@@ -348,9 +353,8 @@ where
       if unaligned_bytes > 0 {
         let buffer = self.buffer.get_mut();
         let unaligned_start = buffer_offset + aligned_bytes;
-        // Copy unaligned bytes to the start of the buffer, we would
-        // read these bytes later when buffer/temp_buffer was refilled
-        // again
+        // Move the partial element to the front before either refilling the
+        // cache or copying the prefix into scratch space.
         buffer.copy_within(unaligned_start..unaligned_start + unaligned_bytes, 0);
       }
     }
@@ -359,8 +363,8 @@ where
     // Calculate the remaining elements and bytes to read.
     let remaining_len = len - elements_read;
     let remaining_bytes = remaining_len * type_size;
-    // If the buffer is used and the remaining bytes are less than the
-    // buffer size, refill the buffer.
+    // Refill only if the remaining complete element widths, including
+    // any retained prefix, total less than the buffer capacity.
     if use_buffer && remaining_bytes < self.buffer_size {
       let start = self.buffer_start + self.length;
       self.refill(unaligned_bytes, start)?;
@@ -388,8 +392,8 @@ where
 
       return Ok(());
     }
-    // If the buffer is not used or the remaining data exceeds the buffer
-    // size, read directly from the underlying input
+    // Bypass the cache when buffering is disabled or the remaining elements
+    // fill at least a buffer. The backend only needs to supply the suffix.
     let start = self.buffer_start + self.length;
     let read_length = remaining_bytes - unaligned_bytes;
     let Some(after) = start
@@ -398,7 +402,8 @@ where
     else {
       return Err(LuceneError::eof(format!("read past EOF: {self}")));
     };
-    // Prepare a temporary buffer to handle unaligned and remaining bytes.
+    // Reuse scratch storage for requests up to 8192 bytes including the extra
+    // prefix space. Larger temporary allocations are dropped after decoding.
     let scratch_len = remaining_bytes + unaligned_bytes;
     let reuse_scratch = scratch_len <= 8192;
     let mut temp_vec = if reuse_scratch {
@@ -413,19 +418,8 @@ where
       vec![0; scratch_len]
     };
     if unaligned_bytes > 0 {
-      // If there are unaligned bytes left from the previous buffer,
-      // copy them into the beginning of the temporary vector
-      // (`temp_vec`).
-      //
-      // These unaligned bytes are those that could not form a complete
-      // element (e.g., a full integer or floating-point
-      // value) in the previous buffer. They were left
-      // unprocessed and must be handled before reading new data
-      // from the underlying input.
-      //
-      // The unaligned bytes were moved to the start of the current buffer above.
-      // Copy that prefix into the temporary vector. Reading the former tail is
-      // incorrect when the in-place move overlaps it.
+      // The partial element was moved to the beginning of the cache. Copy
+      // it from there because an overlapping move can change its former tail.
       let copy_source = &self.buffer.get_ref()[..unaligned_bytes];
       temp_vec[..copy_source.len()].copy_from_slice(copy_source);
     }
@@ -495,13 +489,13 @@ where
       }
     }
   }
-  /// Makes room in the cache for a read of `width` bytes at absolute position
-  /// `pos`. If the requested bytes are already present, leave the cache alone.
+  /// Locates the start of an absolute read. A cache hit leaves the sequential
+  /// pointer unchanged. A miss resets that pointer to the new cache start.
   ///
-  /// Forward misses start a new buffer at `pos`. For backward misses, include
-  /// as much of the previous page as possible while leaving room for the
-  /// requested range. This avoids repeatedly loading the same bytes during
-  /// successive backward reads. Propagates seek and refill errors.
+  /// A forward miss starts at `pos`. For a backward miss, keep as much preceding
+  /// data as possible while covering the requested range. A request wider than
+  /// the cache starts at `pos` and requires further reads. Propagate seek and
+  /// refill errors.
   fn resolve_position_in_buffer(&mut self, pos: usize, width: usize) -> Result<()> {
     let index_opt = pos.checked_sub(self.buffer_start);
     if let Some(index) = index_opt
@@ -511,8 +505,8 @@ where
     }
 
     if index_opt.is_none() {
-      // End the preceding page at the later of the old start and pos + width.
-      // If the request exceeds the buffer size, start exactly at pos.
+      // Aim to end the page at the later of the old start and pos + width.
+      // Clamp the start to 0..=pos for distant or oversized requests.
       let v = self.buffer_start.max(pos.saturating_add(width));
       self.buffer_start = v.saturating_sub(self.buffer_size);
       self.buffer_start = self.buffer_start.min(pos);
@@ -815,7 +809,8 @@ where
     if len == 0 {
       return Ok(std::borrow::Cow::Borrowed(&[]));
     }
-    // Serve the entire range from the current buffer when it fits.
+    // Return an owned copy on a cache hit. The lock protecting these bytes
+    // is released when this call returns.
     if let Some(offset) = pos.checked_sub(guard.buffer_start)
       && guard
         .length
@@ -851,7 +846,8 @@ where
       else {
         return Err(LuceneError::eof(format!("read past EOF: {state}")));
       };
-      // Keep the original underlying target shape, using the final owner.
+      // Read the suffix at offset zero in the result allocation. Then shift
+      // it right and prepend the bytes already in the cache.
       bytes.truncate(remaining);
       let mut output = Cursor::new(bytes);
       state

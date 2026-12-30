@@ -300,7 +300,8 @@ where
     &mut self,
     comparators: &mut [FieldComparatorEnum],
   ) -> Result<()> {
-    // this is needed for skipping functionality that is only relevant for the 1st comparator
+    // Only the primary comparator receives the threshold notification because
+    // it alone supplies the competitive iterator.
     self
       .first_comparator
       .set_hits_threshold_reached(&mut comparators[0])

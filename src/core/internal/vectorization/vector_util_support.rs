@@ -14,10 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/// Trait for implementations of vector utility support.
-///
-/// Ported from Lucene's VectorUtilSupport.
-/// All methods use static dispatch.
+/// Internal vector arithmetic and sorted-buffer search. The vectorization provider
+/// selects a concrete implementation for static dispatch.
 pub trait VectorUtilSupport {
   /// Calculates the dot product of two `f32` slices.
   fn dot_product_f32(&self, a: &[f32], b: &[f32]) -> f32;
@@ -31,20 +29,18 @@ pub trait VectorUtilSupport {
   /// Returns the dot product computed over signed bytes.
   fn dot_product_u8(&self, a: &[u8], b: &[u8]) -> i32;
 
-  /// Returns the dot product of the byte slices, assuming their values use 4-bit encoding.
+  /// Computes the dot product of unsigned four-bit components. At most one input can be
+  /// packed. Its high nibbles correspond to the first half of the other input and its
+  /// low nibbles to the second half.
   fn int4_dot_product(&self, a: &[u8], apacked: bool, b: &[u8], bpacked: bool) -> i32;
 
-  /// Returns the cosine similarity between the two byte vectors.
+  /// Computes cosine similarity treating both byte slices as signed components.
   fn cosine_u8(&self, a: &[u8], b: &[u8]) -> f32;
 
-  /// Returns the sum of squared differences of the two byte vectors.
+  /// Sums squared differences of the signed byte components.
   fn square_distance_u8(&self, a: &[u8], b: &[u8]) -> i32;
 
-  /// Given an array `buffer` that is sorted between indexes `0` inclusive and `to`
-  /// exclusive, find the first array index whose value is greater than or equal
-  /// to `target`.
-  ///
-  /// This index is guaranteed to be at least `from`.
-  /// If there is no such array index, `to` is returned.
+  /// Finds the first index in `from..to` whose value is at least `target`, or returns `to`
+  /// if none qualifies. The searched range must be sorted in nondecreasing order.
   fn find_next_geq(&self, buffer: &[i32], target: i32, from: usize, to: usize) -> usize;
 }

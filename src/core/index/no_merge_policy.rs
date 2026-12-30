@@ -26,8 +26,8 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 
-/// A [`MergePolicy`] which never returns any merges to execute.
-/// Use this policy if you want to prevent segment merges entirely.
+/// Selects no natural, forced, deletion-reclaiming or full-flush merges of existing
+/// segments. Importing codec readers still uses the default reader merge plan.
 #[derive(Clone)]
 pub struct NoMergePolicy {
   base: MergePolicyBase,

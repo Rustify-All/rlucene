@@ -14,8 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Test codecs that simulate old on-disk formats, unusual hypothetical uses
-//! and other test scenarios.
+//! Test codecs for checking format contracts, injecting I/O failures and
+//! varying compression, per-field format choices and point writer settings.
 
 pub mod asserting_codec;
 pub mod asserting_doc_values_format;

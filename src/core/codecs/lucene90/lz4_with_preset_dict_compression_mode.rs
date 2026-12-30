@@ -34,9 +34,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 #[derive(Debug)]
 pub struct LZ4WithPresetDictCompressionMode;
 impl LZ4WithPresetDictCompressionMode {
-  // Shoot for 10 sub blocks
+  // Divide the bytes after the dictionary into at most ten sub-blocks.
   const NUM_SUB_BLOCKS: i32 = 10;
-  // And a dictionary whose size is about 2x smaller than sub blocks
+  // Reserve one twentieth of the input, capped at the LZ4 distance limit.
   const DICT_SIZE_FACTOR: i32 = 2;
 }
 
@@ -160,7 +160,8 @@ impl Decompressor for LZ4WithPresetDictDecompressor {
     if offset >= dict_length {
       offset_in_bytes_ref -= dict_length;
 
-      // Skip unneeded blocks
+      // Skip a block only if its end is strictly before the requested offset.
+      // A block ending exactly at that offset is still decoded.
       let mut num_bytes_to_skip = 0;
       for &compressed_block_length in &self.compressed_lengths[..num_blocks] {
         if offset_in_block + block_length < offset {
@@ -173,15 +174,15 @@ impl Decompressor for LZ4WithPresetDictDecompressor {
       }
       input.skip_bytes(num_bytes_to_skip as i64)?;
     } else {
-      // The dictionary contains some bytes we need, copy its content to
-      // the BytesRef
+      // The requested range begins within the dictionary. Copy the whole
+      // prefix and preserve the original offset into it.
       ArrayUtil::grow_no_copy(&mut bytes.bytes, dict_length_usize, || 0)?;
       let copy_source = &self.buffer[0..dict_length_usize];
       bytes.bytes[..copy_source.len()].copy_from_slice(copy_source);
       bytes.length = dict_length_usize;
     }
 
-    // Read blocks that intersect with the interval we need
+    // Decode through the requested end, then expose only the requested range.
     if offset_in_block < offset + length {
       ArrayUtil::grow_with(
         &mut bytes.bytes,
@@ -233,7 +234,7 @@ impl LZ4WithPresetDictCompressor {
       &mut self.compressed,
       &mut self.hash_table,
     )?;
-    // Write the number of compressed bytes
+    // Record the size of this part alone in the compressed-length table.
     out.write_vint((self.compressed.size() - prev_compressed_size).try_convert()?)
   }
 }
@@ -265,11 +266,11 @@ impl Compressor for LZ4WithPresetDictCompressor {
 
     self.compressed.reset();
     let dict_length_usize = dict_length as usize;
-    // Compress the dictionary first
+    // Encode the initial bytes without a preset dictionary.
     DataInput::read_bytes(buffers_input, &mut self.buffer, 0, dict_length_usize)?;
     self.do_compress(0, dict_length, out)?;
 
-    // And then sub blocks
+    // Compress each remaining sub-block against the same uncompressed prefix.
     let mut start = dict_length;
     while start < len {
       let l = (len - start).min(block_length);
@@ -282,7 +283,8 @@ impl Compressor for LZ4WithPresetDictCompressor {
       self.do_compress(dict_length, l, out)?;
       start += block_length;
     }
-    // We only wrote lengths so far, now write compressed data
+    // The dictionary and sub-block lengths precede all compressed bytes.
+    // The reader uses this table to skip blocks without decoding them.
     self.compressed.copy_to(out)?;
     Ok(())
   }

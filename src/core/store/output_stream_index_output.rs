@@ -28,7 +28,9 @@ use crate::core::util::close::{Closeable, CloseableWrite};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
 
-/// A buffered [`IndexOutput`] that writes to a [`Write`] implementation.
+/// A buffered [`IndexOutput`] with a running CRC-32. Primitive writes can
+/// advance the file pointer before a write fails. The checksum incorporates
+/// bytes only after the buffered writer accepts the corresponding write.
 pub struct OutputStreamIndexOutput<W>
 where
   W: Write,
@@ -229,8 +231,9 @@ where
     if let Some(mut output_stream) = self.os.take()
       && !self.flushed_on_close
     {
-      // Mark the attempt before flushing, even if the flush fails or panics.
-      // Flush explicitly so a later close cannot hide a buffered write error.
+      // Mark the attempt before flushing. Close the underlying writer even on a
+      // flush error or panic, preserving the original failure. Later close calls
+      // do not retry the flush.
       self.flushed_on_close = true;
       let flush_result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| output_stream.flush()));
@@ -261,8 +264,9 @@ where
   }
 }
 
-/// Internal buffer and checksum used by [`OutputStreamIndexOutput`] to write
-/// primitive values directly.
+/// Buffers primitive writes and updates a running checksum over their
+/// little-endian encoding. Reading the checksum finalizes a copy of the
+/// hasher without flushing the writer.
 pub struct XBufferedOutputStream<W: Write> {
   inner: BufWriter<W>,
   hasher: Hasher,

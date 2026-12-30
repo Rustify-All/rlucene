@@ -256,6 +256,8 @@ impl Attributes {
   }
 
   fn copy_implementations_from(&mut self, implementations: &[Implementation]) -> Result<()> {
+    // Copy in snapshot order. A missing type or a failed copy leaves earlier
+    // implementations updated.
     for source in implementations {
       let source_type = source.as_any().type_id();
       let target = self
@@ -395,7 +397,8 @@ impl Attributes {
     );
   }
 
-  /// Returns the packed implementation when it provides all token attributes.
+  /// Returns the packed token only when it is the sole implementation and
+  /// was registered for the full set of packed token keys.
   #[inline]
   pub(crate) fn packed_token(&self) -> Option<&PackedTokenAttribute> {
     match self.implementations.as_slice() {
@@ -409,8 +412,8 @@ impl Attributes {
     }
   }
 
-  /// Returns the packed implementation when it is the entire attribute source.
-  /// The token and postings loops can keep their concrete access in this case.
+  /// Borrows the sole, fully registered packed token for direct access in
+  /// token and postings loops.
   #[inline]
   pub(crate) fn packed_token_mut(&mut self) -> Option<&mut PackedTokenAttribute> {
     match self.implementations.as_mut_slice() {
@@ -444,8 +447,8 @@ impl Attributes {
     }
   }
 
-  /// Clears all registered implementations and returns Packed when it owns
-  /// every attribute the tokenizer writes.
+  /// Clears every implementation and returns the packed token if all the
+  /// keys required by the tokenizer are bound to it.
   #[inline]
   pub(crate) fn clear_and_get_packed_for_tokenizer(
     &mut self,
@@ -489,7 +492,8 @@ impl Attributes {
       .then_some(attribute)
   }
 
-  /// Clears the source and emits a single string token.
+  /// Clears attribute values, copies the string into the term buffer and
+  /// sets the offsets to zero and `end_offset` for a single token.
   #[inline]
   pub(crate) fn set_string_token(&mut self, value: &str, end_offset: i32) -> Result<()> {
     if let Some(attribute) =
@@ -503,7 +507,8 @@ impl Attributes {
     }
   }
 
-  /// Clears the source and emits a copy of the binary value for stream replay.
+  /// Clears attribute values and copies the optional binary value into the
+  /// term attribute for stream replay.
   pub(crate) fn set_binary_token(&mut self, value: &Option<BytesRef<Vec<u8>>>) -> Result<()> {
     let mut bytes = None;
     for implementation in &mut self.implementations {

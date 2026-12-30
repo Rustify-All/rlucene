@@ -324,9 +324,11 @@ where
     true
   }
 
-  /// Walks the terms index and optionally prefetches the candidate block.
-  /// Returns `None` if the index rules out the target. Otherwise the caller
-  /// can complete the seek with the returned operation and the same target.
+  /// Checks the field's term bounds before following the index. Returns
+  /// `None` if the bounds or index rule out the term. Otherwise the result
+  /// either confirms the current term or defers scanning the candidate
+  /// block. Complete the operation on this cursor with the same target.
+  /// When requested, prefetch the unloaded block before returning.
   pub fn prepare_seek_exact<BS: ByteSource>(
     &mut self,
     target: &BytesRef<BS>,
@@ -593,8 +595,8 @@ where
   /// Decodes only the next term's bytes. Requests for document frequency,
   /// total term frequency or postings decode metadata through the current term on demand.
   fn next(&mut self) -> Result<Option<Self::Value<'_>>> {
-    // Iteration needs only term bytes. A later statistics or postings request decodes the block
-    // metadata up to the current term.
+    // Opening the dictionary input is deferred until a block is needed.
+    // With no input yet, iteration begins at the root.
     let input_none = { self.input.is_none() };
     if input_none {
       // Start a fresh iterator at the root. The empty prefix must be final
@@ -618,8 +620,8 @@ where
     debug_assert!(!self.eof);
 
     if self.current_frame_idx == STATIC_FRAME_IDX {
-      // A saved term state suffices for statistics and postings. To advance
-      // from the cached frame, first rebuild the path to that term.
+      // A cached state supplies statistics and postings but has no parent
+      // path. Rebuild that path if the cached frame is still current.
       let v = std::mem::take(&mut self.term.bytes_ref);
       let found = self.seek_exact(&v)?;
       self.term.bytes_ref = v;

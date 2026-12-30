@@ -86,11 +86,11 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A query that treats multiple terms as synonyms.
-///
-/// For scoring purposes, this query tries to score the terms as if you had indexed them as one
-/// term: it will match any of the terms but only invoke the similarity a single time, scoring the
-/// sum of all term frequencies for the document.
+/// Matches any of several terms in one field and scores them as a single term.
+/// The scorer adds the matching terms’ frequencies after multiplying each by
+/// its own boost, then scores that sum once. The synthetic term statistics use
+/// the largest document frequency and the sum of the total term frequencies,
+/// without applying the per-term boosts.
 #[derive(Clone)]
 pub struct SynonymQuery {
   id: Identity,
@@ -114,7 +114,7 @@ impl SynonymQuery {
     }
   }
 
-  /// Returns the terms of this [`SynonymQuery`].
+  /// Returns the terms in byte order, without their frequency boosts.
   pub fn get_terms(&self) -> Vec<Term> {
     self
       .data
@@ -129,7 +129,7 @@ impl SynonymQuery {
     &self.data.field
   }
 
-  /// Merge impacts for multiple synonyms.
+  /// Builds an impacts source that combines frequency bounds across synonyms.
   pub(crate) fn merge_impacts<IE>(
     impacts_enums: Vec<IE>,
     boosts: Vec<f32>,
@@ -217,7 +217,8 @@ impl QueryBase for SynonymQuery {
     if score_mode.needs_scores() {
       SynonymWeight::new(self, searcher, *score_mode, boost).map(SynonymQueryWeight::Scoring)
     } else {
-      // If scores are not needed, let BooleanWeight deal with optimizing that case.
+      // Without scores, rewrite the synonyms as optional Boolean clauses.
+      // The per-term frequency multipliers cannot affect which documents match.
       let mut builder = boolean_query::Builder::new();
       let data = Arc::unwrap_or_clone(self.data);
       if data.terms.len() <= index_searcher::get_max_clause_count() {
@@ -855,14 +856,11 @@ impl<I: Impacts, IE> SynonymImpacts<'_, I, IE> {
 
     let mut merged_impacts = Vec::new();
 
-    // Idea: merge impacts by norm. The tricky thing is that we need to
-    // consider norm values that are not in the impacts too. For
-    // instance if the list of impacts is [{freq=2,norm=10}, {freq=4,norm=12}],
-    // there might well be a document that has a freq of 2 and a length of 11,
-    // which was just not added to the list of impacts because {freq=2,norm=10}
-    // is more competitive. So the way it works is that we track the sum of
-    // the term freqs that we have seen so far in order to account for these
-    // implicit impacts.
+    // Sweep impacts in unsigned norm order. Each synonym contributes its last
+    // frequency until a larger one replaces it. For example, the impacts (2, 10)
+    // and (4, 12) can omit (2, 11), which is dominated by (2, 10). At norm 11
+    // we must still count that frequency of two. Add only the changes at each
+    // norm, saturate the sum at i32::MAX and emit strictly increasing bounds.
     let mut sum_tf = 0i64;
     let mut top = pq
       .top_mut()
@@ -925,6 +923,8 @@ impl<I: Impacts, IE: ImpactsEnum> Impacts for SynonymImpacts<'_, I, IE> {
         if self.boosts[i] != 1.0 {
           let boost = self.boosts[i];
           for impact in &mut impact_list {
+            // Round up after applying the frequency multiplier so the integer
+            // impact still bounds the weighted contribution.
             impact.freq = ((impact.freq as f32) * boost).ceil() as i32;
           }
         }
@@ -1995,7 +1995,7 @@ pub struct Builder {
 }
 
 impl Builder {
-  /// Creates a new instance.
+  /// Starts an empty synonym query for `field`.
   pub fn new<T>(field: T) -> Self
   where
     T: Into<String>,
@@ -2006,7 +2006,7 @@ impl Builder {
     }
   }
 
-  /// Adds the provided [`Term`] as a synonym.
+  /// Adds a term from the builder’s field with frequency multiplier one.
   pub fn add_term<TermInput>(&mut self, term: TermInput) -> Result<&mut Self>
   where
     TermInput: Into<Term>,
@@ -2015,7 +2015,8 @@ impl Builder {
     self.add_term_with_boost(term, 1.0)
   }
 
-  /// Adds the provided [`Term`] as a synonym with a document-frequency boost.
+  /// Adds a term from the builder’s field. The multiplier `0 < boost <= 1` scales
+  /// its frequency within a document when scoring.
   pub fn add_term_with_boost<TermInput>(&mut self, term: TermInput, boost: f32) -> Result<&mut Self>
   where
     TermInput: Into<Term>,
@@ -2029,8 +2030,10 @@ impl Builder {
     self.add_bytes_with_boost(term.bytes, boost)
   }
 
-  /// Adds the provided term bytes as a synonym with a document-frequency boost.
-  /// Accepts text, owned or borrowed bytes, and `BytesRef` values.
+  /// Adds text, owned or borrowed bytes, or a `BytesRef` for this field.
+  /// The multiplier scales this term’s contribution to the matching document’s
+  /// frequency. Rejects NaN, values outside `(0, 1]` and additions beyond the
+  /// searcher’s clause limit.
   pub fn add_bytes_with_boost<B>(&mut self, term: B, boost: f32) -> Result<&mut Self>
   where
     B: Into<BytesRef<Vec<u8>>>,
@@ -2050,7 +2053,7 @@ impl Builder {
     Ok(self)
   }
 
-  /// Builds the [`SynonymQuery`].
+  /// Sorts entries by term bytes and builds the query, keeping duplicate entries.
   pub fn build(mut self) -> SynonymQuery {
     self.terms.sort_by(|a, b| a.term.cmp(&b.term));
     SynonymQuery::new(self.terms, self.field)
@@ -2090,7 +2093,8 @@ where
   }
 }
 
-/// Weight returned by the actual branches of this query factory.
+/// Uses a synonym weight when scores are needed and the rewritten disjunction’s
+/// weight otherwise.
 pub enum SynonymQueryWeight<
   IRC: IndexReaderContext + 'static,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,

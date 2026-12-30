@@ -18,7 +18,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::index::base_live_docs_format_test_case::BaseLiveDocsFormatTestCase;
 use crate::test_framework::core::util::lucene_test_case::random;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Runs the shared live document checks.
 pub struct TestLucene90LiveDocsFormat;
 impl BaseLiveDocsFormatTestCase for TestLucene90LiveDocsFormat {}
 #[test]

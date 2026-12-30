@@ -21,12 +21,7 @@ use crate::core::util::error::lucene_error::Result;
 /// document vectors. This is used for exact searching and scoring.
 /// Advance this scorer directly to select the document used by `score`.
 pub trait VectorScorer: DocIdSetIterator {
-  /// Compute the score for the current document ID.
-  ///
-  /// # Returns
-  /// The score for the current document ID
-  ///
-  /// # Errors
-  /// Returns an error if score computation fails.
+  /// Scores the document selected by the iterator. Propagates any failure to
+  /// compute its similarity to the query vector.
   fn score(&self) -> Result<f32>;
 }

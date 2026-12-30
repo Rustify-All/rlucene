@@ -52,13 +52,11 @@ use crate::core::util::long_values::LongValues;
 use crate::core::util::packed::PackedInts;
 use std::sync::Arc;
 
-/// A wrapper for `CompositeIndexReader` providing access to [`DocValues`].
-///
-/// **NOTE**: for multi readers, you'll get better performance by gathering the
-/// sub readers using [`IndexReader::get_context`] to get the atomic leaves and
-/// then operate per-[`LeafReader`] instead of using this type.
-///
-/// **NOTE**: This is very costly.
+/// Provides [`DocValues`] and norms in the top-level document ID space of an
+/// [`IndexReader`]. A single leaf supplies its own cursor. A composite may need
+/// to visit several leaves and build a global ordinal map. For faster access, use
+/// [`IndexReader::get_context`] to iterate over leaves and read each [`LeafReader`]
+/// directly.
 pub struct MultiDocValues;
 
 pub type MultiNormNumericDocValues<IR> = NumericDocValuesEnum2<
@@ -92,7 +90,8 @@ pub type MultiSortedSetDocValuesType<IR> = SingletonOrMultiSortedSetDocValuesEnu
 >;
 
 impl MultiDocValues {
-  ///  Returns a NumericDocValues for a reader's norms (potentially merging on-the-fly).
+  /// Returns the field’s norms, opening leaf cursors as needed. Returns `None`
+  /// if no leaf has norms for this field.
   pub fn get_norm_values<IR>(
     reader: IR,
     field: &str,
@@ -112,7 +111,7 @@ impl MultiDocValues {
         None => Ok(None),
       };
     }
-    // Check if any of the leaf reader which has this field has norms.
+    // Check the metadata before constructing a cursor spanning multiple leaves.
     let mut norm_found = false;
     for leaf in leaves.iter() {
       if let Some(info) = leaf.reader().get_field_infos()?.field_info_by_name(field)?
@@ -132,7 +131,8 @@ impl MultiDocValues {
     ))))
   }
 
-  /// Returns a NumericDocValues for a reader's docvalues (potentially merging on-the-fly)
+  /// Returns numeric values, opening leaf cursors as needed, or `None` if no leaf
+  /// has numeric DocValues for the field.
   pub fn get_numeric_values<IR>(
     reader: IR,
     field: &str,
@@ -173,7 +173,8 @@ impl MultiDocValues {
     ))))
   }
 
-  /// Returns a BinaryDocValues for a reader's docvalues (potentially merging on-the-fly)
+  /// Returns binary values, opening leaf cursors as needed, or `None` if no leaf
+  /// has binary DocValues for the field.
   pub fn get_binary_values<IR>(reader: IR, field: &str) -> Result<Option<MultiBinaryDocValues<IR>>>
   where
     IR: IndexReader,
@@ -210,8 +211,9 @@ impl MultiDocValues {
       field.to_string(),
     ))))
   }
-  /// Returns sorted numeric values across a reader, merging leaves on demand.
-  /// For faster access, read each leaf with `LeafReader::get_sorted_numeric_doc_values`.
+  /// Returns sorted numeric values or `None` if no leaf supplies them. For a composite,
+  /// collect each leaf cursor up front, substituting empty cursors for missing values.
+  /// For faster local access use [`LeafReader::get_sorted_numeric_doc_values`].
   pub fn get_sorted_numeric_values<IR>(
     reader: IR,
     field: &str,
@@ -260,10 +262,9 @@ impl MultiDocValues {
       SortedNumericDocValuesImpl::new(reader, values, total_cost),
     )))
   }
-  /// Returns a [`SortedDocValues`] for a reader's docvalues (potentially doing extremely slow things).
-  ///
-  /// This is an extremely slow way to access sorted values. Instead, access them per-segment with
-  /// [`LeafReader::get_sorted_doc_values`].
+  /// Returns sorted values or `None` if no leaf supplies them. With multiple leaves,
+  /// empty cursors preserve the slots of missing fields. Building the global ordinal
+  /// map can be expensive. Prefer [`LeafReader::get_sorted_doc_values`] for local access.
   pub fn get_sorted_values<IR>(r: IR, field: &str) -> Result<Option<MultiSortedDocValuesType<IR>>>
   where
     IR: IndexReader,
@@ -323,11 +324,9 @@ impl MultiDocValues {
       ))
     }
   }
-  /// Returns a [`SortedSetDocValues`] for a reader's docvalues (potentially doing extremely slow
-  /// things).
-  ///
-  /// This is an extremely slow way to access sorted values. Instead, access them per-segment with
-  /// [`LeafReader::get_sorted_set_doc_values`].
+  /// Returns sorted-set values or `None` if no leaf supplies them. With multiple leaves,
+  /// empty cursors preserve the slots of missing fields. Building the global ordinal
+  /// map can be expensive. Prefer [`LeafReader::get_sorted_set_doc_values`] for local access.
   pub fn get_sorted_set_values<IR>(
     r: IR,
     field: &str,
@@ -387,13 +386,13 @@ impl MultiDocValues {
     }
   }
 }
-/// Implements SortedDocValues over n subs, using an OrdinalMap
+/// Exposes [`SortedDocValues`] across leaves using global term ordinals.
 pub struct MultiSortedDocValues<S> {
-  /// docbase for each leaf: parallel with `values`
+  /// One document base per leaf followed by the top-level `max_doc` sentinel.
   pub doc_starts: Arc<Vec<usize>>,
-  /// leaf values
+  /// One cursor per leaf, including empty cursors for missing fields.
   pub values: Vec<S>,
-  /// ordinal map mapping ords from `values` to global ord space
+  /// Maps leaf ordinals to global ordinals and resolves a global ordinal to a source leaf.
   pub mapping: Arc<OrdinalMap>,
 
   total_cost: i64,
@@ -460,7 +459,7 @@ where
       Some(i) => i,
     };
 
-    // Delegate to the leaf's `advance_exact`.
+    // Translate the top-level target to the leaf’s local document ID.
     let exists = self.values[idx].advance_exact(target_doc_id - self.current_doc_start)?;
 
     Ok(exists)
@@ -601,15 +600,15 @@ where
   }
 }
 
-/// Implements SortedSetDocValues over N subs, using an OrdinalMap.
+/// Exposes [`SortedSetDocValues`] across leaves using global term ordinals.
 pub struct MultiSortedSetDocValues<T> {
-  /// docbase for each leaf: parallel with `values`
+  /// One document base per leaf followed by the top-level `max_doc` sentinel.
   pub doc_starts: Arc<Vec<usize>>,
 
-  /// leaf values
+  /// One cursor per leaf, including empty cursors for missing fields.
   pub values: Vec<T>,
 
-  /// ordinal map mapping ords from `values` to global ord space
+  /// Maps leaf ordinals to global ordinals and resolves a global ordinal to a source leaf.
   pub mapping: Arc<OrdinalMap>,
 
   total_cost: i64,

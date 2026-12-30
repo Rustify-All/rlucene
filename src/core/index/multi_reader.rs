@@ -104,6 +104,7 @@ where
   R: IndexReader,
   R::ContextKind: MultiReaderKind<R>,
 {
+  /// Combines the supplied readers in order and closes them when this reader closes.
   pub fn new<Readers>(sub_readers: Readers) -> Result<Self>
   where
     Readers: Into<Vec<R>>,
@@ -123,6 +124,8 @@ where
     })
   }
 
+  /// Combines readers in order. When `close_sub_readers` is false, take one extra
+  /// reference per reader and release it on close so the caller can keep using them.
   pub fn new_with_close_sub_readers<Readers>(
     close_sub_readers: bool,
     sub_readers: Readers,
@@ -190,7 +193,8 @@ where
 
       match result {
         Err(error) if error.is_io_error() => {
-          // Keep closing the remaining readers and report the first I/O failure.
+          // Keep closing readers after an I/O failure and save the first such error.
+          // Other errors return immediately.
           if first_err.is_none() {
             first_err = Some(error);
           }

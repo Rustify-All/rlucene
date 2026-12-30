@@ -28,12 +28,13 @@ pub struct ScoreDoc {
   /// See [`StoredFields::document`](crate::core::index::stored_fields::StoredFields::document).
   pub doc: i32,
 
-  /// Only set by [`merge_top_docs`](crate::core::search::top_docs::merge_top_docs).
+  /// Shard supplied for this hit, or `-1` when unset. Merging preserves the
+  /// supplied indices and rejects mixing assigned and unassigned hits.
   pub shard_index: i32,
 }
 
 impl ScoreDoc {
-  /// Constructs a [`ScoreDoc`].
+  /// Constructs a [`ScoreDoc`] with shard index `-1`.
   pub fn new(doc: i32, score: f32) -> Self {
     Self::with_shard_index(doc, score, -1)
   }
@@ -70,7 +71,7 @@ impl ScoreDocLike for ScoreDoc {
 }
 
 impl fmt::Display for ScoreDoc {
-  /// A convenience method for debugging.
+  /// Formats the document ID, score and shard index for diagnostics.
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(
       f,

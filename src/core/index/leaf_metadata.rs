@@ -20,21 +20,26 @@ use crate::core::search::sort::Sort;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::version::{LATEST, Version};
 
+/// Experimental metadata describing a single index leaf.
 #[derive(Clone)]
-#[cfg_attr(test, derive(Default))] // for test
+#[cfg_attr(test, derive(Default))] // Allow test readers to supply placeholder metadata.
 pub struct LeafMetaData {
-  /// The major version of the Lucene format used to create this segment.
+  /// Major version that created the index, used for backward compatibility.
+  /// A value of 6 can also indicate an unknown creation version.
   pub created_version_major: i32,
-  /// The minimum version of Lucene that contributed to this segment.
+  /// Oldest Lucene version that contributed documents to this segment, if known.
   pub min_version: Option<Version>,
   /// The sort order of documents in this segment, if any.
   pub sort: Option<Arc<Sort>>,
-  /// Indicates whether this segment contains documents written as blocks.
+  /// Whether the segment records document blocks. The writer sets this flag when
+  /// one add or update indexes at least two documents together. Formats predating
+  /// Lucene 9.9 did not record it, so a false flag cannot rule out older blocks.
   pub has_blocks: bool,
 }
 
 impl LeafMetaData {
-  /// Constructs a new [`LeafMetaData`] instance.
+  /// Builds metadata for a leaf reader. The creation major must be between 6 and
+  /// the latest supported major, inclusive. From major 7 on, `min_version` is required.
   pub fn new(
     created_version_major: i32,
     min_version: Option<Version>,

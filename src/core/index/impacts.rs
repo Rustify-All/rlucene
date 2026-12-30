@@ -17,33 +17,22 @@
 use crate::core::index::impact::Impact;
 use crate::core::util::error::lucene_error::Result;
 
-/// Information about upcoming impacts, i.e., (freq, norm) pairs.
+/// Frequency and norm pairs that bound scores in upcoming ranges of documents.
 pub trait Impacts {
-  /// Return the number of levels on which we have impacts.
-  ///
-  /// The returned value is always greater than 0 and may not always be the
-  /// same, even on a single postings list, depending on the current doc
-  /// ID.
+  /// Returns the positive number of levels available at the current position.
+  /// The number can change while traversing a single postings list.
   fn num_levels(&self) -> usize;
 
-  /// Return the maximum inclusive doc ID until which the list of impacts
-  /// returned by `get_impacts(level)` is valid.
-  ///
-  /// This is a non-decreasing function of `level`.
+  /// Returns the inclusive upper document ID covered by [`Self::get_impacts`]
+  /// at this level. Higher levels cover at least as far.
   fn get_doc_id_upto(&self, level: usize) -> i32;
 
-  /// Return impacts on the given level.
+  /// Returns a nonempty vector of bounds for this level, sorted by increasing
+  /// frequency and increasing unsigned norm. Entries support direct indexing.
+  /// The bounds apply through [`Self::get_doc_id_upto`], inclusive.
   ///
-  /// These impacts are sorted by increasing frequency and increasing unsigned
-  /// norm, and only valid until the doc ID returned by
-  /// `get_doc_id_upto(level)` (inclusive).
-  ///
-  /// The returned list is never empty and supports efficient random access when it contains more
-  /// than one element.
-  ///
-  /// NOTE: There is no guarantee that these impacts actually appear in
-  /// postings, only that they trigger scores that are greater than or
-  /// equal to the impacts that actually appear in postings.
+  /// For each actual posting in range, at least one returned pair must score
+  /// as high as that posting. The pairs themselves need not occur in the index.
   fn get_impacts(&self, level: usize) -> Result<Vec<Impact>>;
 }
 macro_rules! define_impacts_enum {

@@ -156,7 +156,8 @@ thread_local! {
     RefCell::new(new_default_caching_policy());
 }
 
-/// Returns the query cache to use for newly created searchers, if enabled.
+/// Clones the cache handle used to initialize new searchers, or returns `None`.
+/// The default is shared across threads except in unit tests, where it is thread-local.
 fn default_query_cache() -> Option<Arc<DefaultQueryCache>> {
   #[cfg(not(test))]
   {
@@ -168,7 +169,7 @@ fn default_query_cache() -> Option<Arc<DefaultQueryCache>> {
   }
 }
 
-/// Returns the query caching policy to use for newly created searchers.
+/// Clones the default policy for new searchers. Unit tests use a thread-local default.
 fn default_caching_policy() -> Arc<QueryCachingPolicyEnum> {
   #[cfg(not(test))]
   {
@@ -191,7 +192,8 @@ pub fn set_default_query_cache(query_cache: Option<Arc<DefaultQueryCache>>) {
   let previous = DEFAULT_QUERY_CACHE.with(|default_query_cache| {
     std::mem::replace(&mut *default_query_cache.borrow_mut(), query_cache).and_then(Arc::into_inner)
   });
-  // Drop the extracted last-owner value after unlocking; custom predicates may reenter.
+  // Drop the final owner after releasing the lock or thread-local borrow.
+  // A custom predicate’s destructor may access the default cache again.
   drop(previous);
 }
 
@@ -209,7 +211,8 @@ pub fn set_default_query_caching_policy(query_caching_policy: Arc<QueryCachingPo
       query_caching_policy,
     ))
   });
-  // Shared owners are released under the lock; only the final value is dropped outside.
+  // Release the old handle during replacement. If it was the last owner, drop
+  // its contents only after releasing the lock or thread-local borrow.
   drop(previous);
 }
 
@@ -246,15 +249,15 @@ pub struct IndexSearcher<
   /// The similarity this searcher uses to score matches.
   similarity: Arc<SIM>,
   leaf_slices: OnceLock<Arc<Vec<LeafSlice>>>,
-  // Serializes fallible initialization; cached reads use leaf_slices directly.
+  // Serialize fallible initialization. Cached reads use leaf_slices directly.
   slice_init_lock: Mutex<()>,
   query_timeout: Option<Arc<QueryTimeoutEnum>>,
   query_caching_policy: Arc<QueryCachingPolicyEnum>,
   query_cache: Option<QueryCacheEnum<IRC, SIM>>,
-  // Used internally for load balancing threads executing for the query.
+  // Runs slice tasks on the caller or through the configured thread pool.
   task_executor: TaskExecutor,
-  // An executor thread may set `partial_result`. Joining the threads establishes the
-  // happens-before relationship, and using an atomic makes cross-thread visibility explicit.
+  // Any slice can report a timeout. The flag stays set across subsequent
+  // searches and can be read concurrently through timeout().
   partial_result: AtomicBool,
 }
 pub type DefaultIndexSearcher<
@@ -414,8 +417,9 @@ where
     self.task_executor.set_offloaded_task_counter(counter);
   }
 
-  /// Returns the leaf slices used for concurrent searches. The first call
-  /// computes the slices and subsequent calls share the cached result.
+  /// Shares the cached slices. A direct searcher prepares them at construction.
+  /// With an executor the first successful lookup initializes the cache. A failed
+  /// attempt can be retried.
   ///
   /// This API is experimental.
   pub fn get_slices(&self) -> Result<Arc<Vec<LeafSlice>>> {
@@ -431,13 +435,8 @@ where
     if self.leaf_slices.get().is_none() {
       let leaves = self.reader_context.leaves()?;
       let res = self.hook.slices(self, leaves)?;
-      // Enforce that there aren't multiple leaf partitions within the same leaf slice pointing to the
-      // same leaf context. It is a requirement that [`Collector::get_leaf_collector(LeafReaderContext)`]
-      // gets called once per leaf context.
-      //
-      // Also, it does not make sense to partition a segment to then search those partitions as part of
-      // the same slice, because the goal of partitioning is parallel searching which happens at the
-      // slice level.
+      // A collector should open each leaf at most once within its slice. Keep
+      // partitions of the same leaf in separate slices so they can run in parallel.
       for leaf_slice in &res {
         if leaf_slice.partitions.len() <= 1 {
           continue;
@@ -693,7 +692,8 @@ where
       .hook
       .search_with_collector(self, query.into_query(), collector)
   }
-  /// Returns true if any search hit the timeout.
+  /// Returns whether any search on this searcher has timed out. Starting another
+  /// search does not reset the flag.
   pub fn timeout(&self) -> bool {
     self.partial_result.load(Ordering::SeqCst)
   }
@@ -768,10 +768,9 @@ where
     collector_manager.reduce(results)
   }
 
-  /// Searches only the specified partitions, calling `search_leaf` once
-  /// per partition. The weight selects matches for the collector. To search
-  /// the entire index, include partitions covering every leaf context.
-  /// Returns an error if the query exceeds [`get_max_clause_count`].
+  /// Searches the specified partitions with an existing weight. The default sets
+  /// the weight on the collector and calls `search_leaf` once per partition. Include
+  /// all ranges of every leaf to cover the entire index.
   pub(crate) fn search_partitions<W, C>(
     &self,
     partitions: &[LeafReaderContextPartition],
@@ -787,9 +786,9 @@ where
       .hook
       .search_partitions(self, partitions, weight, collector)
   }
-  /// Searches leaf `ctx_ord` for matches of `weight` in the half-open range
-  /// `min_doc_id..max_doc_id`. Each matching document is passed to the leaf
-  /// collector. Returns an error if the query exceeds [`get_max_clause_count`].
+  /// Collects matching live documents in the leaf-relative range
+  /// `min_doc_id..max_doc_id` of leaf `ctx_ord`. Collection can terminate early.
+  /// A scoring timeout marks the searcher’s results as partial.
   pub(crate) fn search_leaf<W, C>(
     &self,
     ctx_ord: usize,
@@ -807,9 +806,9 @@ where
       .hook
       .search_leaf(self, ctx_ord, min_doc_id, max_doc_id, weight, collector)
   }
-  /// Repeatedly rewrites a query until it can be executed as a primitive
-  /// query. Returns an error if the query exceeds [`get_max_clause_count`],
-  /// including the cumulative limit across nested clauses.
+  /// Rewrites until the query reports no further changes, then visits the
+  /// result to check the cumulative clause count, including nested clauses.
+  /// Propagates errors from individual rewrites and the final visitor.
   pub fn rewrite<Q>(&self, query: Q) -> Result<Query>
   where
     Q: IntoQuery,
@@ -880,11 +879,9 @@ where
 
     self.rewrite(ConstantScoreQuery::new(original))
   }
-  /// Returns an Explanation that describes how `doc` scored against `query`.
-  ///
-  /// This is intended to be used in developing Similarity implementations, and, for good
-  /// performance, should not be displayed with every hit. Computing an explanation is as expensive
-  /// as executing the query over the entire index.
+  /// Rewrites `query`, builds a scoring weight and explains the result for the
+  /// top-level document ID `doc`. This can be expensive. Use it to diagnose scoring
+  /// or develop similarities instead of requesting an explanation for every hit.
   pub fn explain<T>(&self, query: T, doc: i32) -> Result<Explanation>
   where
     T: IntoQuery,
@@ -894,17 +891,10 @@ where
     let weight = self.create_weight(query, ScoreMode::Complete, 1.0)?;
     self.explain_from_weight(&weight, doc)
   }
-  /// Explains how `doc` scored against an existing `weight`.
-  ///
-  /// This is intended to be used in developing Similarity implementations, and, for good
-  /// performance, should not be displayed with every hit. Computing an explanation is as expensive
-  /// as executing the query over the entire index.
-  ///
-  /// Applications should call [`IndexSearcher::explain`].
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if a query would exceed [`index_searcher::get_max_clause_count`](crate::core::search::index_searcher::get_max_clause_count) clauses.
+  /// Explains a top-level document ID with an existing weight. Locate its leaf,
+  /// translate the ID to the leaf’s numbering and return a non-match for a deleted
+  /// document. Otherwise ask the weight to explain the score. Prefer
+  /// [`Self::explain`] when starting from a query.
   pub fn explain_from_weight(&self, weight: &QueryWeight<IRC, SIM>, doc: i32) -> Result<Explanation>
   where
     Self: Sync,
@@ -944,16 +934,11 @@ where
     self.hook.create_weight(self, query, score_mode, boost)
   }
 
-  /// Returns [`TermStatistics`] for a term.
+  /// Returns [`TermStatistics`] for `term`. The default requires a positive
+  /// `doc_freq` and a `total_term_freq` at least as large. A searcher hook may
+  /// supply statistics for a distributed collection.
   ///
-  /// A searcher hook can provide statistics for a distributed collection.
-  ///
-  /// # Arguments
-  ///
-  /// * `doc_freq` — The document frequency of the term. It must be greater or equal to 1.
-  /// * `total_term_freq` — The total term frequency.
-  ///
-  /// This method always returns statistics on success. This API is experimental.
+  /// This API is experimental.
   pub fn term_statistics<T>(
     &self,
     term: T,
@@ -1014,11 +999,10 @@ where
   }
 }
 
-/// Returns the maximum number of clauses permitted, `1024` by default.
-///
-/// Adding more than the permitted number of clauses returns a [`TooManyClauses`] error.
-///
-/// Change this value with [`set_max_clause_count`].
+/// Returns the clause limit, initially 1,024. Query builders can return
+/// [`TooManyClauses`] when adding clauses. Rewriting also checks nested clauses.
+/// [`set_max_clause_count`] updates the shared limit, or the current thread’s
+/// limit in unit tests.
 pub fn get_max_clause_count() -> usize {
   #[cfg(test)]
   {
@@ -1102,7 +1086,8 @@ where
       let ctx_max_doc = ctx.reader().max_doc()?;
       if ctx_max_doc > max_docs_per_slice {
         debug_assert!(group.is_none());
-        // if the segment does not fit in a single slice, we split it into maximum 5 partitions of equal size
+        // Give each partition of this oversized segment a separate slice.
+        // Use the ceiling of the size ratio, capped at five partitions.
         let num_slices = std::cmp::min(
           5,
           (ctx_max_doc + max_docs_per_slice - 1) / max_docs_per_slice,
@@ -1118,7 +1103,7 @@ where
           min_doc_id = max_doc_id;
           max_doc_id += num_docs;
         }
-        // the last slice gets all the remaining docs
+        // The last partition takes the remainder from integer division.
         grouped_leaf_partitions.push(vec![LeafReaderContextPartition::create_from_and_to(
           ctx,
           min_doc_id,
@@ -1193,16 +1178,10 @@ where
   }
   Ok(slices)
 }
-/// Groups leaves into [`LeafSlice`]s, each searched by one thread.
-/// By default, a segment with more than `MAX_DOCS_PER_SLICE` documents
-/// gets a slice of its own.
-///
-/// [`do_slices`] can also split a segment into partitions for parallel search.
-/// This is disabled by default because it costs more for queries such as
-/// point range queries that need up-front work for each segment.
-///
-/// This is an implementation limitation that we expect to improve in future releases,
-/// see [the corresponding GitHub issue](https://github.com/apache/lucene/issues/13745).
+/// Groups leaves for parallel search. Each slice runs as one task. By default
+/// a segment larger than `MAX_DOCS_PER_SLICE` gets its own slice. [`do_slices`]
+/// can split a segment across tasks, but doing so repeats per-segment setup
+/// for queries such as point ranges. See [Lucene issue 13745](https://github.com/apache/lucene/issues/13745).
 pub fn slices<LR>(leaves: &[LeafReaderContext<LR>]) -> Result<Vec<LeafSlice>>
 where
   LR: LeafReader,
@@ -1260,22 +1239,19 @@ pub fn new_nested() -> LuceneError {
   ))
 }
 
-/// Holds information about a specific leaf context and the corresponding range of doc ids to
-/// search within. Used to optionally search across partitions of the same segment concurrently.
-///
-/// A partition instance can be created via [`LeafReaderContextPartition::create_for_entire_segment`],
-/// in which case it will target the entire provided [`LeafReaderContext`].
-/// A true partition of a segment can be created via
-/// [`LeafReaderContextPartition::create_from_and_to`] providing the minimum doc id (inclusive) to
-/// search as well as the max doc id (exclusive).
+/// Identifies a leaf by ordinal and records the half-open range of leaf-relative
+/// document IDs to search. [`LeafReaderContextPartition::create_for_entire_segment`]
+/// uses [`NO_MORE_DOCS`] as the exclusive end. Use
+/// [`LeafReaderContextPartition::create_from_and_to`] for specific ranges within
+/// a segment, for example to search them concurrently in different slices.
 pub struct LeafReaderContextPartition {
   pub min_doc_id: i32,
   pub max_doc_id: i32,
   pub ctx: usize,
   pub doc_base: usize,
   pub ctx_max_doc: i32,
-  // Keep `max_docs` separately because `NO_MORE_DOCS` is the upper bound when targeting
-  // the entire segment. We use this only in tests.
+  // Store the actual count separately because the whole-segment end is
+  // NO_MORE_DOCS. LeafSlice sums these counts when constructing a slice.
   max_docs: i32,
 }
 impl LeafReaderContextPartition {
@@ -1339,9 +1315,8 @@ impl LeafReaderContextPartition {
     Self::new(ctx, min_doc_id, max_doc_id, max_doc_id - min_doc_id)
   }
 }
-/// A struct holding a subset of the [`IndexSearcher`]'s leaf contexts to be executed within a
-/// single thread. A leaf slice holds references to one or more [`LeafReaderContextPartition`]
-/// instances. Each partition targets a specific doc id range of a [`LeafReaderContext`].
+/// A group of leaf partitions searched by one task. [`LeafSlice::new`] sorts the
+/// partitions by document base and then by the start of their local range.
 pub struct LeafSlice {
   /// The leaves that make up this slice.
   pub partitions: Vec<LeafReaderContextPartition>,
@@ -2153,8 +2128,9 @@ impl IndexSearcherDefaults {
         let count_term1 = searcher.count(query0)?;
         let count_term2 = searcher.count(query1)?;
 
-        // The intersection can be no larger than the rarer term. Use inclusion-exclusion only
-        // when this makes the intersection cheap relative to the union.
+        // The intersection is bounded by the smaller count. If either count is
+        // zero we already know the union. Otherwise count the intersection only
+        // when the smaller count is strictly below 10% of the larger one.
         if count_term1 == 0 || count_term2 == 0 {
           return Ok(count_term1.max(count_term2));
         } else if (count_term1.min(count_term2) as f64) / (count_term1.max(count_term2) as f64)
@@ -2356,8 +2332,7 @@ impl IndexSearcherDefaults {
     let mut leaf_collector = match collector.get_leaf_collector(ctx, Some(weight), searcher) {
       Ok(leaf_collector) => leaf_collector,
       Err(error) if matches!(error.kind(), LuceneErrorKind::CollectionTerminated(_)) => {
-        // there is no doc of interest in this reader context
-        // continue with the following leaf
+        // This leaf needs no collection. No leaf collector was created to finish.
         return Ok(());
       },
       Err(e) => return Err(e),
@@ -2390,8 +2365,7 @@ impl IndexSearcherDefaults {
       match result {
         Ok(_) => {},
         Err(error) if matches!(error.kind(), LuceneErrorKind::CollectionTerminated(_)) => {
-          // collection was terminated prematurely
-          // continue with the following leaf
+          // Stop scoring this partition, then finish its collector.
         },
         Err(error) if matches!(error.kind(), LuceneErrorKind::TimeExceeded(_)) => {
           searcher.partial_result.store(true, Ordering::SeqCst);
@@ -2399,8 +2373,8 @@ impl IndexSearcherDefaults {
         Err(e) => return Err(e),
       }
     }
-    // Note: this is called if collection ran successfully, including the above special cases of
-    // collection-terminated and time-exceeded errors, but no other error.
+    // Finish even without a scorer or after early termination or timeout during
+    // scoring. Other errors return before this point.
     leaf_collector.finish()?;
     Ok(())
   }
@@ -2421,8 +2395,9 @@ impl IndexSearcherDefaults {
     Ok(query)
   }
 
-  /// Creates a visitor that checks the cumulative number of clauses in the
-  /// query tree and reports a nested-clause error when the limit is exceeded.
+  /// Counts one visit per term group, automaton or leaf, including prohibited
+  /// clauses. As in Lucene 10.1, each callback checks whether the previous count
+  /// already exceeds the limit before incrementing it.
   fn get_num_clauses_check_visitor() -> NumClausesCheckVisitor {
     NumClausesCheckVisitor { num_clauses: 0 }
   }
@@ -2456,7 +2431,7 @@ impl IndexSearcherDefaults {
     doc_freq: i32,
     total_term_freq: i64,
   ) -> Result<TermStatistics> {
-    // The constructor rejects a nonpositive document frequency.
+    // Require positive document frequency and total frequency at least as large.
     TermStatistics::new(term, doc_freq as i64, total_term_freq)
   }
 
@@ -2543,7 +2518,7 @@ impl QueryVisitor for NumClausesCheckVisitor {
     _occur: crate::core::search::boolean_clause::Occur,
     _parent: QueryRef<'_>,
   ) -> Self::SubVisitor<'a> {
-    // Return this instance even for MUST_NOT and not an empty QueryVisitor.
+    // Use the same counter in prohibited clauses as in positive ones.
     self
   }
 }

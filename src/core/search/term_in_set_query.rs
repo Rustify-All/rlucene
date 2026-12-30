@@ -45,7 +45,8 @@ use std::fmt::{Debug, Formatter, Write as _};
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 
-// Only the immutable byte block is shared; iterator state and metadata stay local.
+// Reuse the immutable packed representation for empty queries. Each
+// iterator keeps its own position.
 static EMPTY_TERM_DATA: LazyLock<PrefixCodedTermsArc> =
   LazyLock::new(|| PrefixCodedTermsBuilder::new().finish_arc());
 
@@ -103,10 +104,9 @@ impl TermInSetQuery {
     Ok(Self::from_term_data(field, term_data))
   }
 
-  /// Create a new TermInSetQuery that matches documents containing any of the specified terms.
-  ///
-  /// Accepts arrays, vectors, or iterators of text, byte buffers, or `BytesRef` values.
-  /// For an empty query, pass `std::iter::empty::<BytesRef<Vec<u8>>>()`.
+  /// Matches any supplied term using `rewrite_method`. Accepts arrays, vectors
+  /// or iterators of text, byte buffers or `BytesRef` values. For an empty set,
+  /// pass `std::iter::empty::<BytesRef<Vec<u8>>>()`.
   pub fn new_with_rewrite_method<R, T, I, B>(rewrite_method: R, field: T, terms: I) -> Result<Self>
   where
     R: Into<RewriteMethodEnum>,
@@ -193,7 +193,9 @@ impl TermInSetQuery {
   }
 
   fn equals_to(&self, other: &TermInSetQuery) -> bool {
-    // Packed terms already encode the field, so it needs no separate comparison.
+    // Only compare the packed data after the hash check. A nonempty set
+    // encodes its field. Empty sets share the same data regardless of field.
+    // The rewrite method does not participate in this comparison.
     self.term_data_hash_code == other.term_data_hash_code && self.term_data == other.term_data
   }
 }
@@ -286,6 +288,8 @@ impl QueryBase for TermInSetQuery {
 }
 
 impl TermInSetQuery {
+  /// Builds a byte automaton accepting the union of the stored terms so a
+  /// query visitor can test membership without expanding them into clauses.
   fn as_byte_run_automaton(&self) -> Result<ByteRunAutomaton> {
     // TODO: Reuse a compiled automaton to avoid rebuilding the union just for the visitor.
     let mut iterator = self.term_data.iterator()?;
@@ -354,8 +358,8 @@ impl MultiTermQuery for TermInSetQuery {
   }
 }
 
-/// Intersects the encoded query terms with the term dictionary by
-/// alternately seeking each sequence to the next possible match.
+/// Intersects sorted query terms with the term dictionary. Advance the packed
+/// terms sequentially, then seek the dictionary to the next candidate.
 pub struct SetEnum {
   iterator: TermIteratorArc,
   has_seek_term: bool,

@@ -26,7 +26,7 @@ use crate::core::store::{DataOutput, IOContext, IndexInput, IndexOutput};
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::util::test_util::TestUtil;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Random and constant integer blocks are tested below.
 struct TestStoredFieldsInt;
 #[test]
 fn test_random() -> Result<()> {

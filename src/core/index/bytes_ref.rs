@@ -143,7 +143,8 @@ where
       length: 0,
     })
   }
-  /// Uses the range `offset..offset + length` of `bytes` without copying it.
+  /// Uses the range `offset..offset + length` of `bytes` without copying it. The caller
+  /// must supply an in-bounds range. Only debug builds check it here.
   pub fn from_slice(bytes: AV, offset: usize, length: usize) -> Self {
     let bytes_ref = BytesRef {
       bytes,
@@ -337,8 +338,8 @@ impl<const N: usize> From<&[u8; N]> for BytesRef<Vec<u8>> {
   }
 }
 
-/// A byte value that can expose its contents without taking ownership.
-/// The lifetime is that of its owner borrow, including through enum adapters.
+/// Exposes a borrowed view of the active bytes. Converting the value into a common
+/// representation preserves the original storage lifetime `'a` for borrowed bytes.
 pub trait BytesRefValue<'a>: Sized + Debug + Display {
   fn as_bytes_ref(&self) -> BytesRef<&[u8]>;
 
@@ -350,7 +351,8 @@ pub trait BytesRefValue<'a>: Sized + Debug + Display {
     &value.bytes[value.offset..value.offset + value.length]
   }
 
-  /// Move owned storage, or copy a borrowed value when it must outlive the lookup.
+  /// Moves owned storage, clones a borrowed vector-backed `BytesRef` with its range,
+  /// or copies the active bytes of a slice-backed value into a new vector.
   #[inline]
   fn into_owned(self) -> BytesRef<Vec<u8>> {
     match self.into_value() {
@@ -394,19 +396,16 @@ pub trait BytesRefValue<'a>: Sized + Debug + Display {
   }
 }
 
-/// A bounded carrier for enum adapters whose variants return different byte storage.
-/// Buffer-backed results retain their existing borrowing/ownership behavior.
+/// Common representation for a borrowed or owned vector-backed `BytesRef` or a
+/// borrowed byte range. Converting to this enum preserves the underlying storage.
 #[derive(Debug, PartialEq, Eq)]
 pub enum BytesRefValueEnum<'a> {
   Buffer(Cow<'a, BytesRef<Vec<u8>>>),
   Slice(BytesRef<&'a [u8]>),
 }
 
-/// Preserves the concrete byte carriers of a two-variant adapter.
-///
-/// Unlike [`BytesRefValueEnum`], this type does not widen borrowed results to
-/// the largest supported carrier unless the caller explicitly requests an
-/// owned or normalized value.
+/// Keeps each variant of a two-way adapter in its original type. Conversion to
+/// [`BytesRefValueEnum`] is deferred until the caller requests a common representation.
 #[derive(Debug, PartialEq, Eq)]
 pub enum BytesRefValueEnum2<A, B> {
   A(A),

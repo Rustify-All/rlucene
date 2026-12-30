@@ -188,8 +188,8 @@ where
     loop {
       if target > self.upto {
         self.skipper.advance(target)?;
-        // If target doesn't have a value and is between two blocks, advance()
-        // might have moved to a block that doesn't contain `target`.
+        // A target in a gap can land the skipper on the next block. Start no
+        // earlier than that block’s first document.
         target = target.max(self.skipper.min_doc_id_with_level(0));
         if target == NO_MORE_DOCS {
           self.doc = NO_MORE_DOCS;
@@ -198,8 +198,9 @@ where
         self.upto = self.skipper.max_doc_id_with_level(0);
         self.match_ = self.sub.match_(0, self)?;
 
-        // If we have a YES or NO decision, see if we still have the same decision on a higher
-        // level (= on a wider range of doc IDs)
+        // Extend a definite decision across wider blocks while it stays the same.
+        // This includes IfDocHasValue, which still requires visiting documents
+        // with values but needs no per-value comparison.
         let mut next_level = 1;
         while self.match_ != Match::MAYBE
           && next_level < self.skipper.num_levels()
@@ -224,8 +225,8 @@ where
             self.doc = target;
             return Ok(self.doc);
           }
-          // Otherwise, advancing would violate the invariant that `doc <= up_to`, so let
-          // the loop run one more iteration to advance the skipper.
+          // The inner cursor crossed the inclusive block end. Advance the skipper
+          // and reconsider this candidate under the next block’s decision.
         },
         Match::NO => {
           if self.upto == NO_MORE_DOCS {

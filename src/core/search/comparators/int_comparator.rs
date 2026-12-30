@@ -31,8 +31,9 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
 
-/// Compares `i32` field values and retains values for the requested number of hits.
-/// This comparator provides a skipping functionality – an iterator that can skip over non-competitive documents.
+/// Compares `i32` values and keeps one value per hit slot.
+/// Missing values default to zero. With pruning enabled, compatible indexed points can
+/// help skip documents that cannot improve the result.
 pub struct IntComparator {
   values: smallvec::SmallVec<i32, 2>,
   top_value: i32,
@@ -112,7 +113,8 @@ impl FieldComparator for IntComparator {
   }
 }
 
-/// Compares `i32` values for one leaf and skips noncompetitive documents.
+/// Compares `i32` values on one leaf and exposes a competitive iterator when skipping
+/// is available.
 pub struct IntLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
 where
   LR: LeafReader,

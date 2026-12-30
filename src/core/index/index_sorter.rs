@@ -28,14 +28,20 @@ use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::packed::PackedInts;
 use crate::core::util::{CoreHelper, ToInt};
 use std::borrow::Cow;
-/// Handles how documents should be sorted in an index, both within a segment
-/// and between segments.
+/// Defines the document order within a segment and across segments. A local
+/// comparator accepts arbitrary document IDs. Merge sorting advances one key
+/// provider per leaf and applies each field direction separately.
 pub trait IndexSorter {
+  /// Returns the name stored in segment metadata to identify the sort field
+  /// format. The matching provider must be available through
+  /// [`for_name`](crate::core::index::sort_field_provider::for_name).
   fn get_provider_name(&self) -> &str;
 
   type ComparableProvider<LR>: ComparableProvider
   where
     LR: LeafReader;
+  /// Builds one provider per input reader, in reader order. The default shares
+  /// any ordinal map and the converted missing value across provider construction.
   fn get_comparable_providers<LR>(
     &self,
     readers: &[LR],
@@ -56,7 +62,7 @@ pub trait IndexSorter {
     }
     Ok(providers)
   }
-  /// Visits the provider vector before its concrete provider type is erased.
+  /// Passes the vector to the visitor with its concrete provider type intact.
   fn visit_comparable_providers<LR, V>(&self, readers: &[LR], visitor: V) -> Result<V::Output>
   where
     LR: LeafReader,
@@ -86,20 +92,13 @@ pub trait IndexSorter {
   }
   fn get_missing_value(&self) -> MissingValueEnum;
   type DocComparator: DocComparator;
-  /// Get a comparator that determines the sort order of documents within a single reader.
+  /// Builds a comparator for arbitrary pairs of document IDs in `leaf_reader`.
+  /// [`FieldComparator`](crate::core::search::field_comparator::FieldComparator)
+  /// expects documents in order, but a sort can revisit any document.
   ///
-  /// **NB**: We cannot simply use the [`FieldComparator`](crate::core::search::field_comparator::FieldComparator) API because it requires
-  /// document IDs to be provided in-order. The default implementations allocate
-  /// an array of size `max_doc` to store native values for comparison, but:
-  ///
-  /// 1. They are transient, only living while sorting a single segment.
-  /// 2. In typical index-sorting scenarios, they are only used to sort newly
-  ///    flushed segments, which are usually much smaller than merged segments.
-  ///
-  /// # Parameters
-  ///
-  /// - `reader`: the reader whose documents should be sorted.
-  /// - `max_doc`: the number of documents in the reader.
+  /// The built-in comparators materialize one value or ordinal per document slot
+  /// in a temporary array of length `max_doc`. They live only for the segment sort,
+  /// typically on a newly flushed segment smaller than a merged segment.
   fn get_doc_comparator<LR>(&self, leaf_reader: &LR, max_doc: i32) -> Result<Self::DocComparator>
   where
     LR: LeafReader;
@@ -122,8 +121,8 @@ impl SortedDocValuesVisitor for IndexSortOrdValues<'_> {
   }
 }
 
-// DoubleSorter
-/// Sorts documents based on `f64` values from a [`NumericDocValues`] instance.
+// Local comparisons and merge keys both start from the stored double bits.
+/// Sorts by `f64` values encoded as raw bits in [`NumericDocValues`].
 pub struct DoubleSorter<NP> {
   provider_name: Cow<'static, str>,
   missing_value: Option<f64>,
@@ -131,6 +130,8 @@ pub struct DoubleSorter<NP> {
   values_provider: NP,
 }
 impl<NP> DoubleSorter<NP> {
+  /// Creates a `f64` sorter with the given provider and direction. Missing values
+  /// default to zero. An explicit substitute must use the `Double` variant.
   pub fn new<FName>(
     provider_name: FName,
     missing_value: Option<MissingValueEnum>,
@@ -273,8 +274,8 @@ where
   }
 }
 
-// IntSorter
-/// Sorts documents based on integer values from a NumericDocValues instance  */
+// The local array uses i32, while merge keys and the converted missing value use i64.
+/// Sorts by signed `i32` values supplied by [`NumericDocValues`].
 pub struct IntSorter<NP> {
   provider_name: Cow<'static, str>,
   missing_value: Option<i32>,
@@ -282,6 +283,8 @@ pub struct IntSorter<NP> {
   values_provider: NP,
 }
 impl<NP> IntSorter<NP> {
+  /// Creates a `i32` sorter with the given provider and direction. Missing values
+  /// default to zero. An explicit substitute must use the `Int` variant.
   pub fn new<FName>(
     provider_name: FName,
     missing_value: Option<MissingValueEnum>,
@@ -412,7 +415,7 @@ where
   }
 }
 
-// LongSorter
+// Stored long values are already comparable as signed merge keys.
 /// Sorts documents based on `i64` values from a [`NumericDocValues`] instance.
 pub struct LongSorter<NP> {
   provider_name: Cow<'static, str>,
@@ -421,6 +424,8 @@ pub struct LongSorter<NP> {
   values_provider: NP,
 }
 impl<NP> LongSorter<NP> {
+  /// Creates a `i64` sorter with the given provider and direction. Missing values
+  /// default to zero. An explicit substitute must use the `Long` variant.
   pub fn new<FName>(
     provider_name: FName,
     missing_value: Option<MissingValueEnum>,
@@ -556,8 +561,8 @@ where
   }
 }
 
-// FloatSorter
-/// Sorts documents based on `f32` values from a [`NumericDocValues`] instance.
+// Use the low 32 bits of each numeric value for both comparison paths.
+/// Sorts by `f32` values encoded as raw bits in [`NumericDocValues`].
 pub struct FloatSorter<NP> {
   provider_name: Cow<'static, str>,
   missing_value: Option<f32>,
@@ -566,6 +571,8 @@ pub struct FloatSorter<NP> {
 }
 
 impl<NP> FloatSorter<NP> {
+  /// Creates a `f32` sorter with the given provider and direction. Missing values
+  /// default to zero. An explicit substitute must use the `Float` variant.
   pub fn new<FName>(
     provider_name: FName,
     missing_value: Option<MissingValueEnum>,
@@ -712,8 +719,10 @@ where
   }
 }
 
-// StringSorter
-/// Sorts documents based on `i16` values from a [`NumericDocValues`] instance.
+// Use local term ordinals within a leaf and shared ordinals across leaves.
+/// Sorts by the terms in [`SortedDocValues`]. A missing value receives the
+/// minimum `i32` ordinal by default or the maximum for `StringLast` before
+/// applying the sort direction.
 pub struct StringSorter<SP> {
   provider_name: Cow<'static, str>,
   missing_value: Option<MissingValueEnum>,
@@ -722,6 +731,8 @@ pub struct StringSorter<SP> {
 }
 
 impl<SP> StringSorter<SP> {
+  /// Creates a term sorter with the supplied provider, missing-value placement
+  /// and direction. The provider supplies one sorted doc values cursor per leaf.
   pub fn new<FName>(
     provider_name: FName,
     missing_value: Option<MissingValueEnum>,
@@ -754,6 +765,7 @@ where
   where
     LR: LeafReader;
 
+  /// Builds one provider per leaf, mapping local ordinals to a shared ordering.
   fn get_comparable_providers<LR>(
     &self,
     readers: &[LR],
@@ -898,9 +910,11 @@ impl DocComparator for DocComparatorImplString {
   }
 }
 
-/// Used for sorting documents across segments
+/// Supplies comparable keys for a single leaf during a merge sort.
 pub trait ComparableProvider {
-  /// Returns an `i64` whose natural ordering matches the document-ID ordering for the comparator.
+  /// Returns the ascending `i64` sort key for `doc_id`, substituting a missing
+  /// value if needed. Visit documents in order within each leaf. The merge
+  /// comparator applies the configured direction.
   fn get_as_comparable_long(&mut self, doc_id: i32) -> Result<i64>;
 }
 /// Receives comparable providers with the sorter's concrete provider type.
@@ -976,9 +990,10 @@ pub type CPEnumType1<NP, LR, SP> =
   ComparableProviderEnum5<ProviderNumeric<NP, LR>, ProviderString<SP, LR>>;
 pub type CPEnumType2<NP, LR> = ComparableProviderEnum4<ProviderNumeric<NP, LR>>;
 
-/// A comparator of doc IDs, used for sorting documents within a segment
+/// Compares document IDs within a segment, including the configured sort direction.
 pub trait DocComparator {
-  /// Compare docID1 against docID2.
+  /// Returns a negative number, zero or a positive number when `doc_id1` sorts
+  /// before, ties with or sorts after `doc_id2` for this field.
   fn compare(&self, doc_id1: usize, doc_id2: usize) -> i32;
 
   /// Visits the comparator without changing its comparison semantics.
@@ -1033,23 +1048,23 @@ pub type DocComparatorImpl = DocComparatorEnum5<
 >;
 pub type ProviderNumeric<N, LR> = <N as NumericDocValuesProvider>::NumericDocValues<LR>;
 pub type ProviderString<S, LR> = <S as SortedDocValuesProvider>::SortedDocValues<LR>;
-/// Provide a NumericDocValues instance for a LeafReader
+/// Supplies numeric doc values for a leaf.
 pub trait NumericDocValuesProvider {
-  /// Returns the numeric value for the given doc ID.
+  /// Numeric doc values cursor supplied for a particular leaf reader.
   type NumericDocValues<LR>: NumericDocValues
   where
     LR: LeafReader;
-  /// Returns the NumericDocValues instance for this LeafReader
+  /// Opens the numeric values used to sort this leaf.
   fn get<LR>(&self, leaf_reader: &LR) -> Result<Self::NumericDocValues<LR>>
   where
     LR: LeafReader;
 }
-/// Provide a SortedDocValues instance for a LeafReader
+/// Supplies sorted doc values for a leaf.
 pub trait SortedDocValuesProvider {
   type SortedDocValues<LR>: SortedDocValues
   where
     LR: LeafReader;
-  /// Returns the SortedDocValues instance for this LeafReader
+  /// Opens the term dictionary and document ordinals used to sort this leaf.
   fn get<LR>(&self, leaf_reader: &LR) -> Result<Self::SortedDocValues<LR>>
   where
     LR: LeafReader;

@@ -175,7 +175,8 @@ fn test_check_footer_valid_past_footer() -> Result<()> {
   let read_data = input.read_string()?;
   assert_eq!(read_data, "this is the data");
 
-  // Bogusly read a byte too far
+  // Consume the first footer byte so the checksum status is indeterminate
+  // when reporting the earlier error.
   input.read_byte()?;
 
   let mine = LuceneError::illegal_argument("fake error");
@@ -411,13 +412,15 @@ fn test_retrieve_checksum() -> Result<()> {
     let mut input = dir.open_input("foo", IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?)?;
     let result = (|| -> Result<()> {
       let length = input.length()?;
-      CodecUtil::retrieve_checksum_with_expected(&mut input, length)?; // no error
+      CodecUtil::retrieve_checksum_with_expected(&mut input, length)?; // The exact length must succeed.
 
+      // An expected length one byte short makes the file appear too long.
       let error = CodecUtil::retrieve_checksum_with_expected(&mut input, length - 1)
         .expect_err("expected file-too-long corruption");
       assert!(error.to_string().contains("too long"));
       assert!(error.get_suppressed()?.is_none());
 
+      // An expected length one byte too large makes the file appear truncated.
       let error = CodecUtil::retrieve_checksum_with_expected(&mut input, length + 1)
         .expect_err("expected truncated-file corruption");
       assert!(error.to_string().contains("truncated"));

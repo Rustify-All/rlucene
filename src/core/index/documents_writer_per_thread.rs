@@ -116,7 +116,7 @@ impl State {
     }
     Ok(())
   }
-  /// Returns the last committed bytes for this DWPT. This method can be called without acquiring the DWPT’s lock.
+  /// Loads the last byte count reported to flush control without taking the writer lock.
   pub(crate) fn get_last_committed_bytes_used(&self) -> i64 {
     self.last_committed_bytes_used.load(Ordering::SeqCst)
   }
@@ -152,7 +152,7 @@ impl Lock for State {
     }
     match guard.as_mut() {
       Some((_, hold_count)) => {
-        // Fail if the signed lock hold count overflows.
+        // Reject a reentrant acquisition before the signed hold count can overflow.
         assert!(*hold_count < i32::MAX, "Maximum lock count exceeded");
         *hold_count += 1;
       },
@@ -165,7 +165,7 @@ impl Lock for State {
     let mut guard = self.lock_state.lock();
     match guard.as_mut() {
       Some((owner, hold_count)) if *owner == current => {
-        // Fail if the signed lock hold count overflows.
+        // Reject a reentrant acquisition before the signed hold count can overflow.
         assert!(*hold_count < i32::MAX, "Maximum lock count exceeded");
         *hold_count += 1;
         true
@@ -213,8 +213,9 @@ where
   pub(crate) fn is_aborted(&self) -> bool {
     self.state.is_aborted()
   }
-  /// Discards all documents buffered since the last flush and resets this
-  /// writer after a failure that could have left index files inconsistent.
+  /// Marks this writer aborted and releases the document reservations for its segment.
+  /// Clears pending updates even if aborting the indexing chain fails. An aborted
+  /// writer is removed from the pool.
   pub(crate) fn abort(&mut self) -> Result<()> {
     #[cfg(test)]
     let _execution_scope = ExecutionScope::enter(
@@ -346,7 +347,7 @@ where
     }
     Ok(())
   }
-  /// Anything that will add N docs to the index should reserve first to make sure it's allowed.
+  /// Reserve each document against the index-wide limit before assigning its local ID.
   fn reserve_one_doc(&self) -> Result<()> {
     let new_count = self
       .pending_num_docs
@@ -461,8 +462,9 @@ where
       let finally_result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
           if !all_docs_indexed && !self.state.aborted.load(Ordering::SeqCst) {
-            // the iterator threw an error that is not aborting
-            // go and mark all docs from this block as deleted
+            // Iteration or processing failed before the block was complete. Mark every ID
+            // already assigned to this block as deleted, including the failing document
+            // if it had received an ID.
             let to_delete = self.state.num_docs_in_ram.load(SeqCst) - docs_in_ram_before;
             self.delete_last_docs(to_delete)?;
           }
@@ -506,13 +508,9 @@ where
 
     Ok(seq_no)
   }
-  // This method marks the last N docs as deleted. This is used
-  // in the case of a non-aborting error. There are several cases
-  // where we fail a document ie. due to an error during analysis
-  // that causes the doc to be rejected but won't cause the DWPT to be
-  // stale nor the entire IW to abort and shutdown. In such a case
-  // we only mark these docs as deleted and turn it into a livedocs
-  // during flush
+  // Records the IDs assigned to an incomplete block. A recoverable failure, such as
+  // an analysis error, can leave earlier documents in this writer usable. Flush will
+  // clear the recorded IDs in the live-docs mask so no part of the failed block is visible.
   fn delete_last_docs(&mut self, doc_count: i32) -> Result<()> {
     let from = self.state.num_docs_in_ram.load(SeqCst) - doc_count;
     let to = self.state.num_docs_in_ram.load(SeqCst);
@@ -523,22 +521,17 @@ where
       self.delete_doc_ids.push(doc_id);
       self.num_deleted_doc_ids += 1;
     }
-    // NOTE: we do not trigger flush here.  This is
-    // potentially a RAM leak, if you have an app that tries
-    // to add docs but every single doc always hits a
-    // non-aborting error.  Allowing a flush here gets
-    // very messy because we are only invoked when handling
-    // errors so to do this properly, while handling an
-    // error we'd have to go off and flush new deletes
-    // which is risky (likely would hit some other
-    // confounding error).
+    // Avoid starting a flush during error handling, since another failure could
+    // obscure the first. Repeated rejected documents can therefore accumulate
+    // in memory if no successful operation triggers a flush.
     Ok(())
   }
-  /// Returns the number of RAM resident documents in this [`DocumentsWriterPerThread`]
+  /// Returns the number of buffered document IDs, including IDs marked for deletion.
   pub(crate) fn get_num_docs_in_ram(&self) -> i32 {
     self.state.get_num_docs_in_ram()
   }
-  /// Prepares this DWPT for flushing. This method will freeze and return the [`DocumentsWriterDeleteQueue`]’s global buffer and apply all pending deletes to this DWPT.
+  /// Freezes the global updates, returning `None` if the buffer is empty. Applies the
+  /// private slice through the same queue boundary to all documents in this writer.
   pub(crate) fn prepare_flush(&mut self) -> Result<Option<FrozenBufferedUpdates>> {
     debug_assert!(self.state.num_docs_in_ram.load(SeqCst) > 0);
 
@@ -546,9 +539,11 @@ where
       .state
       .delete_queue
       .freeze_global_buffer(self.delete_slice.as_mut())?;
-    // delete_slice can possibly be None if we have hit non-aborting errors during indexing and never succeeded adding a document
+    // The writer normally creates its slice at construction, before the first document.
+    // Only apply private updates when the writer still holds a slice.
     if let Some(delete_slice) = self.delete_slice.as_mut() {
-      // apply all deletes before we flush and release the delete slice
+      // Include every document assigned so far. Resetting the slice releases consumed
+      // nodes while retaining the tail as its new head.
       delete_slice.apply(
         &mut self.pending_updates,
         self.state.num_docs_in_ram.load(SeqCst),
@@ -558,7 +553,8 @@ where
     }
     Ok(global_updates)
   }
-  ///  Flush all pending docs to a new segment
+  /// Flushes the buffered documents into a new segment. An already aborted writer
+  /// can return `Ok(None)` without producing a segment.
   pub(crate) fn flush<FN>(
     &mut self,
     flush_notifications: &FN,
@@ -599,9 +595,9 @@ where
     let start_mb_used =
       self.state.last_committed_bytes_used.load(Ordering::SeqCst) as f64 / 1024.0 / 1024.0;
 
-    // Apply delete-by-doc ID now (delete-byDocID only
-    // happens when an error is hit processing that
-    // doc, eg if analyzer has some problem w/ the text):
+    // Document processing can fail after assigning an ID, for example if
+    // the analyzer rejects the text. Clear those IDs in the segment's live
+    // documents before writing the flush result.
     if self.num_deleted_doc_ids > 0 {
       let max_doc = self.state.num_docs_in_ram.load(SeqCst) as usize;
       let mut live_docs = FixedBitSet::with_set_prefix(max_doc, max_doc);
@@ -640,8 +636,8 @@ where
 
     let body_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
       || -> Result<Option<FlushedSegment<D>>> {
-        // Rust Lucene requires all DocValuesWriter instances to be finished before
-        // DocValuesWriter::get_doc_values can be called through an immutable reference.
+        // Finish buffering doc values before borrowing an iterator over the soft-delete
+        // field. Count soft deletes against live documents after the indexing chain flushes.
         self.indexing_chain.finish_doc_values_writer()?;
         let mut soft_deleted_docs =
           if let Some(field) = index_writer_config.get_soft_deletes_field() {
@@ -663,13 +659,14 @@ where
           0
         };
 
-        // We clear this here because we already resolved them (private to this segment) when writing
-        // postings:
+        // Writing postings resolved the term deletes for this segment. Keep the other
+        // pending updates for the segment-specific packet.
         self.pending_updates.clear_delete_terms();
         let files = self.directory.take_created_files();
         self.segment_info.replace_files(files)?;
 
-        // Keep the original files available until the flush succeeds.
+        // Move the file set into the segment metadata. Leave a mirror in this writer
+        // so the failed-flush path can identify files that need cleanup.
         let replacement_segment_info = self.segment_info.flush_failure_mirror()?;
         let segment_info_per_commit = SegmentCommitInfo::new(
           std::mem::replace(&mut self.segment_info, replacement_segment_info),
@@ -817,7 +814,7 @@ where
     if self.aborting_exception.get().is_none() || self.state.aborted.load(Ordering::SeqCst) {
       return Ok(());
     }
-    // if we are not already aborted, we can abort
+    // The first fatal failure aborts this writer. Preserve the failure for notification.
     let event = self
       .aborting_exception
       .get()
@@ -848,7 +845,9 @@ where
     }
     Ok(sorted_live_docs)
   }
-  /// Seals the [`SegmentInfo`] for the new flushed segment and persists the deleted documents [`FixedBitSet`].
+  /// Finishes the segment files, writes the segment metadata and then persists any
+  /// live-docs mask separately. If indexing reordered the documents, remap the cleared
+  /// bits to the final document IDs before writing the mask.
   pub(crate) fn seal_flushed_segment<FN, T>(
     &mut self,
     flushed_segment: &mut FlushedSegment<D>,
@@ -949,8 +948,8 @@ where
         success = true;
         Ok(())
       }));
-      // The replacement SegmentInfo is only needed for failed-flush cleanup;
-      // successful flushes return before the mirror can be observed again.
+      // If sealing failed or panicked, copy the current file set back to the mirror
+      // for cleanup. The successful path keeps the metadata on the flushed segment.
       let mirror_result = if matches!(&result, Ok(Err(_)) | Err(_)) {
         new_segment
           .info
@@ -982,7 +981,7 @@ where
     &self.segment_info
   }
 
-  /// Returns true iff this DWPT is marked as flush pending
+  /// Returns whether this writer has been marked for flushing.
   pub(crate) fn is_flush_pending(&self) -> bool {
     self.state.is_flush_pending()
   }
@@ -992,12 +991,13 @@ where
   pub(crate) fn set_flush_pending(&self) -> Result<()> {
     self.state.set_flush_pending()
   }
-  /// Returns the last committed bytes for this DWPT. This method can be called without acquiring the DWPT’s lock.
+  /// Loads the last byte count committed to flush control without locking the writer.
   pub(crate) fn get_last_committed_bytes_used(&self) -> i64 {
     self.state.last_committed_bytes_used.load(Ordering::SeqCst)
   }
-  /// Commits the current [`ram_bytes_used()`](Self::ram_bytes_used) and stores its value for later reuse.
-  /// The last committed bytes used can be retrieved via [`get_last_committed_bytes_used()`](Self::get_last_committed_bytes_used).
+  /// Adds a previously measured `delta` to the committed byte count. Debug builds
+  /// check that the delta still matches [`Self::get_commit_last_bytes_used_delta`].
+  /// Read the updated count with [`Self::get_last_committed_bytes_used`].
   pub(crate) fn commit_last_bytes_used(&self, delta: i64) -> Result<()> {
     debug_assert_eq!(
       self.get_commit_last_bytes_used_delta()?,
@@ -1010,20 +1010,15 @@ where
       .fetch_add(delta, Ordering::SeqCst);
     Ok(())
   }
-  /// Calculates the delta between the last committed bytes used and the currently used RAM.
-  ///
-  /// # Returns
-  ///
-  /// The difference between [`ram_bytes_used()`](Self::ram_bytes_used) and [`get_last_committed_bytes_used()`](Self::get_last_committed_bytes_used).
-  ///
-  /// # See
-  ///
-  /// [`commit_last_bytes_used()`](Self::commit_last_bytes_used)
+  /// Returns current [`Self::ram_bytes_used`] minus the last committed count without
+  /// changing it. Pass this delta to [`Self::commit_last_bytes_used`] when updating
+  /// flush accounting.
   pub(crate) fn get_commit_last_bytes_used_delta(&self) -> Result<i64> {
     Ok(self.ram_bytes_used()? - self.state.last_committed_bytes_used.load(Ordering::SeqCst))
   }
 
-  /// Returns `true` iff this DWPT has been flushed
+  /// Returns whether the flush attempt reached its completion marker. The marker
+  /// is set before the saved flush result is propagated, so it cannot prove success.
   #[allow(dead_code)]
   pub(crate) fn has_flushed(&self) -> bool {
     self.state.has_flushed()

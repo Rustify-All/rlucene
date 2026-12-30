@@ -38,7 +38,9 @@ pub struct CrankyCodec<C> {
 }
 
 impl<C> CrankyCodec<C> {
-  /// Wrap the provided codec with crankiness. Try passing Asserting for the most fun.
+  /// Wraps `delegate` to inject random I/O failures. Passing an asserting codec
+  /// also checks format contracts. Clones and format wrappers share the same
+  /// random number generator.
   pub fn new(delegate: C, random: StdRng) -> Self {
     // Keep the delegate's codec name so readers can open the same file format without registering
     // the failure-injecting wrapper.

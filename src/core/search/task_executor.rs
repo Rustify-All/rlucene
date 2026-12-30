@@ -22,12 +22,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Executor wrapper responsible for the execution of concurrent tasks. Used to parallelize search
-/// across segments as well as query rewrite in some cases. Exposes a single
-/// [`Self::invoke_all`] method that takes a collection of callables and executes them concurrently.
-/// Once all but one task have been submitted to the executor, it tries to run as many tasks as
-/// possible on the calling thread, then waits for all tasks that have been executed in parallel on
-/// the executor to be completed and then returns a list with the obtained results.
+/// Runs tasks for searches across segments and for query rewrites. With a
+/// Rayon pool and multiple tasks, [`Self::invoke_all`] shares work between the
+/// calling thread and the pool. Without a pool, or with at most one task, it
+/// runs directly on the calling thread.
 pub struct TaskExecutor {
   executor: Option<Arc<ThreadPool>>,
   #[cfg(test)]
@@ -35,9 +33,7 @@ pub struct TaskExecutor {
 }
 
 impl TaskExecutor {
-  /// Creates a TaskExecutor instance.
-  ///
-  /// `executor` is the executor to be used for running tasks concurrently.
+  /// Shares `executor` with the caller and other owners of the thread pool.
   pub fn new(executor: Arc<ThreadPool>) -> Self {
     Self {
       executor: Some(executor),
@@ -59,11 +55,12 @@ impl TaskExecutor {
     self.executor.is_none()
   }
 
-  /// Execute all the callables provided as an argument, wait for them to complete and return the
-  /// obtained results. If more than one callable returns an error, the subsequent errors
-  /// will be added as suppressed errors to the first one that was caught. Additionally, if one
-  /// task returns an error, all other tasks from the same group are cancelled, to avoid needless
-  /// computation as their results would not be exposed anyways.
+  /// Runs the callables and returns their results in submission order.
+  ///
+  /// An error or unwinding panic cancels tasks that have yet to take their
+  /// callables. Wait for running tasks and collect failures in submission order.
+  /// The first failure in that order is returned as an error or resumed as a
+  /// panic, with subsequent failures attached as suppressed failures.
   pub fn invoke_all<T, F, I>(&self, callables: I) -> Result<Vec<T>>
   where
     T: Send,
@@ -94,8 +91,8 @@ impl TaskExecutor {
       // The caller and workers claim the next unstarted task from the same counter.
       let task_id = AtomicUsize::new(0);
       executor.in_place_scope(|scope| {
-        // Fork execution of count - 1 tasks to execute at least one task on the current thread to
-        // minimize needless forking and blocking of the current thread.
+        // Spawn one fewer worker job than tasks. Each job can claim at most
+        // one slot, leaving at least one slot for the caller.
         for _ in 0..count - 1 {
           #[cfg(test)]
           if let Some(counter) = &self.offloaded_task_counter {
@@ -109,9 +106,9 @@ impl TaskExecutor {
           });
         }
 
-        // Try to execute as many tasks as possible on the current thread to minimize context
-        // switching in case of long-running concurrent tasks as well as dead-locking if the current
-        // thread is part of the executor and the executor has limited parallelism.
+        // Let the caller claim more slots while workers are busy. This avoids
+        // unnecessary context switches and keeps work moving when the caller
+        // itself occupies a thread in a small pool.
         loop {
           let id = task_id.fetch_add(1, Ordering::SeqCst);
           if id >= count {
@@ -166,8 +163,8 @@ struct Task<F, T> {
 }
 
 struct TaskState<F, T> {
-  // A running task has taken its callable. A cancelled task retains it until
-  // results are collected in submission order.
+  // A running task takes its callable. A cancelled task retains it until
+  // its slot is dropped during result collection in submission order.
   callable: Option<F>,
   outcome: Option<TaskOutcome<T>>,
 }
@@ -230,7 +227,7 @@ fn collect_results<F, T>(tasks: smallvec::SmallVec<Task<F, T>, 1>) -> Result<Vec
         },
         None => first_failure = Some(failure),
       },
-      // Cancellation contributes no result. Return the failure that caused it.
+      // Skip cancelled slots. The initiating failure is recorded separately.
       TaskOutcome::Cancelled => {},
     }
   }

@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// Consumes an item by value through a shared or mutable receiver.
 pub trait Consumer {
   type V;
   fn accept_mut(&mut self, item: Self::V) -> Result<()>;

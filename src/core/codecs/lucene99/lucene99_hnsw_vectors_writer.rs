@@ -72,7 +72,9 @@ use crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter;
 use crate::core::util::ram_usage_estimator::size_of_vec;
 use std::sync::Arc;
 
-/// Writes vector values and knn graphs to index segments.
+/// Writes vector values and HNSW graphs to index segments.
+///
+/// This experimental API may change in future versions.
 pub struct Lucene99HnswVectorsWriter<F>
 where
   F: FlatVectorsWriter,
@@ -274,21 +276,15 @@ where
 
     Ok(())
   }
-  /// Reconstructs the graph given the old and new node ids.
+  /// Writes a graph in sorted document order. For each new ordinal,
+  /// `new_to_old_map` identifies the source node. Convert its neighbors
+  /// with `old_to_new_map`, sort their new ordinals and write the deltas
+  /// to `vector_index`. The original neighbor lists are modified in place.
   ///
-  /// Additionally, the graph node connections are written to the `vector_index`.
-  ///
-  /// # Arguments
-  /// * `graph` - The current on heap graph
-  /// * `new_to_old_map` - the new node ids indexed to the old node ids
-  /// * `old_to_new_map` - the old node ids indexed to the new node ids
-  /// * `level_node_offsets` - where to place the new offsets for the nodes in the vector index.
-  ///
-  /// # Returns
-  /// The graph
-  ///
-  /// # Errors
-  /// if writing to `vector_index` fails
+  /// Append the byte length of each encoded list to `level_node_offsets`.
+  /// Return the borrowed graph and the sorted new node ordinals for each
+  /// upper level, or `None` if there is no graph. Graph access, ordinal
+  /// conversion and output errors propagate to the caller.
   fn reconstruct_and_write_graph<'a>(
     vector_index: &mut F::IndexOutput,
     graph: Option<&'a mut OnHeapHnswGraph>,
@@ -384,11 +380,12 @@ where
     Ok(())
   }
 
-  /// Writes `graph` in compressed form and records non-cumulative node offsets.
+  /// Writes each node's sorted, delta-encoded neighbors to `vector_index`.
+  /// Append the byte length of each list to `offsets` in level and node
+  /// order. The metadata writer converts these lengths to cumulative start
+  /// offsets. With no graph, leave both outputs unchanged.
   ///
-  /// # Errors
-  ///
-  /// Returns an I/O error if writing to `vector_index` fails.
+  /// Returns an error if graph access, length conversion or writing fails.
   fn write_graph(
     vector_index: &mut F::IndexOutput,
     graph: Option<&mut OnHeapHnswGraph>,
@@ -463,7 +460,8 @@ where
 
     meta.write_vint(graph.num_levels()? as i32)?;
     let mut value_count: i64 = 0;
-    // Write the node directory for each level to the metadata stream.
+    // Count every list for the offset table. Only upper levels need
+    // explicit node directories because level zero contains every ordinal.
     for level in 0..graph.num_levels()? {
       let nodes_on_level = graph.get_nodes_on_level(level)?;
       value_count += nodes_on_level.size() as i64;
@@ -529,6 +527,9 @@ where
   where
     S: RandomVectorScorerSupplier,
   {
+    // Prefer the format's shared pool. Otherwise use the executor
+    // available to this merge, falling back to a sequential builder only
+    // when neither executor is available.
     if let Some(merge_exec) = merge_exec {
       IncrementalHnswGraphMerger::new_with_hook(
         field_info,

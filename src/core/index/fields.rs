@@ -26,17 +26,16 @@ use std::sync::Arc;
 /// [`FieldsProducer`](crate::core::codecs::fields_producer::FieldsProducer)),
 /// although it is also used to expose the set of term vectors per document.
 pub trait Fields {
-  /// Returns an iterator that will step through all field names.
-  /// This will not return `None`.
+  /// Iterator borrowing the field names from this collection.
   type FieldIter<'a>: IteratorExt<Item = &'a String>
   where
     Self: 'a;
 
+  /// Returns an iterator over all field names. An empty collection yields no names.
   fn iterator(&self) -> Result<Self::FieldIter<'_>>;
 
   type Terms: Terms;
-  /// Get the [`Terms`] for this field. This will return `None` if the field
-  /// does not exist.
+  /// Looks up the terms for a field. `Ok(None)` indicates that the field has no terms here.
   fn terms(&self, field: &str) -> Result<Option<Self::Terms>>;
 
   /// Returns the number of fields or -1 if the number of distinct field names

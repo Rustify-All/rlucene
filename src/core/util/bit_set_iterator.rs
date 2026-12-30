@@ -58,6 +58,7 @@ where
   pub fn set_doc_id(&mut self, doc_id: i32) {
     self.doc = doc_id;
   }
+  /// Borrows the bit set traversed by this iterator.
   pub fn get_bit_set(&self) -> &T {
     &self.bits
   }

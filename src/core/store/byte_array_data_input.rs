@@ -36,7 +36,8 @@ use crate::core::util::group_vint_util::GroupVIntUtil;
 /// This is an experimental API.
 #[derive(Default)]
 pub struct ByteArrayDataInput<B>
-// TODO: Consider separate representations for borrowed and owned bytes.
+// The byte source can own its storage or borrow it. The logical range is
+// tracked separately by the absolute position and exclusive limit.
 {
   pub(crate) bytes: B,
   pos: usize,

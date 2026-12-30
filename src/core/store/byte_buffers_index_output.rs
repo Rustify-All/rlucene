@@ -45,7 +45,9 @@ impl ByteBuffersIndexOutputOnClose for NoopByteBuffersIndexOutputOnClose {
   }
 }
 
-/// An [`IndexOutput`] writing to a [`ByteBuffersDataOutput`].
+/// Writes to a [`ByteBuffersDataOutput`]. The first close takes the delegate
+/// and hands it to the close callback. A callback error leaves the output
+/// closed. Dropping the output attempts close and ignores any returned error.
 pub struct ByteBuffersIndexOutput<C = NoopByteBuffersIndexOutputOnClose>
 where
   C: ByteBuffersIndexOutputOnClose,
@@ -195,7 +197,8 @@ where
   C: ByteBuffersIndexOutputOnClose,
 {
   fn close(&mut self) -> Result<()> {
-    // Exclusive access prevents concurrent writes while handing off the delegate.
+    // Mark the output closed before invoking the callback. A failed callback
+    // cannot be retried once it has taken the delegate.
     if !self.closed {
       self.closed = true;
       let delegate = std::mem::take(&mut self.delegate);

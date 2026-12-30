@@ -109,14 +109,13 @@ impl SparseFixedBitSet {
   }
   fn insert_long(&mut self, i4096: usize, i64bit: u64, i: usize, index: u64) {
     self.indices[i4096] |= i64bit;
-    // we count the number of bits that are set on the right of i64
-    // this gives us the index at which to perform the insertion
+    // Each lower set bit marks a nonzero word stored before this one.
+    // Their count gives the insertion slot in the packed block.
     let o = (index & (i64bit - 1)).count_ones() as usize;
     let bit_array = &mut self.bits[i4096];
     if bit_array[bit_array.len() - 1] == 0 {
-      // since we only store non-zero longs, if the last value is 0, it
-      // means that we already have extra space, make use of
-      // it
+      // Only nonzero words are stored. A trailing zero is a spare slot, so
+      // shift the suffix into it and insert the new word without growing.
       let big_array_length = bit_array.len();
       bit_array.copy_within(o..big_array_length - 1, o + 1);
       bit_array[o] = 1_u64 << (i % 64);
@@ -492,6 +491,7 @@ impl Accountable for SparseFixedBitSet {
   }
 }
 impl BitSet for SparseFixedBitSet {
+  /// Clears all bits and releases the per-block word arrays.
   fn clear(&mut self) -> Result<()> {
     for bit_array in &mut self.bits {
       *bit_array = SmallVec::new();
@@ -561,6 +561,7 @@ impl BitSet for SparseFixedBitSet {
     }
   }
 
+  /// Clears bit `i`, removing its word from the sparse block if it becomes zero.
   fn clear_with_index(&mut self, i: usize) -> Result<()> {
     debug_assert!(self.consistent(i));
     let i4096 = i >> 12;

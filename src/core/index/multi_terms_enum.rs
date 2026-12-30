@@ -31,12 +31,14 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use crate::core::util::{Comparator, ToInt};
 
-/// Exposes [`TermsEnum`] API, merged from [`TermsEnum`] API of sub-segments. This does a
-/// merge sort, by term text, of the sub-readers.
+/// Merges the sorted term streams of the sub-readers into a single
+/// [`TermsEnum`]. Equal terms are exposed once, with all contributing
+/// sub-readers available for statistics and postings.
 pub struct MultiTermsEnum<TE> {
   queue: TermMergeQueue<TE>,
-  /// Current subs that have at least one term for this field
-  // Equal-length current-sub and top-sub index columns.
+  /// Two equal-length slices of queue entry indices. The first holds
+  /// the `num_subs` readers with terms for the field. The second starts
+  /// at `sub_reader_count` and holds the `num_top` readers on this term.
   sub_indices: Box<[usize]>,
   // Keep the total number of sub-readers even when some have no terms for this field.
   sub_reader_count: usize,
@@ -80,9 +82,8 @@ where
     })
   }
 
-  /// The terms array must contain newly created [`TermsEnum`] instances, meaning
-  /// [`BytesRefIterator::next`] has
-  /// not yet been called.
+  /// Consumes fresh term iterators. Advance each once and put only nonempty inputs
+  /// on the queue. If every input is empty, return the empty iterator variant.
   pub fn reset(
     mut self,
     terms_enums_index: Vec<TermsEnumIndex<TE>>,
@@ -102,7 +103,7 @@ where
         self.sub_indices[self.num_subs] = entry_idx;
         self.num_subs += 1;
       } else {
-        // field has no terms
+        // No input produced a first term.
       }
     }
 
@@ -113,8 +114,7 @@ where
     }
   }
   fn pull_top(&mut self) -> Result<()> {
-    // extract all subs from the queue that have the same
-    // top term
+    // Collect the indices of all entries equal to the minimum without removing them.
     debug_assert_eq!(self.num_top, 0);
 
     self.num_top = self
@@ -134,7 +134,8 @@ where
     Ok(())
   }
   fn push_top(&mut self) -> Result<()> {
-    // call next() on each top, and reorder queue
+    // Advance every entry on the current term, dropping exhausted entries and
+    // restoring heap order after each advance.
     for _ in 0..self.num_top {
       let top_idx = *self
         .queue
@@ -165,12 +166,9 @@ where
 
   fn next(&mut self) -> Result<Option<Self::Value<'_>>> {
     if self.last_seek_exact {
-      // Must seek_ceil at this point, so those subs that
-      // didn't have the term can find the following term.
-      // NOTE: we could save some CPU by only seek_ceil the
-      // subs that didn't match the last exact seek... but
-      // most impls short-circuit if you seek_ceil to term
-      // they are already on.
+      // An exact seek records matches without rebuilding the queue. Seek to the
+      // ceiling of the current term to restore the nonmatching readers as well.
+      // Readers already on this term can often answer without seeking again.
       let current = self
         .current
         .take()
@@ -190,7 +188,7 @@ where
 
     self.has_last_seek = false;
 
-    // restore queue
+    // Advance past the entire group for the current term.
     self.push_top()?;
 
     // Collect all sub-readers on the same term. This could be deferred until the caller
@@ -225,6 +223,7 @@ impl<TE: TermsEnum> MultiTermsEnum<TE> {
       None => MultiPostingsEnum::new(self.parent.clone(), self.sub_reader_count),
     };
     let mut upto: usize = 0;
+    // Restore slice order before concatenating postings from equal terms.
     let cmp = TopTermsEnumWithSliceCmp::new(self.queue.entries());
     ArrayUtil::do_tim_sort(
       &mut self.sub_indices[self.sub_reader_count..],
@@ -322,12 +321,9 @@ where
       let entry_idx = self.sub_indices[i];
       let status: bool;
 
-      // LUCENE-2130: if we had just seek'd already, prior
-      // to this seek, and the new seek term is after the
-      // previous one, don't try to re-seek this sub if its
-      // current term is already beyond this new seek term.
-      // Doing so is a waste because this sub will simply
-      // seek to the same spot.
+      // For a nondecreasing target after a ceiling seek, a reader already at the
+      // target matches immediately. A reader beyond it or at the end cannot match.
+      // Only readers still below the target need an exact seek.
       if seek_opt {
         let entry = self.queue.entry_mut(entry_idx);
         let cur_term = entry.base.term();
@@ -377,8 +373,7 @@ where
         });
       }
     }
-    // if at least one sub had exact match to the requested
-    // term then we found match
+    // An exact match in any contributing reader is sufficient.
     Ok(self.num_top > 0)
   }
 
@@ -415,12 +410,8 @@ where
       let entry_idx = self.sub_indices[i];
       let status: SeekStatus;
 
-      // LUCENE-2130: if we had just seek'd already, prior
-      // to this seek, and the new seek term is after the
-      // previous one, don't try to re-seek this sub if its
-      // current term is already beyond this new seek term.
-      // Doing so is a waste because this sub will simply
-      // seek to the same spot.
+      // After a ceiling seek to an equal or smaller target, reuse each reader’s
+      // position if it is already at or beyond this term, including exhausted readers.
       if seek_opt {
         let entry = self.queue.entry_mut(entry_idx);
         let cur_term = entry.base.term();
@@ -471,12 +462,10 @@ where
     }
 
     if self.num_top > 0 {
-      // at least one sub had exact match to the requested term
+      // At least one reader is on the requested term.
       Ok(SeekStatus::Found)
     } else if self.queue.q.size() > 0 {
-      // no sub had exact match, but at least one sub found
-      // a term after the requested term -- advance to that
-      // next term:
+      // No exact match. Collect all entries on the smallest greater term.
       self.pull_top()?;
       Ok(SeekStatus::NotFound)
     } else {
@@ -591,7 +580,7 @@ where
   }
 }
 
-#[allow(clippy::large_enum_variant)] // Keep multi-segment terms iteration allocation-free.
+#[allow(clippy::large_enum_variant)] // Keep the merged iterator inline to avoid an extra box.
 pub enum MultiTermsEnumType<TE>
 where
   TE: TermsEnum,
@@ -798,7 +787,8 @@ where
     &self.q.compare.all_terms_enum_with_slice
   }
 
-  /// Add the top() slice as well as all slices that are positionned on the same term to tops and return how many of them there are.
+  /// Collect the root and all heap entries on the same term. A child with a larger
+  /// term cannot have any matching descendants. Return the number of indices stored.
   pub(crate) fn fill_top(&mut self, tops: &mut [usize]) -> Result<usize> {
     let size = self.q.size();
     if size == 0 {

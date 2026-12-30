@@ -27,40 +27,22 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use crate::core::util::{IOUtils, TryIntoInt};
 
-/// Lucene 9.0 compound file format
+/// Lucene 9.0 compound file format.
 ///
-/// # Files:
+/// The optional compound file reduces the number of open file handles by
+/// storing a segment's files in one data file with a separate entry table.
+/// Both files have an [index header](CodecUtil::write_index_header) and a
+/// [footer](CodecUtil::write_footer).
 ///
-/// - `.cfs`: An optional "virtual" file consisting of all the other index files
-///   for systems that frequently run out of file handles.
-/// - `.cfe`: The "virtual" compound file's entry table holding all entries in
-///   the corresponding `.cfs` file.
-///
-/// # Description:
-///
-/// - Compound (.cfs) --> Header, FileData<sup>FileCount</sup>, Footer
-/// - Compound Entry Table (.cfe) --> Header, FileCount, <FileName, DataOffset,
-///   DataLength> <sup>FileCount</sup>
-/// - Header -->
-///   [`CodecUtil::write_index_header`](CodecUtil::write_index_header)
-/// - FileCount -->
-///   [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint)
-/// - DataOffset, DataLength, Checksum -->
-///   [`DataOutput::write_long`](crate::core::store::data_output::DataOutput::write_long)
-/// - FileName -->
-///   [`DataOutput::write_string`](crate::core::store::data_output::DataOutput::write_string)
-/// - FileData --> Raw file data
-/// - Footer -->
-///   [`CodecUtil::write_footer`](CodecUtil::write_footer)
-///
-/// # Notes:
-///
-/// - `FileCount` indicates how many files are contained in this compound file.
-///   The entry table that follows has that many entries.
-/// - Each directory entry contains a long pointer to the start of this file's
-///   data section, the file's length, and a String with that file's name. The
-///   start of the file's data section is aligned to 8 bytes to avoid additional
-///   unaligned accesses with `mmap`.
+/// - `.cfs` contains the embedded files in increasing order of size. The
+///   start of each file is aligned to eight bytes for memory-mapped access
+///   to 64-bit values. Each file retains its own header, body and footer.
+/// - `.cfe` contains the [file count](crate::core::store::data_output::DataOutput::write_vint)
+///   followed by one record per file. Each record stores the
+///   [name without the segment prefix](crate::core::store::data_output::DataOutput::write_string),
+///   then the absolute offset and length in `.cfs` as two
+///   [64-bit integers](crate::core::store::data_output::DataOutput::write_long).
+///   The length includes the embedded footer and excludes alignment padding.
 pub struct Lucene90CompoundFormat;
 
 impl Default for Lucene90CompoundFormat {
@@ -94,7 +76,7 @@ impl Lucene90CompoundFormat {
   {
     let mut pq;
     {
-      // write number of files
+      // The entry count determines how many records the reader consumes.
       let files = si.files()?;
       let num_files = files.len();
       debug_assert!(num_files <= i32::MAX as usize);
@@ -119,20 +101,18 @@ impl Lucene90CompoundFormat {
       let start_offset = data.align_file_pointer(BitUtil::LONG_BYTES)?;
       let mut file_input = directory.open_checksum_input(file)?;
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-        // just copies the index header, verifying that its id matches what
-        // we expect
+        // Verify the source segment ID while copying the embedded index header.
         CodecUtil::verify_and_copy_index_header(&mut file_input, data, si.get_id())?;
-        // copy all bytes except the footer
+        // Copy the remaining body up to the source footer.
         let num_bytes_to_copy =
           file_input.length()? - CodecUtil::footer_length() - file_input.get_file_pointer()?;
         data.copy_bytes(&mut file_input, num_bytes_to_copy)?;
-        // verify footer (checksum) matches for the incoming file we are
-        // copying
+        // Verify the source checksum before writing the embedded footer.
         let checksum = CodecUtil::check_footer(&mut file_input)?;
-        // This follows `CodecUtil::write_footer`, but we need to use
-        // our own checksum, not `data.get_checksum()`, but I think
-        // adding a public method to CodecUtil to do that is somewhat
-        // dangerous:
+        // Reproduce the footer with the verified checksum of this file.
+        // `CodecUtil::write_footer` would checksum the entire compound
+        // output so far. Keep this special case local so callers cannot
+        // supply arbitrary checksums to the normal footer writer.
         CodecUtil::write_be_int(data, CodecUtil::FOOTER_MAGIC)?;
         CodecUtil::write_be_int(data, 0)?;
         CodecUtil::write_be_long(data, checksum)
@@ -142,7 +122,7 @@ impl Lucene90CompoundFormat {
       IOUtils::use_or_suppress_caught_result(result, close_result)?;
       let end_offset = data.get_file_pointer()?;
       let length = end_offset - start_offset;
-      // write entry for file
+      // The reader restores the segment prefix when listing these entries.
       entries.write_string(IndexFileNames::strip_segment_name(file))?;
       entries.write_long(start_offset as i64)?;
       entries.write_long(length as i64)?;

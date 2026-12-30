@@ -24,18 +24,15 @@ pub trait BinaryDocValues: DocValuesIterator {
   type Value<'a>: BytesRefValue<'a>
   where
     Self: 'a;
-  /// Returns the binary value for the current document ID.
-  /// It is illegal to call this method after
-  /// [`DocValuesIterator::advance_exact`] returned `false`.
-  ///
-  /// # Returns
-  /// The binary value for the current document ID.
+  /// Returns the binary value at the current document. The value may borrow from
+  /// the iterator. Call this only when positioned on a document with a value,
+  /// never after [`DocValuesIterator::advance_exact`] returns `false`.
   fn binary_value(&self) -> Result<Self::Value<'_>> {
     Err(LuceneError::not_implemented("this method need implement"))
   }
 }
 
-// BinaryDocValues
+// Forward iteration and binary value access to the active enum variant.
 macro_rules! either_binary_docvalues {
     ($vis:vis $name:ident { $( $Variant:ident : $T:ident ),+ $(,)? }) => {
         $vis enum $name<$( $T ),+> {

@@ -21,43 +21,21 @@ use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Contains statistics for a specific term
+/// Collection-wide scoring statistics for one term. The term is shared in an
+/// `Arc`. [`Self::get_term`], equality and hashing use its bytes, ignoring the
+/// field name. Both counts are `i64` and can include deleted documents that
+/// have yet to be merged away. Convert to `f64` before fractional arithmetic.
 ///
-/// This struct holds statistics for this term across all documents for scoring purposes:
+/// - `doc_freq` counts documents containing the term at least once. See
+///   [`TermsEnum::doc_freq`](crate::core::index::terms_enum::TermsEnum::doc_freq).
+/// - `total_term_freq` counts occurrences across those documents. See
+///   [`TermsEnum::total_term_freq`](crate::core::index::terms_enum::TermsEnum::total_term_freq).
 ///
-/// - `doc_freq`: number of documents this term occurs in.
-/// - `total_term_freq`: number of tokens for this term.
-///
-/// The following conditions are always true:
-///
-/// - All statistics are positive integers: never zero or negative.
-/// - `doc_freq <= total_term_freq`
-/// - `doc_freq <= sum_doc_freq` of the collection
-/// - `total_term_freq <= sumtotal_term_freq` of the collection
-///
-/// Values may include statistics on deleted documents that have not yet been merged away.
-///
-/// Be careful when performing calculations on these values because they are represented as 64-bit
-/// integer values, you may need to cast to `f64` for your use.
-///
-/// - **term**: Term bytes.  
-///   This value is always present.
-///
-/// - **doc_freq**: number of documents containing the term in the collection, in the range  
-///   `[1 .. total_term_freq()]`.  
-///   This is the document-frequency for the term: the count of documents where the term appears  
-///   at least one time.  
-///   This value is always a positive number, and never exceeds `total_term_freq`.  
-///   It also cannot exceed [`CollectionStatistics::get_sum_doc_freq`](crate::core::search::collection_statistics::CollectionStatistics::get_sum_doc_freq).
-///   See also: [`TermsEnum::doc_freq()`](crate::core::index::terms_enum::TermsEnum::doc_freq)
-///
-/// - **total_term_freq**: number of occurrences of the term in the collection, in the range  
-///   `[doc_freq() .. CollectionStatistics::get_sum_total_term_freq()]`.
-///   This is the token count for the term: the number of times it appears in the field across  
-///   all documents.  
-///   This value is always a positive number, always at least `doc_freq()`,  
-///   and never exceeds [`CollectionStatistics::get_sum_total_term_freq`](crate::core::search::collection_statistics::CollectionStatistics::get_sum_total_term_freq).
-///   See also: [`TermsEnum::total_term_freq()`](crate::core::index::terms_enum::TermsEnum::total_term_freq)
+/// Construction checks `0 < doc_freq <= total_term_freq`. For an indexed term,
+/// the caller should also ensure that the counts do not exceed the field’s
+/// [`sum of document frequencies`](crate::core::search::collection_statistics::CollectionStatistics::get_sum_doc_freq)
+/// and [`sum of total term frequencies`](crate::core::search::collection_statistics::CollectionStatistics::get_sum_total_term_freq),
+/// respectively. The constructor has no collection statistics to check these bounds.
 #[derive(Debug)]
 pub struct TermStatistics {
   term: Arc<Term>,
@@ -65,8 +43,8 @@ pub struct TermStatistics {
   total_term_freq: i64,
 }
 
-/// Converts term bytes or a term value into the internal shared term used by
-/// [`TermStatistics`].
+/// Converts a term or shared term into an `Arc<Term>`. Bare term bytes are
+/// wrapped in a term with an empty field name.
 pub trait IntoTermStatisticsTerm {
   fn into_term_statistics_term(self) -> Arc<Term>;
 }
@@ -87,12 +65,8 @@ impl IntoTermStatisticsTerm for BytesRef<Vec<u8>> {
 }
 
 impl TermStatistics {
-  /// Creates a new [`TermStatistics`] instance for a term.
-  ///
-  /// # Error
-  ///
-  /// - Error if `doc_freq` is zero or negative.  
-  /// - Error if `total_term_freq` is less than `doc_freq`.  
+  /// Creates statistics for `term`. Returns an error if either count is
+  /// nonpositive or the total frequency is less than the document frequency.
   pub fn new<T>(term: T, doc_freq: i64, total_term_freq: i64) -> Result<Self>
   where
     T: IntoTermStatisticsTerm,

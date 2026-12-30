@@ -448,7 +448,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
-    2.0 // 2 comparisons
+    2.0 // Estimated cost of testing both bounds.
   }
 }
 
@@ -525,14 +525,15 @@ where
       if value < self.lower_value {
         continue;
       }
-      // Values are sorted, so the first value that is >= lower_value is our best candidate.
+      // The first value at or above the lower bound determines the result.
+      // If it exceeds the upper bound, all later values do too.
       return Ok(value <= self.upper_value);
     }
-    Ok(false) // all values were < lower_value
+    Ok(false) // Every value was below the lower bound.
   }
 
   fn match_cost(&self) -> f32 {
-    2.0 // 2 comparisons
+    2.0 // Estimated cost of testing both bounds.
   }
 }
 

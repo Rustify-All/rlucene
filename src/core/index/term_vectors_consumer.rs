@@ -71,10 +71,10 @@ where
 
 pub(crate) struct TermVectorsConsumerDefaults;
 
-/// Parameter `idx` is the index of the [`PerField`] where the [`TermVectorsConsumerPerField`] resides.
-/// [`PerField`] itself is located in the [`IndexingChain`](crate::core::index::indexing_chain::IndexingChain)'s `doc_fields` array.
-///
-/// The field name is read from the corresponding [`PerField`] while sorting.
+/// Identifies the [`PerField`] that owns the term-vector consumer by its index in
+/// [`IndexingChain`](crate::core::index::indexing_chain::IndexingChain)`.per_fields`.
+/// Sorting reads the field name through this index. The chain’s `doc_fields` also stores
+/// indices into that same collection.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PerFieldMeta {
   pub(crate) idx: usize,
@@ -222,7 +222,7 @@ where
     }
   }
   fn reset_fields(&mut self) {
-    // Release the previous document's field indices before collecting this document's vectors.
+    // Forget the previous document’s indices while retaining the buffer for reuse.
     self.per_fields_idxs.clear();
     self.num_vector_fields = 0;
   }
@@ -251,7 +251,7 @@ where
       return Ok(());
     }
 
-    // Write term vectors in the order of the field names as compared by str.
+    // Sort the active field indices by their field names in Rust string order.
     ArrayUtil::do_intro_sort(
       &mut self.per_fields_idxs,
       0,
@@ -261,7 +261,8 @@ where
 
     self.init_term_vectors_writer(info)?;
     self.fill(doc_id)?;
-    // Append term vectors to the real outputs:
+    // Write this document through the selected hook. When sorting, the first pass writes
+    // to temporary files.
     self
       .hook
       .start_document(self.num_vector_fields.try_convert()?)?;
@@ -393,6 +394,8 @@ where
 }
 
 impl TermVectorsConsumerDefaults {
+  /// Writes empty term-vector records for documents skipped since the last vector,
+  /// stopping before `doc_id`.
   pub(crate) fn fill<TW>(writer: &mut Option<TW>, last_doc_id: &mut i32, doc_id: i32) -> Result<()>
   where
     TW: TermVectorsWriter,
@@ -419,7 +422,8 @@ impl TermVectorsConsumerDefaults {
     if writer.is_some() {
       let num_docs = info.max_doc()?;
       debug_assert!(num_docs > 0);
-      // At least one doc in this run had term vectors enabled
+      // A writer exists because a document enabled vectors. Fill any trailing documents
+      // with empty records before finishing the segment.
       let finish_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Self::fill(writer, last_doc_id, num_docs)?;
         writer

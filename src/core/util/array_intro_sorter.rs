@@ -49,10 +49,8 @@ where
   }
 
   fn swap(&mut self, i: usize, j: usize) -> Result<()> {
-    // The data pointed to by the pivot has been swapped.
-    // We need to adjust the pivot value to ensure that
-    // the value corresponding to the pivot remains unchanged.
-    // To avoid Copying the value, we just swap the pivot index.
+    // Follow the pivot value when the swap moves it. Tracking its index
+    // avoids copying the value.
     let pivot = self.pivot;
     if pivot == i || pivot == j {
       self.pivot = if pivot == i { j } else { i };

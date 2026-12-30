@@ -32,8 +32,8 @@ use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::{Rng, RngExt};
 
-/// Random bounding box, line, and polygon query tests for randomly generated
-/// [`Line`] types.
+/// Exercises box, line, polygon, point and distance queries over `LatLonShape`.
+/// Each nonmissing value represents one geographic line.
 #[allow(dead_code)] // for quick search
 struct TestLatLonLineShapeQueries;
 

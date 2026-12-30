@@ -38,15 +38,9 @@ use crate::test_framework::core::util::test_util::TestUtil;
 use rand::RngExt;
 use std::collections::HashMap;
 
-// Test for sorting using a feature from a FeatureField.
-//
-// THE RULES
-// 1. Avoid shared abstractions and static state in these tests.
-// 2. Each test method should be self-contained and understandable.
-// 3. No test methods should share code with other test methods.
-// 4. No testing of things unrelated to sorting.
-// 5. No tracers.
-// 6. The only struct in this file should be TestFeatureSort.
+// Keep each FeatureField sort test self-contained and focused on sort order.
+// Avoid shared test helpers, static state and tracing. TestFeatureSort should
+// remain the only struct defined here.
 #[allow(dead_code)] // for quick search
 struct TestFeatureSort;
 
@@ -98,7 +92,7 @@ fn test_feature() -> Result<()> {
 
   let td = searcher.search_with_sort(MatchAllDocsQuery::new(), 10, sort)?;
   assert_eq!(3, td.total_hits().value);
-  // numeric order
+  // Sort by descending feature value, independent of the stored string representation.
   let doc = stored_fields.document(td.score_docs()[0].doc())?;
   assert_eq!(Some("30.1"), doc.get("value")?.as_deref());
   let doc = stored_fields.document(td.score_docs()[1].doc())?;
@@ -337,7 +331,8 @@ fn test_feature_multiple_missing() -> Result<()> {
   dir.close()
 }
 
-// This duel gives compare_bottom and compare_top some coverage.
+// Compare descending float and feature sorts ten hits at a time. Filling the
+// queue exercises compare_bottom, and search_after exercises compare_top.
 #[test]
 fn test_duel_float() -> Result<()> {
   let mut random = random();

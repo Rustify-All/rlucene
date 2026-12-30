@@ -87,7 +87,8 @@ fn test_infinite_radius() {
   );
 }
 
-/// Checks equality and hash consistency for copies and distinct geometries.
+/// Checks equality and matching hashes for a copy. When the second random
+/// sample differs, this test also expects its hash to differ.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

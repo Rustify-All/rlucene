@@ -17,12 +17,13 @@
 use crate::core::store::{DataOutput, IndexInput, write_group_vints_i32};
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::group_vint_util::GroupVIntUtil;
-/// Utility struct to encode/decode postings block.
+/// Encodes and decodes the short final block of document deltas.
 pub(crate) struct PostingsUtil;
 
 impl PostingsUtil {
-  /// Read values that have been written using variable-length encoding and
-  /// group-varint encoding instead of bit-packing.
+  /// Reads grouped document deltas. If frequencies are indexed, strip
+  /// the low bit from each delta. A set bit means frequency one. With
+  /// `decode_freq` disabled, leave any trailing frequency VInts unread.
   pub(crate) fn read_vint_block<II>(
     doc_in: &mut II,
     doc_buffer: &mut [i32],
@@ -62,8 +63,9 @@ impl PostingsUtil {
     }
     Ok(())
   }
-  /// Write freq buffer with variable-length encoding and doc buffer with
-  /// group-varint encoding.
+  /// Writes document deltas in groups, followed by frequency VInts.
+  /// When frequencies are indexed, shift the deltas in place and use the
+  /// low bit to mark frequency one. Only other frequencies need a VInt.
   pub(crate) fn write_vint_block<DO>(
     doc_out: &mut DO,
     doc_buffer: &mut [i32],
@@ -81,6 +83,7 @@ impl PostingsUtil {
         for (docs, freqs) in docs.iter_mut().zip(freqs) {
           let values = wide::i32x4::from_array(*docs);
           let flags = wide::i32x4::from_array(*freqs).simd_eq(wide::i32x4::splat(1));
+          // An equal lane is all ones, so subtracting its mask sets the low bit.
           *docs = ((values << 1u32) - flags).to_array();
         }
         for (doc, &freq) in doc_tail.iter_mut().zip(freq_tail) {

@@ -39,7 +39,7 @@ use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Search for all approximate byte vectors above a similarity threshold.
+/// Approximate search for byte vectors whose similarity meets or exceeds the result threshold.
 #[derive(Clone, Debug)]
 pub struct ByteVectorSimilarityQuery {
   base: AbstractVectorSimilarityQueryBase,
@@ -50,24 +50,18 @@ pub struct ByteVectorSimilarityQuery {
 }
 
 impl ByteVectorSimilarityQuery {
-  /// Searches for all approximate byte vectors above a similarity threshold.
+  /// Searches a [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField)
+  /// named `field` for vectors similar to `target`. The target may be an owned vector, an
+  /// array or a borrowed slice. `traversal_similarity` controls graph traversal and
+  /// `result_similarity` is the inclusive threshold for collecting hits.
   ///
-  /// If a filter is applied, the search traverses as many nodes as the filter
-  /// cost, and falls back to exact search if the approximate results are
-  /// incomplete.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
-  /// * `target` - the target vector, as an owned vector, array, or borrowed slice.
-  /// * `traversal_similarity` - lower similarity score for graph traversal.
-  /// * `result_similarity` - higher similarity score for result collection.
-  /// * `filter` - a filter applied before the vector search.
+  /// When `filter` is present, its live matches limit both eligible documents and the number
+  /// of approximate visits per leaf. Incomplete traversal falls back to exact scoring unless
+  /// the search has timed out.
   ///
   /// # Errors
-  ///
-  /// Returns an error if `traversal_similarity` is greater than
-  /// `result_similarity`.
+  /// Returns an error if `traversal_similarity`
+  /// exceeds `result_similarity`.
   pub fn with_traversal_similarity_and_filter<T, V>(
     field: T,
     target: V,
@@ -95,14 +89,8 @@ impl ByteVectorSimilarityQuery {
     })
   }
 
-  /// Searches for all approximate byte vectors above a similarity threshold.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
-  /// * `target` - the target vector, as an owned vector, array, or borrowed slice.
-  /// * `traversal_similarity` - lower similarity score for graph traversal.
-  /// * `result_similarity` - higher similarity score for result collection.
+  /// Like [`Self::with_traversal_similarity_and_filter`] with no filter. The traversal
+  /// threshold may equal the inclusive result threshold.
   pub fn with_traversal_similarity<T, V>(
     field: T,
     target: V,
@@ -122,18 +110,9 @@ impl ByteVectorSimilarityQuery {
     )
   }
 
-  /// Searches for all approximate byte vectors above a similarity threshold.
-  ///
-  /// If a filter is applied, the search traverses as many nodes as the filter
-  /// cost, and falls back to exact search if the approximate results are
-  /// incomplete.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
-  /// * `target` - the target vector, as an owned vector, array, or borrowed slice.
-  /// * `result_similarity` - similarity score for result collection.
-  /// * `filter` - a filter applied before the vector search.
+  /// Searches `field` using `result_similarity` for both graph traversal and hit collection.
+  /// The optional `filter` and `target` follow [`Self::with_traversal_similarity_and_filter`],
+  /// including the exact fallback for incomplete filtered searches unless time runs out.
   pub fn with_filter<T, V>(
     field: T,
     target: V,
@@ -153,13 +132,8 @@ impl ByteVectorSimilarityQuery {
     )
   }
 
-  /// Searches for all approximate byte vectors above a similarity threshold.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
-  /// * `target` - the target vector, as an owned vector, array, or borrowed slice.
-  /// * `result_similarity` - similarity score for result collection.
+  /// Searches `field` without a filter. Uses `result_similarity` for both traversal and
+  /// collection, including equal scores. See [`Self::with_filter`].
   pub fn new<T, V>(field: T, target: V, result_similarity: f32) -> Result<Self>
   where
     T: Into<String>,

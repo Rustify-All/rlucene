@@ -70,14 +70,14 @@ where
   finished: bool,
   docs: AbstractPagedMutable<PagedMutable>,
   size: usize,
-  // for reused iterator
+  // After finish, iterators share the sorted document entries through this handle.
   docs_iter: Option<Arc<AbstractPagedMutable<PagedMutable>>>,
   pub(crate) sub_update: D,
 }
 
 pub(crate) struct DocValuesFieldInnerIter {
   size: usize,
-  // for reused iterator
+  // Each iterator holds its own reference to the finished entries.
   docs: Arc<AbstractPagedMutable<PagedMutable>>,
 }
 
@@ -131,7 +131,7 @@ where
   pub(crate) fn get_finished(&self) -> bool {
     self.finished
   }
-  /// The exclusive receiver covers both document and value updates.
+  /// Update the document entry and its numeric payload under one exclusive borrow.
   pub(crate) fn add_value(&mut self, doc: i32, value: i64) -> Result<()> {
     let index = if self.sub_update.need_add_doc() {
       self.add(doc)?
@@ -140,7 +140,7 @@ where
     };
     self.sub_update.add_value(doc, value, index)
   }
-  /// The exclusive receiver covers both document and value updates.
+  /// Record the document and its byte range under one exclusive borrow.
   pub(crate) fn add_byte_ref<B: ByteSource>(
     &mut self,
     doc: i32,
@@ -150,7 +150,8 @@ where
     self.sub_update.add_byte_ref(doc, value, index)
   }
   // TODO: Let merges consume these updates directly instead of writing them to disk first.
-  /// Returns an iterator for updated documents and their values.
+  /// Creates a fresh iterator over the finished updates, including clears. Returns an
+  /// error if the packet has not been finished.
   pub(crate) fn iterator(&self) -> Result<DocValuesFieldIteratorEnum> {
     self.ensure_finished()?;
     let v = DocValuesFieldInnerIter {
@@ -163,11 +164,9 @@ where
     };
     self.sub_update.iterator(v, self.del_gen)
   }
-  /// Adds the value for the given `doc_id`.
-  ///
-  /// This method prevents conditional calls to [`DocValuesFieldIterator::long_value`]
-  /// or [`DocValuesFieldIterator::binary_value`], since the implementation knows
-  /// whether it is an `i64` value iterator or a binary value iterator.
+  /// Adds the current iterator value for `doc_id`. The concrete update type selects
+  /// [`DocValuesFieldIterator::long_value`] or [`DocValuesFieldIterator::binary_value`]
+  /// so the caller need not branch on the field type.
   pub(crate) fn add_iterator<T>(&mut self, doc_id: i32, iterator: &T) -> Result<()>
   where
     T: DocValuesFieldIterator,
@@ -179,26 +178,25 @@ where
     };
     self.sub_update.add_iterator(doc_id, iterator, index)
   }
+  /// Marks the packet finished before trimming and sorting its packed entries. The
+  /// original update ordinal breaks ties on document ID. A second call is rejected,
+  /// even if the first failed after setting the flag.
   pub(crate) fn finish(&mut self) -> Result<()> {
     if self.finished {
       return Err(LuceneError::illegal_argument("already finished"));
     }
     self.finished = true;
     let size = self.size;
-    // shrink wrap
+    // Trim the document and payload arrays to the number of recorded entries.
     if self.size < self.docs.size() {
       self.docs = self.docs.resize(size)?;
       self.sub_update.resize(size)?;
     }
 
     if self.size > 0 {
-      // We need a stable sort but InPlaceMergeSorter performs lots of
-      // swaps which hurt performance due to all the packed
-      // ints we are using. Another option would be TimSorter,
-      // but it needs additional API (copy to temp storage,
-      // compare with item in temp storage, etc.), so we instead
-      // use quicksort and record ords of each update to guarantee
-      // stability.
+      // Store the insertion ordinal as a secondary key. This gives the intro sort a
+      // stable result for repeated updates without the many packed-integer swaps of
+      // an in-place merge sort or a separate temporary-copy API for a buffered sort.
       let mut ords = PackedInts::get_mutable(
         self.size,
         PackedInts::bits_required((self.size - 1) as i64)?,
@@ -233,6 +231,7 @@ where
     }
   }
 
+  /// Records a document with a value and returns the slot for the corresponding update.
   pub(crate) fn add(&mut self, doc: i32) -> Result<usize> {
     self.add_internal(doc, HAS_VALUE_MASK)
   }
@@ -248,7 +247,7 @@ where
         "cannot support more than i32::MAX doc/value entries",
       ));
     }
-    // grow the structures to have room for more elements
+    // Grow the document and payload storage together before appending.
     if self.docs.size() == size {
       if let Some(docs) = self.docs.grow_with_size(size + 1)? {
         self.docs = docs;
@@ -298,13 +297,14 @@ pub(crate) trait DocValuesFieldUpdatesBase: Accountable {
   fn add_iterator<T>(&mut self, doc_id: i32, iterator: &T, index: usize) -> Result<()>
   where
     T: DocValuesFieldIterator;
-  /// This method could be called once
+  /// Creates an iterator over the shared finished data for this generation.
   fn iterator(
     &self,
     inner: DocValuesFieldInnerIter,
     del_gen: i64,
   ) -> Result<DocValuesFieldIteratorEnum>;
-  /// Selects a concrete payload backend before the document-update sort.
+  /// Sorts packed documents together with their payloads. The default implementation
+  /// uses the original ordinals to break ties between updates to the same document.
   fn sort_updates(
     &mut self,
     ords: &mut MutablePacked64Enum,
@@ -572,11 +572,8 @@ where
   D: DocValuesFieldUpdatesBase,
 {
   fn compare(&mut self, i: usize, j: usize) -> Result<i32> {
-    // increasing doc ID order:
-    // NOTE: we can have ties here, when the same doc ID was updated in the
-    // same segment, in which case we rely on sort being
-    // stable and preserving the original order so the last update to that
-    // doc ID wins
+    // Ignore the low value-present bit when comparing document IDs. Break ties by
+    // insertion order so the last entry in a run is the winning update or clear.
     let cmp = (self.docs.get(i)? >> 1).cmp(&(self.docs.get(j)? >> 1));
 
     if cmp == std::cmp::Ordering::Equal {
@@ -610,7 +607,7 @@ where
       .pivot_doc
       .cmp(&((self.docs.get(j)? as u64 >> 1) as i64));
     if cmp == std::cmp::Ordering::Equal {
-      // If docIDs are the same, compare pivot_ord with ords[j]
+      // Break ties by the original update order for this document.
       cmp = (self.pivot_ord - self.ords.get(j)).cmp(&0);
     }
     Ok(cmp.to_int())
@@ -624,10 +621,8 @@ where
 
 impl<D> IntroSorter for IntroSorterImpl<'_, D> where D: DocValuesFieldUpdatesBase {}
 
-/// An iterator over documents and their updated values.
-///
-/// Only documents with updates are returned by this iterator, and the documents
-/// are returned in increasing order.
+/// Visits updated documents in increasing ID order, including documents whose value
+/// was cleared. Check [`Self::has_value`] before reading the current value.
 pub trait DocValuesFieldIterator: DocValuesIterator {
   /// Returns an `i64` value for the current document if this iterator is an `i64`
   /// iterator.
@@ -640,7 +635,7 @@ pub trait DocValuesFieldIterator: DocValuesIterator {
   /// Returns the delete generation for this packet.
   fn del_gen(&self) -> Result<i64>;
 
-  /// Returns true if this document has a value.
+  /// Returns `false` if the winning update clears the value.
   fn has_value(&self) -> Result<bool>;
 }
 pub enum DocValuesFieldIteratorEnum {
@@ -765,7 +760,7 @@ impl DocValuesFieldIterator for DocValuesFieldIteratorEnum {
   }
 }
 
-/// Wraps the given iterator as a BinaryDocValues instance.
+/// Exposes the field update iterator through [`BinaryDocValues`].
 pub(crate) struct BinaryDocValuesDVFU<T> {
   pub(crate) iterator: T,
 }
@@ -830,7 +825,7 @@ where
   }
 }
 
-/// Wraps the given iterator as a NumericDocValues instance.
+/// Exposes the field update iterator through [`NumericDocValues`].
 pub(crate) struct NumericDocValuesDVFU<T> {
   pub(crate) iterator: T,
 }
@@ -901,13 +896,12 @@ where
   T: DocValuesFieldIterator,
 {
   fn less_than(&self, a: &T, b: &T) -> Result<bool> {
-    // Sort by smaller doc_id
+    // Visit the smallest document ID first.
     let mut cmp = a.doc_id().cmp(&b.doc_id());
     if cmp == std::cmp::Ordering::Equal {
-      // If doc_id is equal, sort by larger del_gen
+      // For equal document IDs, prefer the most recent generation.
       cmp = b.del_gen()?.cmp(&a.del_gen()?);
-      // delete generation values are unique across sub-iterators, so cmp should
-      // never be equal
+      // Each input represents a distinct generation, so the tie must be resolved.
       debug_assert_ne!(cmp, std::cmp::Ordering::Equal);
     }
     Ok(cmp == std::cmp::Ordering::Less)
@@ -1170,7 +1164,8 @@ where
     self.idx += 1;
 
     while self.idx < self.inner.size {
-      // Scan forward to last update to this doc
+      // Consume every entry for this document. The last one determines both the
+      // presence bit and the payload index.
       let next_long_doc = self.inner.docs.get(self.idx)?;
       if (long_doc as u64 >> 1) != (next_long_doc as u64 >> 1) {
         break;
@@ -1210,11 +1205,8 @@ where
   }
 }
 pub trait AbstractIteratorBase {
-  /// Called when the iterator moves to the next document.
-  ///
-  /// # Arguments
-  ///
-  /// * `idx` - The internal index to set the value to.
+  /// Selects the payload at update slot `idx`. The iterator calls this only for the
+  /// winning update when it sets a value. A clear has no payload to select.
   fn set(&mut self, idx: usize) -> Result<()>;
   fn long_value(&self) -> Result<i64>;
   fn binary_value(&self) -> Result<BytesRef<&[u8]>>;
@@ -1315,6 +1307,7 @@ impl Accountable for SingleValueDocValuesFieldUpdates {
 }
 
 impl DocValuesFieldUpdatesBase for SingleValueDocValuesFieldUpdates {
+  /// Freezes the updated and cleared document sets for sharing with iterators.
   fn finish(&mut self) {
     if let SingleValueUpdateDocs::Pending(pending) = &mut self.docs {
       let updated = Arc::new(std::mem::take(&mut pending.updated));
@@ -1403,11 +1396,8 @@ pub struct SingleValueDocValuesFieldUpdatesIterator {
   single: SingleValueNumericDocValuesFieldUpdates,
 }
 impl SingleValueDocValuesFieldUpdatesIterator {
-  /// Creates a new instance of `SingleValueDocValuesFieldUpdatesIterator`.
-  ///
-  /// # Note
-  /// Avoid using the `Default` trait. Use this method
-  /// instead.
+  /// Creates an iterator over the updated document IDs for one shared value. When
+  /// present, `has_no_value` identifies the documents cleared by this generation.
   pub fn new(
     iterator: BitSetIterator<Arc<SparseFixedBitSet>>,
     del_gen: i64,
@@ -1472,10 +1462,11 @@ impl DocIdSetIterator for SingleValueDocValuesFieldUpdatesIterator {
 pub(crate) const PAGE_SIZE: i32 = 1024;
 const HAS_VALUE_MASK: i64 = 1;
 const HAS_NO_VALUE_MASK: i64 = 0;
-// we use the first bit of each value to mark if the doc has a value or not
+// Pack the document ID above a low bit that distinguishes a value (1) from a clear (0).
 const SHIFT: i32 = 1;
-/// Merge-sorts updates by document ID, with one iterator per deletion
-/// generation. For documents updated more than once, the newest generation wins.
+/// Merges updates in document ID order, preferring the newest generation for each
+/// document. A single empty input still yields an exhausted iterator. With zero or
+/// multiple inputs, returns `Ok(None)` if no input has any updates.
 pub fn merged_iterator<T>(subs: Vec<T>) -> Result<Option<MergedIterator<T>>>
 where
   T: DocValuesFieldIterator,
@@ -1489,7 +1480,7 @@ where
   T: DocValuesFieldIterator,
   I: IntoIterator<Item = T>,
 {
-  // Priority queue to sort iterators by doc_id and del_gen
+  // Queue the first document of each nonempty input, with newer generations first on ties.
   let mut queue = PriorityQueue::new(count, IteratorPQCmp::new())?;
 
   for mut sub in subs {

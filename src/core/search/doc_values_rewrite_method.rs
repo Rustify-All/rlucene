@@ -72,10 +72,9 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Rewrites [`MultiTermQuery`] implementations into a filter, using doc values for term
-/// enumeration.
-///
-/// This can be used to perform these queries against an unindexed docvalues field.
+/// Wraps a multi-term query in a constant-score filter over sorted or sorted-set
+/// doc values. It enumerates the doc-values dictionary, so the field need not
+/// have indexed postings.
 #[derive(Default, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DocValuesRewriteMethod;
 impl RewriteMethod for DocValuesRewriteMethod {
@@ -94,6 +93,7 @@ impl RewriteMethod for DocValuesRewriteMethod {
   }
 }
 
+/// Matches a multi-term query against doc values instead of the postings list.
 #[derive(Clone)]
 pub struct MultiTermQueryDocValuesWrapper {
   query: MultiTermQuerySet,
@@ -269,7 +269,7 @@ where
     let wrapper = self.parent_query.as_ref();
     let field = dispatch_multi_term_query!(&wrapper.query, |q| q.get_field());
     let values = DocValues::get_sorted_set(context.reader(), field)?;
-    // No indexed values on this leaf means no document can match.
+    // An empty doc-values dictionary leaves no matching ordinals on this leaf.
     if values.get_value_count()? == 0 {
       return Ok(None);
     }
@@ -801,7 +801,7 @@ where
   type SortedDocValues = crate::core::index::doc_values::EmptySorted;
 }
 
-#[allow(clippy::large_enum_variant)] // Keep doc-values terms iteration allocation-free.
+#[allow(clippy::large_enum_variant)] // Store the concrete terms enumerator without boxing it.
 pub enum MultiTermQueryDocValuesTermsEnum<S, V = Rc<RefCell<S>>>
 where
   S: SortedSetDocValues,

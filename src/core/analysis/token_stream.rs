@@ -127,8 +127,9 @@ pub trait TokenStream: Closeable {
   /// Advances to the next token for consumers such as `IndexWriter`.
   /// Returns `true` after populating the token attributes, or `false` at EOF.
   ///
-  /// Every producer must implement this method. Callers may change any attribute
-  /// after it returns, so capture a copy of any state needed on subsequent calls.
+  /// A producer must implement this method. The default returns an
+  /// unsupported-operation error. Callers may change any attribute after
+  /// it returns, so capture a copy of any state needed on subsequent calls.
   /// This runs for every token in a document. Set up attribute access during
   /// construction so neither producers nor consumers have to register attributes
   /// or check for them on each call.
@@ -138,7 +139,8 @@ pub trait TokenStream: Closeable {
     ))
   }
   /// Finishes the stream after [`Self::increment_token`] returns `false`.
-  /// Streams using the older consumption protocol should also implement this step.
+  /// Every stream must implement this step, even when it only calls
+  /// [`Self::default_end`].
   ///
   /// The final offset can exceed the last token's end offset when a whitespace
   /// tokenizer encounters trailing whitespace. A stop filter can add skipped
@@ -163,6 +165,8 @@ pub trait TokenStream: Closeable {
   }
   fn get_attribute_source(&self) -> &Self::Attrs;
   fn get_attribute_source_mut(&mut self) -> &mut Self::Attrs;
+  /// Installs input for the next reset on streams that support reader
+  /// replacement. The default ignores the reader and returns success.
   fn set_reader(&mut self, _input: ReaderEnum) -> Result<()> {
     Ok(())
   }
@@ -566,6 +570,8 @@ impl<T> Closeable for ArcMutexGuard<RawMutex, T>
 where
   T: TokenStream,
 {
+  /// Closes the stream through the guard. Releasing the guard alone
+  /// would only unlock it, without running the stream's close logic.
   fn close(&mut self) -> Result<()> {
     (**self).close()
   }

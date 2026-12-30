@@ -26,7 +26,7 @@ use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::join::bit_set_producer::BitSetProducer;
 
-/// Utility class to check a block join index.
+/// Checks the parent boundaries and deletion state of blocks in a join index.
 pub struct CheckJoinIndex;
 
 impl CheckJoinIndex {

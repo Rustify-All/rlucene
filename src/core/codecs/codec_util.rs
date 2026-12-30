@@ -40,41 +40,18 @@ impl CodecUtil {
   pub const CODEC_MAGIC: i32 = 0x3fd76c17;
   /// Constant to identify the start of a codec footer.
   pub const FOOTER_MAGIC: i32 = !Self::CODEC_MAGIC;
-  /// Writes a codec header, which records both a string to identify the file
-  /// and a version number. This header can be parsed and validated with
-  /// [`check_header`](CodecUtil::check_header).
+  /// Writes a versioned header to `out`, normally at the start of a file.
+  /// [`Self::check_header`] validates it when the file is opened.
   ///
-  /// # Format
-  /// `CodecHeader -> Magic, CodecName, Version`
-  ///
-  /// - **Magic**:   A `i32` (written using `write_int`). This identifies the
-  ///   start of the header.   It is always [`CodecUtil::CODEC_MAGIC`].
-  ///
-  /// - **CodecName**:   A string (written using `write_string`). This is a
-  ///   string to identify this file.
-  ///
-  /// - **Version**:   A `i32` (written using `write_int`). Records the
-  ///   version of the file.
-  ///
-  /// # Note
-  /// The length of a codec header depends only on the name of the codec. This
-  /// length can be computed at any time with
-  /// [`header_length`](CodecUtil::header_length).
-  ///
-  /// # Parameters
-  /// - `out`: The output stream to write to.
-  /// - `codec`: A string to identify this file. It should be simple ASCII and
-  ///   less than 128 characters in length.
-  /// - `version`: The version number.
+  /// 1. [`Self::CODEC_MAGIC`] as a big-endian 32-bit integer.
+  /// 2. The identifying `codec` string, prefixed by its byte length. The
+  ///    ASCII restriction makes the length fit in one byte.
+  /// 3. The format `version` as a big-endian 32-bit integer.
   ///
   /// # Errors
-  /// - [`LuceneErrorKind::Io`]: If there is an I/O error writing to the underlying medium.
-  /// - [`IllegalArgumentError`](crate::core::util::error::IllegalArgumentError): If the codec name is not simple ASCII or is
-  ///   more than 127 characters in length.
   ///
-  /// # See Also
-  /// - [`check_header`](CodecUtil::check_header)
-  /// - [`header_length`](CodecUtil::header_length)
+  /// A non-ASCII name or a name longer than 127 bytes is rejected before
+  /// writing. Errors from the underlying output are propagated.
   pub fn write_header<DO>(out: &mut DO, codec: &str, version: i32) -> Result<()>
   where
     DO: DataOutput,
@@ -90,42 +67,18 @@ impl CodecUtil {
     Ok(())
   }
 
-  /// Writes a codec header, which records both a string to identify the file
-  /// and a version number. This header can be parsed and validated with
-  /// [`check_header`](CodecUtil::check_header).
-  ///
-  /// # Format
-  /// `CodecHeader -> Magic, CodecName, Version`
-  ///
-  /// - **Magic**:   A `i32` (written using `write_int`). This identifies the
-  ///   start of the header. It is always [`CodecUtil::CODEC_MAGIC`].
-  ///
-  /// - **CodecName**:   A string (written using `write_string`). This is a
-  ///   string to identify this file.
-  ///
-  /// - **Version**:   A `i32` (written using `write_int`). Records the
-  ///   version of the file.
-  ///
-  /// # Note
-  /// The length of a codec header depends only on the name of the codec. This
-  /// length can be computed at any time with
-  /// [`header_length`](CodecUtil::header_length).
-  ///
-  /// # Parameters
-  /// - `out`: The output stream.
-  /// - `codec`: A string to identify this file. It should be simple ASCII and
-  ///   less than 128 characters in length.
-  /// - `version`: The version number.
+  /// Writes the index header validated by [`Self::check_index_header`].
+  /// The [codec header](Self::write_header) identifies the format and version.
+  /// It is followed by the 16-byte segment `id`, the length of `suffix` as one
+  /// unsigned byte and the ASCII suffix bytes. The suffix distinguishes files
+  /// that share the same segment identifier and codec.
   ///
   /// # Errors
-  /// - Returns an error if there is an I/O error writing to the underlying
-  ///   medium.
-  /// - Returns an error if the codec name is not simple ASCII or exceeds 127
-  ///   characters in length.
   ///
-  /// # See Also
-  /// - [`check_header`](CodecUtil::check_header)
-  /// - [`header_length`](CodecUtil::header_length)
+  /// The codec name must be ASCII and at most 127 bytes. The suffix must be
+  /// ASCII and at most 255 bytes. The suffix is checked after the codec header
+  /// and ID have been written, so a rejected suffix can leave partial output.
+  /// Errors from the underlying output are propagated.
   pub fn write_index_header<DO>(
     out: &mut DO,
     codec: &str,
@@ -148,29 +101,13 @@ impl CodecUtil {
     out.write_bytes_range(suffix_bytes, 0, suffix_bytes.len())?;
     Ok(())
   }
-  /// Computes the length of a codec header.
-  ///
-  /// # Parameters
-  /// - `codec`: The codec name.
-  ///
-  /// # Returns
-  /// The length of the entire codec header.
-  ///
-  /// # See Also
-  /// - [`write_header`](CodecUtil::write_header)
+  /// Returns the length in bytes of a [valid codec header](Self::write_header).
+  /// The magic and version take four bytes each and the name length takes one.
   pub fn header_length(codec: &str) -> usize {
     9 + codec.len()
   }
-  /// Computes the length of an index header.
-  ///
-  /// # Parameters
-  /// - `codec`: The codec name.
-  ///
-  /// # Returns
-  /// The length of the entire index header.
-  ///
-  /// # See Also
-  /// - [`write_index_header`](CodecUtil::write_index_header)
+  /// Returns the byte length of a valid [index header](Self::write_index_header)
+  /// for `codec` and `suffix`, including the segment ID and suffix length byte.
   pub fn index_header_length(codec: &str, suffix: &str) -> usize {
     Self::header_length(codec) + StringHelper::ID_LENGTH + 1 + suffix.len()
   }
@@ -181,12 +118,12 @@ impl CodecUtil {
   /// range (`min_version` to `max_version`).
   ///
   /// # Parameters
-  /// - `input`: The input stream, positioned at the point where the header
+  /// - `data_input` is the stream positioned where the header
   ///   was previously written. Typically, this is located at the beginning of
   ///   the file.
   /// - `codec`: The expected codec name.
   /// - `min_version`: The minimum supported version number.
-  /// - `Max_version`: The maximum supported version number.
+  /// - `max_version`: The maximum supported version number.
   ///
   /// # Returns
   /// The actual version found if a valid header is found that matches
@@ -275,14 +212,14 @@ impl CodecUtil {
   /// (`min_version` to `max_version`), index header ID, and suffix.
   ///
   /// # Parameters
-  /// - `input`: The input stream, positioned at the point where the header
+  /// - `data_input` is the stream positioned where the header
   ///   was previously written. Typically, this is located at the beginning of
   ///   the file.
   /// - `codec`: The expected codec name.
   /// - `min_version`: The minimum supported version number.
   /// - `max_version`: The maximum supported version number.
   /// - `expected_id`: The identifier expected in this file’s index header.
-  /// - `Expected_suffix`: The expected auxiliary suffix for this file.
+  /// - `expected_suffix`: The expected auxiliary suffix for this file.
   ///
   /// # Returns
   /// The actual version found, if a valid header is present that matches
@@ -327,10 +264,10 @@ impl CodecUtil {
   /// when building compound files.
   ///
   /// # Parameters
-  /// - `input`: The input stream, positioned at the point where the index
+  /// - `data_in` is the stream positioned where the index
   ///   header was previously written. Typically, this is located at the
   ///   beginning of the file.
-  /// - `output`: The output stream, where the header will be copied to.
+  /// - `data_out` receives the validated header.
   /// - `expected_id`: The expected segment ID.
   ///
   /// # Errors
@@ -352,7 +289,8 @@ impl CodecUtil {
     DO: DataOutput,
   {
     let length = data_in.length()?;
-    // Reject truncated files before attempting to read a header and footer.
+    // Reject files too short for even the smallest codec header and footer.
+    // The caller verifies the footer after copying the remaining body.
     if length < (Self::footer_length() + Self::header_length("")) {
       return Err(LuceneError::corrupt_index(format!(
         "compound sub-files must have a valid codec header and footer: file is too small ({} bytes): (resource={})",
@@ -494,29 +432,18 @@ impl CodecUtil {
     }
     Ok(())
   }
-  /// Writes a codec footer, which records both a checksum algorithm ID and a
-  /// checksum. This footer can be parsed and validated with
-  /// [`check_footer`](CodecUtil::check_footer).
+  /// Writes a 16-byte footer to `out` for validation by [`Self::check_footer`].
+  /// All three fields are big-endian.
   ///
-  /// # Format
-  /// `CodecFooter -> Magic, AlgorithmID, Checksum`
-  ///
-  /// - **Magic**:   A `i32` (written using `write_int`). This identifies the
-  ///   start of the footer.   It is always [`CodecUtil::FOOTER_MAGIC`].
-  ///
-  /// - **AlgorithmID**:   A `i32` (written using `write_int`). This indicates
-  ///   the checksum algorithm used.   Currently, this is always 0 for
-  ///   zlib-crc32.
-  ///
-  /// - **Checksum**:   A `u64` (written using `write_long`). The actual
-  ///   checksum value for all previous bytes in the stream,   including the
-  ///   bytes from Magic and AlgorithmID.
-  ///
-  /// # Parameters
-  /// - `out`: The output stream to write to.
+  /// 1. [`Self::FOOTER_MAGIC`] (32 bits).
+  /// 2. Checksum algorithm ID (32 bits), currently zero for CRC-32.
+  /// 3. The CRC-32 in the low half of a 64-bit integer. The checksum includes
+  ///    all preceding bytes, including the footer magic and algorithm ID.
   ///
   /// # Errors
-  /// - [`LuceneErrorKind::Io`]: If there is an I/O error writing to the underlying medium.
+  ///
+  /// Propagates output errors and reports an invalid checksum if any of the
+  /// upper 32 bits are set.
   pub fn write_footer<IO>(out: &mut IO) -> Result<()>
   where
     IO: IndexOutput,
@@ -538,16 +465,14 @@ impl CodecUtil {
     16
   }
 
-  /// Validates the codec footer previously written by
-  /// [`write_footer`](CodecUtil::write_footer).
-  ///
-  /// # Returns
-  /// The actual checksum value.
+  /// Validates the footer at the current position and returns the computed
+  /// checksum. Exactly [`Self::footer_length`] bytes must remain, and the
+  /// checksummed input must have processed the preceding file contents.
   ///
   /// # Errors
-  /// - [`LuceneErrorKind::Io`]: If the footer is invalid, the checksum does not match, or
-  ///   the input is not properly positioned before the footer at the end of
-  ///   the stream.
+  ///
+  /// A misplaced or malformed footer or a checksum mismatch is reported as
+  /// index corruption. Reading the footer can also fail with an I/O error.
   pub fn check_footer<II>(checksum_in: &mut II) -> Result<i64>
   where
     II: ChecksumIndexInput,
@@ -563,27 +488,22 @@ impl CodecUtil {
     Ok(actual_checksum)
   }
 
-  /// Validates the codec footer previously written by
-  /// [`write_footer`](CodecUtil::write_footer), optionally handling
-  /// an unexpected error that has already occurred.
+  /// Checks the footer while preserving information about a prior read
+  /// failure. With `None`, calls [`Self::check_footer`] and discards the
+  /// returned checksum. A supplied `prior_result` must contain an error
+  /// or a caught panic. A successful result is an invalid argument.
   ///
-  /// When a failed `prior_result` is provided, this method adds a suppressed
-  /// error indicating whether the checksum for the stream passes, fails, or
-  /// cannot be computed, then returns the original error or resumes the
-  /// original panic. Otherwise, it behaves like
-  /// [`check_footer`](CodecUtil::check_footer).
+  /// After a failure, consume any unread bytes up to the footer and verify it.
   ///
-  /// # Parameters
-  /// - `input`: The input stream to validate.
-  /// - `prior_result`: An optional caught result containing a previously
-  ///   occurred error or panic.
+  /// - A corruption error takes precedence and carries the earlier failure
+  ///   as a suppressed error. This includes an input already past the start
+  ///   of the footer.
+  /// - A matching checksum preserves the original failure. Attach a checksum
+  ///   diagnostic unless the original error reports an obsolete index format.
+  /// - An unexpected verification error or panic leaves the checksum status
+  ///   indeterminate. Preserve the original failure and record the diagnostic.
   ///
-  /// # Errors
-  /// - [`LuceneErrorKind::Io`]: If the footer is invalid, the checksum does not match, or
-  ///   the input is not properly positioned before the footer at the end of
-  ///   the stream.
-  /// - `prior_result`: If a prior failure is provided, it is propagated after
-  ///   adding supplemental information unless footer corruption replaces it.
+  /// Preserving a failure returns the error or resumes the caught panic.
   pub fn check_footer_with_error<T, II>(
     checksum_in: &mut II,
     prior_result: Option<CaughtResult<T>>,
@@ -601,10 +521,8 @@ impl CodecUtil {
     }
 
     let footer_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-      // If we have evidence of corruption, then we return the corruption as
-      // the main error and the prior error gets suppressed.
-      // Otherwise, we return the prior error with a suppressed
-      // error that notifies the user that checksums matched.
+      // Keep the footer check separate from the original failure so the
+      // result below can distinguish corruption from an inconclusive check.
       let remaining = checksum_in
         .length()?
         .checked_sub(checksum_in.get_file_pointer()?)
@@ -612,18 +530,17 @@ impl CodecUtil {
           "checksum status indeterminate: file pointer exceeds file length; please run checkindex for more details: {checksum_in}"
         )))?;
       if remaining < Self::footer_length() {
-        // corruption caused us to read into the checksum footer already: we
-        // can't proceed
+        // Too few bytes remain to validate the footer from this position.
         Err(LuceneError::corrupt_index(format!(
           "checksum status indeterminate: remaining={remaining}; please run checkindex for more details: {checksum_in}"
         )))
       } else {
-        // otherwise, skip any unread bytes.
+        // Include the unread part of the body in the running checksum.
         DataInput::skip_bytes(
           checksum_in,
           (remaining - Self::footer_length()).try_convert()?,
         )?;
-        // now check the footer
+        // The input is now positioned at the footer magic.
         let checksum = Self::check_footer(checksum_in)?;
         if !matches!(
           prior_result
@@ -674,14 +591,15 @@ impl CodecUtil {
     }
   }
 
-  /// Returns (but does not validate) the checksum previously written by
-  /// [`check_footer`](CodecUtil::check_footer).
-  ///
-  /// # Returns
-  /// The actual checksum value.
+  /// Seeks to the footer written by [`Self::write_footer`] and returns the
+  /// stored CRC-32. Checks the footer structure and checksum width without
+  /// recomputing the checksum over the file. For full verification use
+  /// [`Self::checksum_entire_file`].
   ///
   /// # Errors
-  /// - [`LuceneErrorKind::Io`]: If the footer is invalid.
+  ///
+  /// Reports index corruption for a truncated or malformed footer and
+  /// propagates errors from the underlying input.
   pub fn retrieve_checksum<II>(input: &mut II) -> Result<i64>
   where
     II: IndexInput,
@@ -700,14 +618,15 @@ impl CodecUtil {
     Self::read_crc(input)
   }
 
-  /// Returns (but does not validate) the checksum previously written by
-  /// [`check_footer`](CodecUtil::check_footer).
-  ///
-  /// # Returns
-  /// The actual checksum value.
+  /// Checks the exact file length before calling [`Self::retrieve_checksum`].
+  /// The expected length includes the footer. This operation validates the
+  /// footer structure without recomputing the file checksum.
   ///
   /// # Errors
-  /// - [`LuceneErrorKind::Io`]: If the footer is invalid.
+  ///
+  /// An expected length shorter than the footer is an invalid argument.
+  /// A shorter or longer file indicates corruption. Errors reading the
+  /// length or footer are propagated.
   pub(crate) fn retrieve_checksum_with_expected<II>(
     input: &mut II,
     expected_length: usize,

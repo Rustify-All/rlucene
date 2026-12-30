@@ -25,18 +25,14 @@ use crate::core::index::doc_values_type::DocValuesType;
 pub enum DocValuesSkipIndexType {
   /// No skip index should be created.
   None,
-  /// Record range of values. Suitable for:
-  /// - [`Numeric`](crate::core::index::doc_values::Numeric)
-  /// - [`SortedNumeric`](crate::core::index::doc_values::SortedNumeric)
-  /// - [`Sorted`](crate::core::index::doc_values::Sorted)
-  /// - [`SortedSet`](crate::core::index::doc_values::SortedSet)
-  ///
-  /// Records min/max values per range of doc IDs.
+  /// Records bounds for intervals of document IDs. Numeric and sorted numeric
+  /// fields use numeric values. Sorted and sorted set fields use term ordinals.
+  /// Binary fields do not support this skip index.
   Range,
 }
 
 impl DocValuesSkipIndexType {
-  /// Checks compatibility with a specific doc values type
+  /// Returns whether this skip index can be used with the given doc values type.
   pub fn is_compatible_with(&self, dv_type: DocValuesType) -> bool {
     match self {
       Self::None => true,
@@ -50,7 +46,7 @@ impl DocValuesSkipIndexType {
     }
   }
 }
-/// Use Default for padding
+/// Default and padding entries have no skip index.
 impl Default for DocValuesSkipIndexType {
   fn default() -> Self {
     Self::None

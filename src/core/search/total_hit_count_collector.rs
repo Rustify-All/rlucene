@@ -35,8 +35,10 @@ use std::sync::{Arc, OnceLock};
 
 pub(crate) type EarlyTerminatedMap = HashMap<Identity, Arc<OnceLock<bool>>>;
 
-/// Just counts the total number of hits. This is the collector behind [`IndexSearcher::count`](crate::core::search::index_searcher::IndexSearcher::count).
-/// When the [`Weight`] implements [`Weight::count`], this collector will skip collecting segments.
+/// Counts hits without scoring. [`IndexSearcher::count`](crate::core::search::index_searcher::IndexSearcher::count)
+/// can use this collector. A [`Weight::count`] result other than `-1` accounts
+/// for an entire leaf, so that leaf needs no per-document collection. If no
+/// count is available, collect the matching documents instead.
 pub struct TotalHitCountCollector {
   pub(crate) total_hit: i32,
   early_terminated_map: Option<Arc<Mutex<EarlyTerminatedMap>>>,
@@ -126,8 +128,8 @@ impl Collector for TotalHitCountCollector {
       };
 
       if first {
-        // The first thread for a given leaf gets to decide what the next threads targeting the
-        // same leaf do.
+        // Only the first partition to register this leaf tries to count it as a
+        // whole. Publish the decision through the shared OnceLock.
         if self
           .try_count(context, weight, searcher)
           .inspect_err(|error| {
@@ -144,11 +146,12 @@ impl Collector for TotalHitCountCollector {
       }
 
       if *early_terminated.wait() {
-        // The first partition of the same leaf early terminated, do the same for subsequent ones.
+        // The first partition signaled early termination. Skip this partition too.
         return Err(LuceneError::collection_terminated(""));
       }
 
-      // The first partition of the same leaf computed hit counts, do the same for subsequent ones.
+      // Each partition must count its own matches. A second whole-leaf count
+      // could include documents already counted by another partition.
       return Ok(self.create_leaf_collector());
     }
 

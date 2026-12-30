@@ -34,11 +34,13 @@ use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::sloppy_math::SloppyMath;
 
-/// Compares documents by distance from an origin point
+/// Compares the minimum haversine sort key across each document's
+/// points. Missing values sort last.
 ///
-/// When the least competitive item on the priority queue changes (`set_bottom`), we recompute a
-/// bounding box representing competitive distance to the top-N. Then in `compare_bottom`, we can
-/// quickly reject hits based on bounding box alone without computing distance for every element.
+/// `set_bottom` updates the threshold on every call and periodically
+/// tightens the bounding box. As the threshold decreases, an older box
+/// can admit extra points. `compare_bottom` still checks their distances
+/// against the current threshold.
 pub struct LatLonPointDistanceComparator {
   field: String,
   latitude: f64,
@@ -48,18 +50,16 @@ pub struct LatLonPointDistanceComparator {
   bottom: f64,
   top_value: f64,
 
-  // current bounding box(es) for the bottom distance on the PQ.
-  // these are pre-encoded with LatLonPoint's encoding and
-  // used to exclude uncompetitive hits faster.
+  // Encoded latitude and longitude limits from the most recent box update.
   min_lon: i32,
   max_lon: i32,
   min_lat: i32,
   max_lat: i32,
 
-  // second set of longitude ranges to check (for cross-dateline case)
+  // Start of the eastern interval when the box crosses the dateline.
   min_lon2: i32,
 
-  // the number of times set_bottom has been called (adversary protection)
+  // Count threshold updates to limit the cost of rebuilding the box.
   set_bottom_counter: i32,
 
   current_values: smallvec::SmallVec<i64, 4>,
@@ -262,8 +262,8 @@ where
         LatLonPointDistanceComparator::haversin2(comparator.bottom),
       )?;
 
-      // pre-encode our box to our integer encoding, so we don't have to decode
-      // to `f64` values for uncompetitive hits. This has some cost!
+      // Encode the bounds once so points outside the box can be rejected
+      // without decoding their coordinates.
       comparator.min_lat = GeoEncodingUtils::encode_latitude(box_.min_lat)?;
       comparator.max_lat = GeoEncodingUtils::encode_latitude(box_.max_lat)?;
       if box_.crosses_dateline() {
@@ -275,7 +275,8 @@ where
       } else {
         comparator.min_lon = GeoEncodingUtils::encode_longitude(box_.min_lon)?;
         comparator.max_lon = GeoEncodingUtils::encode_longitude(box_.max_lon)?;
-        // Disable the second interval when the box does not cross the dateline.
+        // Only the largest encoded longitude can pass the second test
+        // with this sentinel. Its distance is still checked below.
         comparator.min_lon2 = i32::MAX;
       }
     }
@@ -301,7 +302,7 @@ where
     for i in 0..num_values {
       let encoded = comparator.current_values[i];
 
-      // test bounding box
+      // Check the packed coordinates against the cached bounds.
       let latitude_bits = (encoded >> 32) as i32;
       if latitude_bits < comparator.min_lat || latitude_bits > comparator.max_lat {
         continue;
@@ -329,7 +330,7 @@ where
         .to_int(),
       );
 
-      // once we compete in the PQ, no need to continue.
+      // One strictly closer point is enough. A tie may still be improved.
       if cmp > 0 {
         return Ok(cmp);
       }

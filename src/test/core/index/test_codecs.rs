@@ -84,8 +84,8 @@ static SEGMENT: &str = "0";
 static FIELD_NAMES: [&str; 4] = ["one", "two", "three", "four"];
 const NUM_TEST_THREADS: usize = 3;
 const NUM_FIELDS: usize = 4;
-const NUM_TERMS_RAND: usize = 50; // must be > 16 to test skipping
-const DOC_FREQ_RAND: usize = 500; // must be > 16 to test skipping
+const NUM_TERMS_RAND: usize = 50; // Allow more than 16 terms to exercise skipping.
+const DOC_FREQ_RAND: usize = 500; // Allow postings lists longer than 16 documents.
 const TERM_DOC_FREQ_RAND: usize = 20;
 #[test]
 fn test_fixed_postings() -> Result<()> {

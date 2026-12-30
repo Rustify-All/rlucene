@@ -23,7 +23,9 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attribu
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Sets each token's payload to `pos: XXXX`, counting tokens from zero.
+/// Encodes the zero-based token count as payload bytes (`pos: 0`, `pos: 1`,
+/// and so on). Each token advances the counter once, regardless of its
+/// position increment. Resetting the stream restarts the count.
 pub struct SimplePayloadFilter<TS> {
   pos: i32,
   token_filter_base: TokenFilterBase<TS>,

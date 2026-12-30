@@ -22,14 +22,8 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
-/// Represents a point on the x/y plane. You can construct the point directly
-/// with `f32` coordinates.
-///
-/// NOTES:
-///
-/// 1. x/y values must be finite.
-/// 2. For more advanced spatial indexing and query operations see the
-///    `spatial-extras` module.
+/// A point with finite `f32` coordinates on a Cartesian plane. For additional
+/// spatial operations, see Lucene's Java `spatial-extras` module.
 #[derive(Clone, Copy, Debug)]
 pub struct XYPoint {
   /// x coordinate
@@ -40,7 +34,7 @@ pub struct XYPoint {
 }
 
 impl XYPoint {
-  /// Creates a new Point from the supplied x/y.
+  /// Creates a point, returning an error for a nonfinite coordinate.
   pub fn new(x: f32, y: f32) -> Result<Self> {
     Ok(Self {
       x: XYEncodingUtils::check_val(x)?,
@@ -48,12 +42,12 @@ impl XYPoint {
     })
   }
 
-  /// Returns x value at given index
+  /// Returns the point's x coordinate.
   pub fn get_x(&self) -> f32 {
     self.x
   }
 
-  /// Returns y value at given index
+  /// Returns the point's y coordinate.
   pub fn get_y(&self) -> f32 {
     self.y
   }

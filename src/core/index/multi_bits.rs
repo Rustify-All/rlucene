@@ -24,10 +24,8 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::{HasIdentity, TryIntoInt};
 use std::fmt::{Display, Formatter};
 
-/// Concatenates multiple [`Bits`] together on every lookup.
-///
-/// **NOTE:** This is very costly, as every lookup must perform a binary search
-/// to locate the correct sub-reader.
+/// Presents a sequence of optional [`Bits`] as one logical mask. Each lookup
+/// binary-searches the document bases and uses the default value for a missing mask.
 pub struct MultiBits<B> {
   subs: Box<[Option<B>]>,
   // One start per sub-reader followed by a sentinel equal to max_doc.
@@ -189,12 +187,9 @@ where
     write!(f, " end={}", self.starts[self.subs.len()])
   }
 }
-/// Returns a single [`Bits`] instance for this reader, merging live documents on the fly.
-/// This method will return `None` if the reader has no deletions.
-///
-/// **NOTE:** this is a very slow way to access live docs.
-/// For example, each [`Bits`] access will require a binary search.
-/// It's better to get the sub-readers and iterate through them yourself.
+/// Returns `None` if the reader has no deletions. For a single leaf, use its live
+/// mask directly. For multiple leaves, each lookup locates the leaf by binary
+/// search and checks its local mask. Iterate leaf by leaf to avoid repeated searches.
 pub fn get_live_docs<IR>(reader: IR) -> Result<Option<BitsType<IR>>>
 where
   IR: IndexReader,
@@ -222,7 +217,7 @@ where
   let mut starts: Vec<usize> = Vec::with_capacity(size + 1);
 
   for ctx in leaves {
-    // record all live-docs mask, even if they are None
+    // Keep one slot per leaf. The default of true treats a missing mask as all live.
     live_docs.push(ctx.reader().get_live_docs()?);
     starts.push(ctx.doc_base);
   }

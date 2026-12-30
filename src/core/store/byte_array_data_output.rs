@@ -19,14 +19,15 @@ use crate::core::util::access::ByteSourceMut;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::Result;
 
-/// [`DataOutput`] backed by a byte array.
+/// A [`DataOutput`] over a fixed mutable byte slice. The position is absolute
+/// within the backing storage, including any offset passed to [`Self::with_range`].
 ///
 /// # Warning
-/// This struct omits most low-level checks, so be sure to test thoroughly with
-/// assertions enabled.
+/// Debug assertions check the selected range. With those checks disabled, a
+/// write can pass the logical limit while still fitting in the backing slice.
+/// Indexing outside the backing slice panics.
 ///
-/// # Note
-/// This is an experimental API.
+/// This API is experimental.
 #[derive(Default)]
 pub struct ByteArrayDataOutput<B> {
   pub bytes: B,

@@ -27,8 +27,9 @@ use crate::queries::function::value_source::{ValueSource, ValueSourceEnum};
 use crate::queries::function::value_source_scorer::ValueSourceScorer;
 use std::fmt::{self, Display};
 
-/// Returns the first available value for a document. A final ConstValueSource
-/// supplies a default when none of the preceding fields have a value.
+/// Returns the first available value for a document. The last source
+/// serves as the fallback without an existence check. Use a constant
+/// there to supply a default when every preceding value is missing.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct DefFunction {
   sources: Vec<ValueSourceEnum>,

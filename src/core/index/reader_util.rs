@@ -24,19 +24,19 @@ use crate::core::index::leaf_reader_context::{LeafReaderContext, TopParentMeta};
 /// This API is intended for internal use.
 pub struct ReaderUtil;
 impl ReaderUtil {
-  /// Walks up the reader tree and returns the given context's top
-  /// level reader context, or in other words the reader tree's root
-  /// context.
+  /// Borrows the top-level metadata recorded in this leaf context. No traversal
+  /// or reconstruction of the reader tree is required.
   pub fn get_top_level_context<LR>(leaf_reader: &LeafReaderContext<LR>) -> &TopParentMeta
   where
     LR: LeafReader,
   {
     leaf_reader.top_parent()
   }
-  /// Returns index of the searcher/reader for document n in the array used to construct this searcher/reader.
+  /// Returns the last index whose document base is at most `n`, or `-1` if none
+  /// qualifies. A trailing `max_doc` sentinel can be selected for an out-of-range ID.
   pub fn sub_index(n: usize, doc_starts: &[usize]) -> i32 {
     debug_assert!(doc_starts.len() <= i32::MAX as usize);
-    // find searcher/reader for doc n:
+    // Search all supplied bases, including any sentinel.
     let size = doc_starts.len() as i32;
     let mut lo: i32 = 0; // search starts array
     let mut hi: i32 = size - 1; // On a miss, hi ends at the last start below n.
@@ -49,22 +49,23 @@ impl ReaderUtil {
       } else if n > mid_value {
         lo = mid + 1;
       } else {
-        // found a match
+        // Several adjacent readers may have the same base when some are empty.
         let mut mid = mid;
         while (mid + 1) < size && doc_starts[(mid + 1) as usize] == mid_value {
-          mid += 1; // scan to last match
+          mid += 1; // Skip earlier empty ranges.
         }
         return mid;
       }
     }
     hi
   }
-  /// Returns index of the searcher/reader for document n in the array used to construct this searcher/reader.
+  /// Finds the last leaf whose document base is at most `n`. Returns zero for an
+  /// empty slice or a target below the first base. The caller must validate the ID.
   pub fn sub_index_with_leaves<LR>(n: i32, leaves: &[LeafReaderContext<LR>]) -> usize
   where
     LR: LeafReader,
   {
-    // find searcher/reader for doc n:
+    // Search the flattened leaves by absolute document base.
     let size = leaves.len() as i32;
     let mut lo: i32 = 0; // Search the leaf document bases.
     let mut hi: i32 = size - 1; // On a miss, use the preceding leaf or zero.

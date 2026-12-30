@@ -54,6 +54,8 @@ use std::mem;
 use std::sync::Arc;
 
 /// Reads vectors from the index segments.
+///
+/// This experimental API may change in future versions.
 pub struct Lucene99FlatVectorsReader<I, F> {
   field_infos: Arc<FieldInfos>,
   fields: HashMap<i32, Box<FieldEntry>>,
@@ -76,7 +78,7 @@ where
     let mut fields = HashMap::new();
     let version_meta = Self::read_metadata(state, segment_info, &mut fields)?;
 
-    // Scoring may look up arbitrary vector ordinals.
+    // An HNSW search can request vector ordinals in any order.
     let context = &state.context.with_read_advice_self(ReadAdvice::Random)?;
     let vector_index = Self::open_data_input(
       state,

@@ -134,8 +134,8 @@ impl PointInSetIncludingScoreQuery {
               "unexpected duplicated value: {current}"
             )));
           } else if cmp.is_ge() {
-            // Formatting the previous BytesRefBuilder calls its unsupported hashCode()
-            // before the out-of-order IllegalArgumentException can be constructed.
+            // In Lucene, formatting the previous builder fails before the
+            // out-of-order error is constructed. Preserve that error here.
             return Err(LuceneError::unsupported_operation(""));
           }
           previous

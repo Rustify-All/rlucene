@@ -45,25 +45,21 @@ use crate::test_framework::core::search::multi_term::DumbPrefixQuery;
 use crate::test_framework::core::search::multi_term::DumbRegexpQuery;
 use std::fmt::Debug;
 use std::sync::Arc;
-/// A query that matches documents containing any of a selected set of terms.
+/// Matches documents containing any term selected by [`Self::get_terms_enum`].
+/// For example, [`FilteredTermsEnum`](crate::core::index::filtered_terms_enum::FilteredTermsEnum)
+/// can filter a field’s dictionary.
 ///
-/// Implement [`MultiTermQuery::get_terms_enum`] to enumerate the matching terms,
-/// for example with a [`FilteredTermsEnum`](crate::core::index::filtered_terms_enum::FilteredTermsEnum).
-///
-/// **NOTE**: if [`RewriteMethod`] is either [`CONSTANT_SCORE_BOOLEAN_REWRITE`] or
-/// [`SCORING_BOOLEAN_REWRITE`], you may encounter a
+/// [`CONSTANT_SCORE_BOOLEAN_REWRITE`] and [`SCORING_BOOLEAN_REWRITE`] can return
 /// [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses)
-/// error during searching, which happens when the number of terms to be searched exceeds
-/// [`index_searcher::get_max_clause_count`]. Setting [`RewriteMethod`]
-/// to [`ConstantScoreBlendedRewrite`] or [`ConstantScoreRewrite`] prevents this.
+/// when expansion exceeds [`index_searcher::get_max_clause_count`].
+/// [`ConstantScoreBlendedRewrite`] and [`ConstantScoreRewrite`] bound the Boolean
+/// expansion and avoid scoring each term. The classic
+/// [`QueryParser`](crate::queryparser::classic::query_parser::QueryParser) uses
+/// the blended constant-score method by default.
 ///
-/// The recommended rewrite method is [`ConstantScoreBlendedRewrite`]: it doesn't
-/// spend CPU computing unhelpful scores, and is the most performant rewrite method given the query.
-/// If you need scoring, as for [`FuzzyQuery`], [`TopTermsScoringBooleanQueryRewrite`]
-/// uses a priority queue to collect only competitive terms within the clause limit.
-///
-/// The classic [`QueryParser`](crate::queryparser::classic::query_parser::QueryParser) uses
-/// [`ConstantScoreBlendedRewrite`] by default.
+/// For scoring, [`TopTermsScoringBooleanQueryRewrite`] selects competitive terms
+/// within the clause limit. [`FuzzyQuery`] defaults to
+/// [`TopTermsBlendedFreqScoringRewrite`], which also blends their statistics.
 pub trait MultiTermQuery: QueryBase + Clone {
   /// Returns the field name for this query
   fn get_field(&self) -> &str;
@@ -109,18 +105,15 @@ pub trait RewriteMethod {
     query.get_terms_enum(terms)
   }
 }
-/// A rewrite method where documents are assigned a constant score equal to the query's boost.
-/// Maintains a boolean query-like implementation over the most costly terms while pre-processing
-/// the less costly terms into a filter bitset. Enforces an upper-limit on the number of terms
-/// allowed in the boolean query-like implementation.
+/// Scores each matching document with the query boost. Small expansions can
+/// use a constant-score Boolean query. For larger expansions, retain a bounded
+/// number of costly postings iterators and combine the rest into a document set.
+/// This preserves opportunities to skip on costly postings without creating a
+/// Boolean clause for every term or exceeding the clause limit for this expansion.
 ///
-/// This method aims to balance the benefits of both [`ConstantScoreRewrite`] and
-/// [`ConstantScoreRewrite`] by enabling skipping and early termination over costly terms
-/// while limiting the overhead of a BooleanQuery with many terms. It also ensures you cannot hit
-/// [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses).
-/// For some use-cases with all low
-/// cost terms, [`ConstantScoreRewrite`] may be more performant. While for some use-cases
-/// with all high cost terms, `ConstantScoreBooleanRewrite` may be better.
+/// [`ConstantScoreRewrite`] can be cheaper for many short lists. If the expansion
+/// fits the clause limit and all lists are costly, [`CONSTANT_SCORE_BOOLEAN_REWRITE`]
+/// may be preferable.
 #[derive(Default, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ConstantScoreBlendedRewrite;
 impl RewriteMethod for ConstantScoreBlendedRewrite {
@@ -138,12 +131,10 @@ impl RewriteMethod for ConstantScoreBlendedRewrite {
     Ok(MultiTermQueryConstantScoreBlendedWrapper::new(query.clone()).into())
   }
 }
-/// Visits matching terms in sequence and marks the documents containing each
-/// term. Every matching document receives a constant score equal to the query's boost.
-///
-/// This method is faster than the BooleanQuery rewrite methods when the number of matched terms
-/// or matched documents is non-trivial. Also, it will never return
-/// [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses).
+/// Scores every matching document with the query boost. Small expansions can
+/// use a Boolean query. On larger expansions, accumulate the union of matching
+/// document IDs per leaf instead of adding a clause per term. This bounds the
+/// Boolean expansion and can reduce work when many terms or documents match.
 #[derive(Default, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ConstantScoreRewrite;
 impl RewriteMethod for ConstantScoreRewrite {
@@ -216,14 +207,12 @@ impl RewriteMethod for RewriteMethodEnum {
     }
   }
 }
-/// A rewrite method that first translates each term into [`Occur::Should`] clause
-/// in a [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery), and keeps the scores as computed by the query. Note that typically such
-/// scores are meaningless to the user, and require non-trivial CPU to compute, so it's almost
-/// always better to use [`ConstantScoreRewrite`] instead.
-///
-/// **NOTE**: This rewrite method will return
+/// Expands terms into scoring [`Occur::Should`] clauses. Computing individual
+/// term scores can be expensive when only membership matters. In that case
+/// consider [`ConstantScoreRewrite`]. Expansion beyond
+/// [`index_searcher::get_max_clause_count`] returns a
 /// [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses)
-/// if the number of terms exceeds [`index_searcher::get_max_clause_count`].
+/// error.
 pub const SCORING_BOOLEAN_REWRITE: ScoringBooleanRewrite = ScoringBooleanRewrite;
 /// Like [`SCORING_BOOLEAN_REWRITE`] except scores are not computed. Instead, each matching
 /// document receives a constant score equal to the query's boost.
@@ -265,11 +254,8 @@ macro_rules! dispatch_multi_term_query {
   }};
 }
 
-/// A rewrite method that first translates each term into [`Occur::Should`] clause
-/// in a [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery), and keeps the scores as computed by the query.
-///
-/// This rewrite method only uses the top scoring terms so it will not overflow the boolean max
-/// clause count.
+/// Selects the highest-boost terms up to the clause limit, then adds them as
+/// scoring [`Occur::Should`] clauses of a [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopTermsScoringBooleanQueryRewrite {
   size: usize,
@@ -335,13 +321,9 @@ impl TopTermsRewrite for TopTermsScoringBooleanQueryRewrite {
     index_searcher::get_max_clause_count()
   }
 }
-/// A rewrite method that first translates each term into [`Occur::Should`] clause
-/// in a [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery), but adjusts the frequencies used for scoring to be blended across the
-/// terms, otherwise the rarest term typically ranks highest (often not useful eg in the set of
-/// expanded terms in a [`FuzzyQuery`]).
-///
-/// This rewrite method only uses the top scoring terms so it will not overflow the boolean max
-/// clause count.
+/// Selects terms by boost within the clause limit and blends their statistics
+/// before rewriting to [`Occur::Should`] clauses. This limits the advantage of
+/// rare alternatives, which is useful for expansions such as [`FuzzyQuery`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TopTermsBlendedFreqScoringRewrite {
   size: usize,

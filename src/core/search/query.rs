@@ -319,7 +319,8 @@ pub trait QueryBase: Debug + HasIdentity + Accountable {
     Ok(None)
   }
 
-  /// Visits the query tree recursively, passing the visitor to each child.
+  /// Reports this query to the visitor. Compound queries can obtain subvisitors
+  /// for their children, while leaves report terms, an automaton or the leaf itself.
   fn visit<QV>(&self, visitor: &mut QV) -> Result<()>
   where
     QV: QueryVisitor;
@@ -532,7 +533,7 @@ define_queries! {
   }
 }
 
-// for padding
+// Use the dummy variant as a placeholder for an unfilled query slot.
 impl Default for Query {
   fn default() -> Self {
     Query::Dummy(DummyQuery::default())
@@ -754,6 +755,8 @@ impl QueryBase for Query {
 /// the same `Arc` compare equal even when the query is expensive to compare.
 #[derive(Clone, Debug)]
 pub struct IdentityQuery {
+  /// Retains the allocation whose address supplies both equality and
+  /// hashing for this key.
   pub(crate) query: Arc<Query>,
 }
 impl IdentityQuery {

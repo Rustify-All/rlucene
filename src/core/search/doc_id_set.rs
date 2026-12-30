@@ -25,32 +25,22 @@ use crate::core::util::error::lucene_error::Result;
 /// to access the set.
 pub trait DocIdSet: Accountable {
   type DocIdSetIterator: DocIdSetIterator;
+  /// Returns an iterator over the document IDs in this set.
   fn iterator(&self) -> Result<Self::DocIdSetIterator>;
 
-  /// Optionally provides a [`Bits`] view for random access to matching
-  /// documents.
-  ///
-  /// # Returns
-  /// * `None` if this [`DocIdSet`] does not support random access.
-  ///
-  /// Note that, unlike [`iterator`](DocIdSet::iterator), a return value of
-  /// `None` **does not** imply that no documents match the filter!
-  ///
-  /// The default implementation does not provide random access, so you only
-  /// need to implement this method if your [`DocIdSet`] can guarantee
-  /// random access to every document ID in `O(1)` time without external
-  /// disk access because the [`Bits`] trait cannot return an I/O error.
-  /// This is generally true for bit sets like
-  /// [`FixedBitSet`](crate::core::util::fixed_bit_set::FixedBitSet),
-  /// which return themselves if used as a [`DocIdSet`].
+  /// A cloneable random-access view of this set.
   type Bits: Bits + Clone;
   // TODO: Distinguish iteration cost from lookup cost so expensive checks such as distance
   // filters can run after cheaper clauses match.
+  /// Provides random access to the matching documents when available.
+  /// `None` means the caller must use [`Self::iterator`]. It says nothing
+  /// about whether the set is empty. Implementations should provide this
+  /// view only for constant-time lookups that require no external I/O.
   fn bits(&self) -> Option<Self::Bits>;
 
-  /// Some implementations require calling the finish method before invoking iterator.
-  /// # See
+  /// Finalizes the set before iteration. The default does nothing, but
   /// [`DocsWithFieldSet`](crate::core::index::docs_with_field_set::DocsWithFieldSet)
+  /// requires this call before [`Self::iterator`].
   fn finish(&mut self) {}
 }
 

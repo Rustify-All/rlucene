@@ -55,10 +55,11 @@ pub struct GlobalOrdinalsQuery {
   // the target field or something more specific.
   to_query: Box<Query>,
 
-  // Just for hashCode and equals.
+  // The source query identifies the collected ordinals for equality and hashing.
   from_query: Box<Query>,
-  // Keep only the context ID so the query does not retain index readers.
+  // Reject a different reader in create_weight without retaining the original reader.
   index_reader_context_id: Identity,
+  // Cache the memory estimate computed when the query is built.
   ram_bytes_used: i64,
   id: Identity,
 }
@@ -334,7 +335,7 @@ impl<const EMPTY: bool> GlobalOrdinalMatcher for OrdinalMapScorer<EMPTY> {
   }
 
   fn match_cost(&self) -> f32 {
-    100.0 // TODO: use cost of values.getOrd() and foundOrds.get()
+    100.0 // TODO: Estimate ordinal lookup, global mapping and the bit test.
   }
 }
 
@@ -353,6 +354,6 @@ impl<const EMPTY: bool> GlobalOrdinalMatcher for SegmentOrdinalScorer<EMPTY> {
   }
 
   fn match_cost(&self) -> f32 {
-    100.0 // TODO: use cost of values.getOrd() and foundOrds.get()
+    100.0 // TODO: Estimate local ordinal lookup and the bit test.
   }
 }

@@ -30,56 +30,34 @@ use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{IOUtils, StringHelper, Version};
 
-/// Lucene 9.9 Segment info format.
+/// Lucene 9.9 segment information stored in a `.si` file.
 ///
-/// # Files
+/// The following entries appear in order.
 ///
-/// - `.si`: Header, SegVersion, SegSize, IsCompoundFile, Diagnostics, Files,
-///   Attributes, IndexSort, Footer
+/// 1. The index header written by [`CodecUtil::write_index_header`].
+/// 2. The Lucene version that created the segment, as three
+///    [`i32`](DataOutput::write_int) values for major, minor and bug fix.
+///    A presence byte follows. If it is `1`, a second triple records the
+///    minimum Lucene version that contributed documents. A `0` omits it.
+/// 3. The segment's maximum document count, including deleted documents,
+///    as an `i32`.
+/// 4. Two [single-byte flags](DataOutput::write_byte), each `1` for yes
+///    and `-1` for no. The first records use of a compound file. The second
+///    records document blocks, whose members have consecutive document IDs.
+/// 5. The [diagnostics map](DataOutput::write_map_of_strings) recorded by
+///    [`IndexWriter`](crate::core::index::index_writer::IndexWriter) for
+///    debugging. It includes the Lucene version, operating system and why
+///    the segment was created, such as a flush, merge or import.
+/// 6. The [set of file names](DataOutput::write_set_of_strings) referenced
+///    by this segment, followed by the segment attributes as a string map.
+/// 7. The number of index sort fields as a [`vint`](DataOutput::write_vint),
+///    zero for an unsorted segment. Each field starts with the sort
+///    provider's [name](DataOutput::write_string), followed by the
+///    provider-specific data read by [`SortFieldProvider::read_sort_field`].
+/// 8. The checksum footer written by [`CodecUtil::write_footer`].
 ///
-/// # Data Types
-///
-/// - **Header** -->
-///   [`CodecUtil::write_index_header`](CodecUtil::write_index_header)
-/// - **SegSize** --> [`DataOutput::write_int`] (Int32)
-/// - **SegVersion** --> [`DataOutput::write_string`] (String)
-/// - **SegMinVersion** --> [`DataOutput::write_string`] (String)
-/// - **Files** --> [`DataOutput::write_set_of_strings`] (`HashSet<String>`)
-/// - **Diagnostics**, **Attributes** --> [`DataOutput::write_map_of_strings`]
-///   (Map<String, String>)
-/// - **IsCompoundFile** --> [`DataOutput::write_byte`] (Int8)
-/// - **HasBlocks** --> [`DataOutput::write_byte`] (Int8)
-/// - **IndexSort** --> [`DataOutput::write_vint`] (Int32) count, followed by
-///   `count` SortField
-/// - **SortField** --> [`DataOutput::write_string`] (String) sort struct,
-///   followed by a per-sort byte stream (see
-///   [`SortFieldProvider::read_sort_field`])
-/// - **Footer** --> [`CodecUtil::write_footer`](CodecUtil::write_footer)
-///
-/// # Field Descriptions
-///
-/// - **SegVersion**: The code version that created the segment.
-/// - **SegMinVersion**: The minimum code version that contributed documents to
-///   the segment.
-/// - **SegSize**: The number of documents contained in the segment index.
-/// - **IsCompoundFile**: Records whether the segment is written as a compound
-///   file or not. If this is `-1`, the segment is not a compound file. If it is
-///   `1`, the segment is a compound file.
-/// - **HasBlocks**: Records whether the segment contains documents written as a
-///   block and guarantees consecutive document IDs for all documents in the
-///   block.
-/// - **Diagnostics Map**: Privately written by
-///   [`IndexWriter`](crate::core::index::index_writer::IndexWriter), as debugging
-///   aid, for each segment it creates. It includes metadata like the current
-///   Lucene version, OS,  why the segment was created (merge,
-///   flush, addIndexes), etc.
-/// - **Files**: A list of files referred to by this segment.
-///
-/// # See Also
-/// - [`SegmentInfos`](crate::core::index::segment_infos::SegmentInfos)
-///
-/// # Lucene Experimental
-/// This API is experimental and may change in future versions.
+/// See [`SegmentInfos`](crate::core::index::segment_infos::SegmentInfos).
+/// This experimental API may change in future versions.
 pub struct Lucene99SegmentInfoFormat;
 
 /// File extension for serialized `SegmentInfo` data.
@@ -311,7 +289,8 @@ impl SegmentInfoFormat for Lucene99SegmentInfoFormat {
     let file_name = IndexFileNames::segment_file_name(&si.name, "", SI_EXTENSION);
     let mut output = dir.create_output(&file_name, io_context)?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-      // Register the file only after creation succeeded.
+      // Register the file only after creation succeeds. Otherwise the
+      // file deleter could see a reference to a file that was never created.
       si.add_file(file_name)?;
       CodecUtil::write_index_header(
         &mut output,

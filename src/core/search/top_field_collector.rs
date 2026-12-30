@@ -62,16 +62,17 @@ use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 use std::vec;
 
-/// A [`Collector`] that sorts by [`SortField`] using [`FieldComparator`]s.
-///
-/// See [`TopFieldCollectorManager`](crate::core::search::top_field_collector_manager::TopFieldCollectorManager) for creating a
-/// [`TopFieldCollectorManager`](crate::core::search::top_field_collector_manager::TopFieldCollectorManager) with support for concurrency in [`IndexSearcher`].
+/// Shared queue and counting state for hits ordered by field comparators.
+/// Use [`TopFieldCollectorManager`](crate::core::search::top_field_collector_manager::TopFieldCollectorManager)
+/// to create simple or paging collectors for an [`IndexSearcher`]. Those
+/// collectors handle leaf changes and attach sort fields to the results.
 pub struct TopFieldCollector {
   base: TopDocsCollectorBase<Entry, FieldValueHitQueueComparator>,
   num_hits: usize,
   total_hits_threshold: usize,
   can_set_min_score: bool,
-  // Whether the search sort is a prefix of the index sort, once known.
+  // Cached early-termination decision. A leading ascending document ID or
+  // a search sort matching a prefix of the index sort allows early termination.
   search_sort_part_of_index_sort: Option<bool>,
   // Share the highest minimum competitive score reported by collectors across leaves.
   min_score_acc: Option<Arc<MaxScoreAccumulator>>,
@@ -162,10 +163,9 @@ impl TopFieldCollector {
   {
     match &self.min_score_acc {
       Some(acc) if self.can_set_min_score => {
-        // we can start checking the global maximum score even if the local queue
-        // is not full or the threshold is not reached on the local competitor:
-        // the fact that there is a shared min competitive score implies that one
-        // of the collectors has already reached its total hits threshold.
+        // Another collector can publish a threshold after filling its queue and
+        // exceeding its exact-count threshold. Use it even if this collector has
+        // yet to meet those conditions locally.
         let max_min_score = acc.get_raw();
 
         if max_min_score != i64::MIN {
@@ -213,9 +213,8 @@ impl TopFieldCollector {
     let global_doc = doc + self.doc_base;
     self.pq_mut().add(Entry::new(slot, global_doc))?;
 
-    // The queue is full either when total_hits == num_hits (in SimpleFieldCollector),
-    // in which case slot = total_hits - 1, or when hits_collected == num_hits (in
-    // PagingFieldCollector this is hits on the current page) and slot = hits_collected - 1.
+    // The final slot fills the queue. Slots count all hits for a simple
+    // collector and only hits after the cursor for a paging collector.
     debug_assert!(slot < self.num_hits);
 
     self.queue_full = slot == self.num_hits - 1;
@@ -296,18 +295,12 @@ impl TopFieldCollector {
       .ok_or_else(|| LuceneError::illegal_state("priority queue bottom missing"))
   }
 }
-/// Populate [`ScoreDoc::score`] scores of the given `top_docs`.
+/// Populates the scores of `top_docs` in place using the original `searcher`
+/// and `query`. Visit documents in increasing ID order, reusing the scorer
+/// within each leaf. The caller’s result order is preserved.
 ///
-/// # Parameters
-///
-/// - `top_docs`: the top docs to populate
-/// - `searcher`: the index searcher that has been used to compute `top_docs`
-/// - `query`: the query that has been used to compute `top_docs`
-///
-/// # Errors
-///
-/// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if there is evidence that `top_docs` were computed
-/// against a different searcher or a different query.
+/// Returns an error if a document ID is out of range, a leaf has no scorer
+/// for the query, or the scorer cannot advance to the requested document.
 pub fn populate_scores<IRC, T, S, SIM>(
   top_docs: &mut [S],
   searcher: &IndexSearcher<IRC, SIM>,
@@ -357,7 +350,8 @@ where
         LuceneError::illegal_argument(format!("Doc id {} doesn't match the query", doc))
       })?;
 
-      // We need random access to selected hits, so request a scorer for a single lookup.
+      // Use a lead cost of one for sparse lookups. Reuse the scorer for
+      // subsequent hits in this leaf.
       current_scorer = Some(scorer_supplier.get(1, ctx, searcher)?);
     }
 
@@ -460,6 +454,8 @@ impl TopDocsCollector for TopFieldCollector {
   }
 }
 
+/// Collects sorted hits for one leaf. Comparators use leaf-local document IDs
+/// while the shared queue records IDs relative to the entire searcher.
 pub struct TopFieldLeafCollector<'a, LR>
 where
   LR: LeafReader,
@@ -484,8 +480,9 @@ where
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // as all segments are sorted in the same way, enough to check only the 1st segment for
-    // index sort
+    // Cache the first leaf’s early-termination decision, assuming all leaves
+    // use the same index sort. If the order suffices, disable comparator
+    // skipping on the primary field.
     if base.search_sort_part_of_index_sort.is_none() {
       let metadata = context.reader().get_metadata()?;
       let can_early_terminate = can_early_terminate(sort, metadata.get_sort().as_deref())?;
@@ -551,7 +548,8 @@ where
       && !self.base.score_mode.is_exhaustive()
       && self.base.total_hits_relation() == Relation::EqualTo
     {
-      // Notify comparators once when we first exceed the threshold for exact hit counts.
+      // Notify the comparators when the local count exceeds the limit while
+      // the count is still exact and the search permits skipping.
       let comparators = self.base.comparators_mut();
       self.comparator.set_hits_threshold_reached(comparators)?;
       self
@@ -593,8 +591,7 @@ where
         }
       } else if self.base.can_set_min_score && self.base.total_hits_relation() == Relation::EqualTo
       {
-        // we can start setting the min competitive score if the
-        // threshold is reached for the first time here.
+        // This noncompetitive hit may have pushed the count over the threshold.
         self.base.update_min_competitive_score(scorer)?;
       }
     }
@@ -650,7 +647,7 @@ where
   {
     // The queue has collected fewer than `num_hits` hits so far.
     let slot = hits_collected - 1;
-    // Copy hit into queue
+    // Copy sort keys into the next slot before adding its document ID.
     self
       .comparator
       .copy(slot, doc, scorer, self.base.comparators_mut())?;
@@ -1239,7 +1236,7 @@ where
     self.base.finish()
   }
 }
-/// Implements a TopFieldCollector when after is Some.
+/// Collects the page following a field-sorted hit.
 pub struct PagingFieldCollector {
   base: TopFieldCollector,
   sort: Arc<Sort>,
@@ -1272,7 +1269,7 @@ impl PagingFieldCollector {
       min_score_acc,
     )?;
 
-    // set top values for comparators
+    // Use each sort value of the previous page’s last hit as a boundary.
     let comparators = base.comparators_mut();
     for (comp, field_index) in comparators.iter_mut().zip(0..after.fields.len()) {
       comp.set_top_value_from_after(&after, field_index)?;
@@ -1442,10 +1439,10 @@ where
     let top_cmp = self.base.compare_top(doc, scorer)?;
 
     if top_cmp > 0 || (top_cmp == 0 && doc <= self.after_doc) {
-      // already collected in previous page
+      // Count hits at or before the cursor without adding them to this page.
       if self.base.total_hits_relation() == Relation::EqualTo {
-        // Check whether the total hits threshold allows updating the competitive score.
-        // necessary to account for possible update to global min competitive score
+        // Even a skipped hit can push the count past the threshold and
+        // allow the collector to publish a stronger minimum score.
         self.base.update_min_competitive_score(scorer)?;
       }
       return Ok(());

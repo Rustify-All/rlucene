@@ -714,7 +714,8 @@ pub trait BaseShapeEncodingTestCase {
       self.decode_x(encoded.c_x),
       self.decode_y(encoded.c_y),
     ];
-    // Put the quantized input in the encoder's canonical vertex order.
+    // Match the encoder's winding and representation of degenerate edges.
+    // The predicates below are independent of the starting vertex.
     let original_quantized = self.order_triangle(
       original[0],
       original[1],

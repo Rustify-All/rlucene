@@ -20,21 +20,13 @@ use crate::core::util::error::lucene_error::Result;
 
 /// A decompressor.
 pub trait Decompressor: Clone {
-  /// Decompress bytes that were stored between offsets `offset` and `offset +
-  /// length` in the original stream from the compressed stream `in` to
-  /// `bytes`. After returning, the length of `bytes` must be equal to
-  /// `length`. Implementations of this method are free to resize `bytes`
-  /// depending on their needs.
+  /// Decodes the range `offset..offset + length` of the original data from
+  /// `input`. The range must fit within `original_length` uncompressed bytes.
   ///
-  /// # Parameters
-  /// - `in`: The input that stores the compressed stream.
-  /// - `original_length`: The length of the original data (before
-  ///   compression).
-  /// - `offset`: Bytes before this offset do not need to be decompressed.
-  /// - `length`: Bytes after `offset + length` do not need to be
-  ///   decompressed.
-  /// - `bytes`: A reference to a [`BytesRef`] where to store the decompressed
-  ///   data.
+  /// The decoder can skip blocks outside the range or decompress additional
+  /// bytes as needed. It may resize the destination's backing buffer. On
+  /// success, `bytes.offset` locates the result within that buffer and
+  /// `bytes.length` equals `length`.
   fn decompress<DI>(
     &mut self,
     input: &mut DI,

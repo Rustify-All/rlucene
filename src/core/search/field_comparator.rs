@@ -83,30 +83,19 @@ impl TermTopValue {
   }
 }
 
-/// Expert: a [`FieldComparator`] compares hits so as to determine their sort order when collecting the
-/// top results with [`TopFieldCollector`](crate::core::search::top_field_collector::TopFieldCollector).
-/// The concrete public [`FieldComparator`] implementations
-/// correspond to the [`SortField`](crate::core::search::sort_field::SortField) types.
+/// Compares the hits retained by
+/// [`TopFieldCollector`](crate::core::search::top_field_collector::TopFieldCollector).
+/// Each [`SortField`](crate::core::search::sort_field::SortField) selects a comparator.
+/// The [hit queue](crate::core::search::field_value_hit_queue::FieldValueHitQueue)
+/// assigns competitive hits slots in `0..num_hits`. [`Self::compare`] orders two slots,
+/// and [`Self::value`] supplies the sort value for the result’s
+/// [`FieldDoc::fields`](crate::core::search::field_doc::FieldDoc::fields).
 ///
-/// The document IDs passed to these methods must only move forwards, since they are using doc
-/// values iterators to retrieve sort values.
-///
-/// This API is designed to achieve high performance sorting, by exposing a tight interaction with
-/// [`FieldValueHitQueue`](crate::core::search::field_value_hit_queue::FieldValueHitQueue) as it visits hits. Whenever a hit is competitive, it's enrolled into a
-/// virtual slot, represented by a `usize` in `0..num_hits`. Segment transitions are handled by
-/// creating a dedicated per-segment [`LeafFieldComparator`] which also needs to interact with the
-/// [`FieldValueHitQueue`](crate::core::search::field_value_hit_queue::FieldValueHitQueue) but can optimize based on the segment to collect.
-///
-/// The following functions need to be implemented:
-/// - `compare` Compare a hit at 'slot a' with hit 'slot b'.
-/// - [`Self::set_top_value`] Called by [`TopFieldCollector`](crate::core::search::top_field_collector::TopFieldCollector) to notify the comparator of the top most
-///   value, which is used by future calls to [`LeafFieldComparator::compare_top`].
-/// - `get_leaf_comparator` Invoked when the search is switching to the next segment. You may need
-///   to update internal state of the comparator, e.g. retrieving new values from DocValues.
-/// - `value` Return the sort value stored in the specified slot. This is only called at the end of
-///   the search, in order to populate [`FieldDoc::fields`](crate::core::search::field_doc::FieldDoc) when returning the top results.
-///
-/// See also [`LeafFieldComparator`].
+/// On a segment change, [`Self::get_leaf_comparator`] opens a [`LeafFieldComparator`]
+/// for that reader. Pass it leaf-relative document IDs in forward order so it can
+/// read doc values sequentially. For deep paging, set the previous page’s last
+/// sort value with [`Self::set_top_value`] before opening the leaf comparators.
+/// They use that boundary in [`LeafFieldComparator::compare_top`].
 ///
 /// This API is experimental.
 pub trait FieldComparator {
@@ -125,13 +114,7 @@ pub trait FieldComparator {
   /// and is invoked before any calls to [`Self::get_leaf_comparator`].
   fn set_top_value(&mut self, value: Self::V) -> Result<()>;
 
-  /// Return the actual value in the slot.
-  ///
-  /// # Parameters
-  /// - `slot`: the slot index
-  ///
-  /// # Returns
-  /// The value stored in this slot if it exists, otherwise [`None`].
+  /// Returns the sort value for an allocated `slot`, or `None` for a missing value.
   fn value(&self, slot: usize) -> Option<Self::V>;
 
   type LeafFieldComparator<LR>: LeafFieldComparator
@@ -158,13 +141,13 @@ pub trait FieldComparator {
   where
     LR: LeafReader;
 
-  /// Returns a negative integer if `first` is less than `second`, `0` if they are equal,
-  /// and a positive integer otherwise.
+  /// Compares two sort values. A negative result puts `first` before `second`,
+  /// zero denotes equality and a positive result puts `second` first.
   ///
-  /// The default implementation requires [`Ord`] and invokes [`Ord::cmp`].
-  ///
-  /// Provide this method if the [`FieldComparator`] value type does not implement ordering.
-  /// or if values may sometimes be absent ([`Option::None`]).
+  /// The default treats two missing values as equal and orders missing values
+  /// first. For two present values it uses [`PartialOrd::partial_cmp`]. An
+  /// unordered pair goes to [`Self::fallback_compare`], which returns an error
+  /// unless overridden.
   fn compare_values(&self, first: Option<&Self::V>, second: Option<&Self::V>) -> Result<i32> {
     match (first, second) {
       (None, None) => Ok(0),
@@ -173,7 +156,7 @@ pub trait FieldComparator {
       (Some(f), Some(s)) => {
         match f.partial_cmp(s) {
           Some(ord) => Ok(ord.to_int()),
-          // In case of NaN for f64 or other non-comparable values
+          // For example, a floating-point comparison involving NaN is unordered.
           None => self.fallback_compare(f, s),
         }
       },
@@ -188,20 +171,13 @@ pub trait FieldComparator {
   /// This is useful to enable some optimizations for skipping non-competitive documents.
   fn set_single_sort(&mut self) {}
 
-  /// Informs the comparator that the skipping of documents should be disabled.
-  /// This function is called by [`TopFieldCollector`](crate::core::search::top_field_collector::TopFieldCollector) in cases when the skipping functionality
-  /// should not be applied or not necessary.
-  ///
-  /// An example could be when search sort is a part of the index sort, and can be already efficiently
-  /// handled by [`TopFieldCollector`](crate::core::search::top_field_collector::TopFieldCollector), and doing extra work for skipping in the comparator is redundant.
+  /// Asks this comparator to disable skipping. For example, the collector can
+  /// already terminate early when the requested sort is a prefix of the index sort.
   fn disable_skipping(&mut self) {}
 }
-/// Sorts by descending relevance.
-///
-/// NOTE: if you are sorting only by descending relevance and then
-/// secondarily by ascending document ID, performance is faster using
-/// `TopScoreDocCollector` directly (which [`IndexSearcher::search`](crate::core::search::index_searcher::IndexSearcher) uses
-/// when no [`Sort`](crate::core::search::sort::Sort) is specified).
+/// Sorts by descending relevance. For descending score with ascending document ID
+/// as the only tie breaker, [`IndexSearcher::search`](crate::core::search::index_searcher::IndexSearcher::search)
+/// can use `TopScoreDocCollector` directly.
 pub struct RelevanceComparator {
   pub(crate) scores: Vec<f32>,
   pub(crate) bottom: f32,
@@ -501,7 +477,7 @@ pub enum FieldComparatorEnum {
   XYPointDistance(XYPointDistanceComparator),
   Dummy(DummyFieldComparator),
 }
-// for std::mem::take
+// Leave a dummy comparator in place when std::mem::take moves out the active one.
 impl Default for FieldComparatorEnum {
   fn default() -> Self {
     FieldComparatorEnum::Dummy(DummyFieldComparator)
@@ -1190,11 +1166,9 @@ impl FieldComparator for FieldComparatorEnum {
     }
   }
 }
-/// Sorts by field's natural Term sort order.
-///
-/// All comparisons are done using [`BytesRef`],
-/// which is slow for medium to large result sets but possibly
-/// very fast for very small result sets.
+/// Compares term bytes directly in lexicographic order and places missing values
+/// first or last as configured. Direct comparison can be cheap for very few hits,
+/// but repeated byte comparisons can be costly for larger result sets.
 pub struct TermValComparator {
   pub(crate) values: Vec<Option<BytesRef<Vec<u8>>>>,
   pub(crate) field: String,

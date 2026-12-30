@@ -28,11 +28,8 @@ const MIN_PAUSE_CHECK_MSEC: i64 = 25;
 const MIN_PAUSE_NS: i64 = 2_000_000; // 2 milliseconds in nanoseconds.
 const MAX_PAUSE_NS: i64 = 250_000_000; // 250 milliseconds in nanoseconds.
 
-/// This is the [`RateLimiter`] that
-/// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) assigns to each running merge,
-/// giving merge schedulers I/O-priority-like control.
-///
-/// This API is intended for internal use.
+/// A per-merge [`RateLimiter`] that lets the scheduler control write throughput.
+/// It shares the merge’s cancellation and pause accounting. This is an internal API.
 pub struct MergeRateLimiter {
   mb_per_sec: AtomicU64, // `f64` bits
   min_pause_check_bytes: AtomicI64,
@@ -42,9 +39,9 @@ pub struct MergeRateLimiter {
 }
 
 impl MergeRateLimiter {
-  /// Creates a new instance.
+  /// Creates a limiter sharing the supplied merge progress tracker.
   pub fn new(merge_progress: Arc<OneMergeProgress>) -> Self {
-    // Initially no IO limit; use setter here so min_pause_check_bytes is set:
+    // Start without a rate limit and use the setter to initialize the byte threshold.
     let limiter = Self {
       mb_per_sec: AtomicU64::new(0),
       min_pause_check_bytes: AtomicI64::new(0),
@@ -52,17 +49,17 @@ impl MergeRateLimiter {
       total_bytes_written: AtomicI64::new(0),
       merge_progress,
     };
-    // Safe: initialized with a valid MB-per-second rate; ignore the error.
+    // Positive infinity is accepted as an unlimited rate.
     let _ = limiter.set_mb_per_sec(f64::INFINITY);
     limiter
   }
 
-  /// Returns total bytes written by this merge.
+  /// Returns the sum of byte counts reported to `pause`, including a call that later aborts.
   pub fn get_total_bytes_written(&self) -> i64 {
     self.total_bytes_written.load(Ordering::SeqCst)
   }
 
-  /// Total NS merge was stopped.
+  /// Returns the cumulative nanoseconds charged to stops at a zero rate.
   pub fn get_total_stopped_ns(&self) -> Result<u64> {
     self
       .merge_progress
@@ -72,7 +69,7 @@ impl MergeRateLimiter {
       .ok_or_else(|| LuceneError::illegal_state("Stopped pause time not found"))
   }
 
-  /// Total NS merge was paused to rate limit IO.
+  /// Returns the cumulative nanoseconds charged to throughput throttling.
   pub fn get_total_paused_ns(&self) -> Result<u64> {
     self
       .merge_progress
@@ -90,35 +87,31 @@ impl MergeRateLimiter {
   /// Returns the number of nanoseconds spent in a paused state or `-1` if no pause was
   /// applied. If the thread needs pausing, this method delegates to the linked [`OneMergeProgress`].
   fn maybe_pause(&self, bytes: i64) -> Result<i64> {
-    // Now is a good time to abort the merge:
+    // Check cancellation before deciding how long to pause.
     if self.merge_progress.is_aborted() {
       return Err(LuceneError::merge_abort("Merge aborted."));
     }
 
-    let rate = self.get_mb_per_sec(); // Load the rate once for this pause.
+    let rate = self.get_mb_per_sec(); // Save the rate for comparison after wakeups.
     let seconds_to_pause = (bytes as f64 / 1024.0 / 1024.0) / rate;
 
     let cur_pause_ns = AtomicI64::new(0);
 
-    // While we use update to avoid a race condition between multiple threads, this doesn't
-    // mean that multiple threads will end up getting paused at the same time.
-    // We only pause the calling thread. This means if the upstream caller (e.g.
-    // ConcurrentMergeScheduler) is using multiple intra-threads, they will all be paused independently.
+    // Atomically update the shared time reference. Each intra-merge worker waits
+    // independently, so this call can pause only the current worker.
     self
       .last_ns
       .update(Ordering::SeqCst, Ordering::SeqCst, |last| {
         let cur_ns = nano_time();
 
-        // Time we should sleep until; this is purely instantaneous
-        // rate (just adds seconds onto the last time we had paused to);
-        // maybe we should also offer decayed recent history one?
+        // Add the time budget for these bytes to the last accepted timestamp.
+        // This measures the instantaneous rate without averaging earlier idle periods.
         let target_ns = last.wrapping_add((1_000_000_000_f64 * seconds_to_pause) as i64);
         let cur_pause = target_ns.wrapping_sub(cur_ns);
 
         // Skip pauses of two milliseconds or less.
         if cur_pause <= MIN_PAUSE_NS {
-          // Set to cur_ns, not target_ns, to enforce the instant rate, not
-          // the "averaged over all history" rate:
+          // Start the next interval at the current time so idle time earns no credit.
           cur_pause_ns.store(0, Ordering::SeqCst);
           cur_ns
         } else {
@@ -133,8 +126,8 @@ impl MergeRateLimiter {
     }
 
     let mut cur_pause_ns_val = cur_pause_ns_val;
-    // Defensive: don't sleep for too long; the loop above will call us again if
-    // we should keep sleeping and the rate may be adjusted in between.
+    // Cap each wait at 250 ms. The caller checks the rate and cancellation again
+    // before waiting for any remaining time.
     if cur_pause_ns_val > MAX_PAUSE_NS {
       cur_pause_ns_val = MAX_PAUSE_NS;
     }
@@ -155,7 +148,7 @@ impl MergeRateLimiter {
 
 impl RateLimiter for MergeRateLimiter {
   fn set_mb_per_sec(&self, mb_per_sec: f64) -> Result<()> {
-    // 0.0 is allowed: it means the merge is paused
+    // A zero rate stops progress until the rate changes or the merge is aborted.
     if mb_per_sec < 0.0 {
       return Err(LuceneError::illegal_argument(format!(
         "mbPerSec must be positive; got: {}",
@@ -169,7 +162,8 @@ impl RateLimiter for MergeRateLimiter {
       .mb_per_sec
       .store(mb_per_sec.to_bits(), Ordering::SeqCst);
 
-    // `f64::INFINITY` saturates to `i64::MAX` when cast to `i64`.
+    // The threshold represents 25 ms of writes, capped at 1 MiB. The conversion
+    // from an unlimited rate saturates at `i64::MAX` before applying the cap.
     let min_check = ((MIN_PAUSE_CHECK_MSEC as f64 / 1000.0) * mb_per_sec * 1024.0 * 1024.0) as i64;
     self
       .min_pause_check_bytes
@@ -186,17 +180,16 @@ impl RateLimiter for MergeRateLimiter {
   fn pause(&self, bytes: i64) -> Result<i64> {
     self.total_bytes_written.fetch_add(bytes, Ordering::SeqCst);
 
-    // While loop because we may wake up and check again when our rate limit
-    // is changed while we were pausing:
+    // Retry after each bounded wait or rate change without counting the bytes again.
     let mut paused: i64 = 0;
     loop {
       match self.maybe_pause(bytes) {
         Ok(delta) if delta >= 0 => {
-          // Keep waiting.
+          // Accumulate the actual wait time and check the budget again.
           paused += delta;
         },
         Ok(_) => {
-          // delta == -1, done
+          // The negative sentinel means no further pause is needed.
           return Ok(paused);
         },
         Err(e) => {
@@ -211,8 +204,7 @@ impl RateLimiter for MergeRateLimiter {
   }
 }
 
-/// Returns the current value of the high-resolution time source, in nanoseconds.
-/// Returns elapsed monotonic time in nanoseconds.
+/// Returns monotonic nanoseconds elapsed since the first call.
 fn nano_time() -> i64 {
   static BASE: OnceLock<Instant> = OnceLock::new();
   let base = BASE.get_or_init(Instant::now);

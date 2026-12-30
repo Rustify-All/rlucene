@@ -58,13 +58,13 @@ pub(crate) struct Inner<D> {
   /// Records how many snapshots are held against each commit generation.
   pub(crate) ref_counts: HashMap<i64, i32>,
 
-  /// Used to map gen to IndexCommit.
+  /// Retains one commit per snapshotted generation, regardless of its reference count.
   pub(crate) index_commits: HashMap<i64, Arc<CommitPoint<D>>>,
 
-  /// Most recently committed IndexCommit.
+  /// Latest commit available for a new snapshot.
   last_commit: Option<Arc<CommitPoint<D>>>,
 
-  /// Used to detect misuse.
+  /// Set on initialization so that snapshot and release can detect use before initialization.
   init_called: bool,
 }
 
@@ -80,7 +80,7 @@ impl<D> SnapshotDeletionPolicy<D>
 where
   D: Directory,
 {
-  /// Sole constructor, taking the incoming [`IndexDeletionPolicy`] to wrap.
+  /// Wraps the supplied deletion policy and starts with no snapshots.
   pub fn new<T>(primary: T) -> Self
   where
     T: Into<IndexDeletionPolicyEnum<D>>,
@@ -111,7 +111,8 @@ where
     self.release_gen(commit.get_generation())
   }
 
-  /// Release a snapshot by generation.
+  /// Releases one reference to this generation. The last release removes its protection.
+  /// Returns an error before initialization or if the generation has no outstanding snapshot.
   pub fn release_gen(&self, generation: i64) -> Result<()> {
     let guard = self.lock();
     let mut inner = guard.borrow_mut();
@@ -132,7 +133,7 @@ where
     Ok(())
   }
 
-  /// Increments the refCount for this [`IndexCommit`].
+  /// Retains another reference to this [`IndexCommit`] by generation.
   pub(crate) fn inc_ref(&self, ic: &Arc<CommitPoint<D>>) {
     let guard = self.lock();
     let mut inner = guard.borrow_mut();
@@ -144,20 +145,18 @@ where
     inner.ref_counts.insert(generation, ref_count + 1);
   }
 
-  /// Snapshots the last commit and returns it. Once a commit is 'snapshotted,' it is protected from
-  /// deletion (as long as this [`IndexDeletionPolicy`] is used). The snapshot can be removed by
-  /// calling [`Self::release`] followed by a call to
-  /// [`IndexWriter::delete_unused_files`](crate::core::index::index_writer::IndexWriter::delete_unused_files).
+  /// Retains the latest commit and returns a shared handle to it. Each successful call needs a
+  /// matching [release](Self::release), even if several calls return the same commit. While this
+  /// policy is in use, it ignores deletion requests for any generation with outstanding snapshots.
   ///
-  /// **NOTE:** while the snapshot is held, the files it references will not be deleted, which will
-  /// consume additional disk space in your index. If you take a snapshot at a particularly bad time
-  /// (say just before you call forceMerge) then in the worst case this could consume an extra 1X of
-  /// your total index size, until you release the snapshot.
+  /// The retained files use additional space. Taking a snapshot immediately before a forced merge
+  /// can temporarily double disk usage. After releasing the last reference, call
+  /// [`IndexWriter::delete_unused_files`](crate::core::index::index_writer::IndexWriter::delete_unused_files)
+  /// to let the wrapped policy reconsider old commits and reclaim unused files.
   ///
   /// # Errors
-  ///
-  /// Returns an [`IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) error if this index does not have any
-  /// commits yet.
+  /// Returns an [`IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState)
+  /// error if the policy has not been initialized or there is no commit to snapshot.
   pub fn snapshot(&self) -> Result<Arc<CommitPoint<D>>> {
     let guard = self.lock();
     let inner = guard.borrow();
@@ -175,13 +174,13 @@ where
     Ok(last_commit)
   }
 
-  /// Returns all IndexCommits held by at least one snapshot.
+  /// Returns one shared commit handle per snapshotted generation.
   pub fn get_snapshots(&self) -> Vec<Arc<CommitPoint<D>>> {
     let guard = self.lock();
     guard.borrow().index_commits.values().cloned().collect()
   }
 
-  /// Returns the total number of snapshots currently held.
+  /// Counts outstanding snapshots, including repeated snapshots of the same commit.
   pub fn get_snapshot_count(&self) -> i32 {
     self.lock().borrow().ref_counts.values().sum()
   }
@@ -247,9 +246,9 @@ impl<D> Display for SnapshotDeletionPolicy<D> {
   }
 }
 
-/// Wraps a provided [`IndexCommit`] and prevents it from being deleted.
+/// Intercepts deletion requests while the wrapped commit has outstanding snapshots.
 pub struct SnapshotCommitPoint<'a, D> {
-  /// The [`IndexCommit`] we are preventing from deletion.
+  /// Commit to which unprotected deletion requests are forwarded.
   cp: &'a CommitPoint<D>,
   snapshot_policy: &'a ReentrantMutex<RefCell<Inner<D>>>,
 }

@@ -34,9 +34,11 @@ struct Protocol<R, W> {
   output: W,
 }
 
-/// Verifies that no two processes hold the same lock at once. Every acquisition
-/// and release is reported to an external server, which must acknowledge the
-/// message. Connect all processes in the test to the same server.
+/// Checks lock ownership across processes connected to one verification
+/// server. After acquisition, send the acquired byte and require an echo.
+/// On close, validate the lock and ask the server to acknowledge release
+/// before closing the delegate. A verification failure still triggers an
+/// attempt to close the delegate.
 pub struct VerifyingLockFactory<LF, R, W> {
   lock_factory: LF,
   protocol: Arc<Mutex<Protocol<R, W>>>,

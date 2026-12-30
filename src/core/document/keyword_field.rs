@@ -151,15 +151,12 @@ impl KeywordField {
     Ok(SortedSetSortField::with_selector(field, reverse, selector)?.into())
   }
 
-  /// Create a query that matches any of the specified values. This is the keyword equivalent of
-  /// [`PointInSetQuery`](crate::core::search::point_in_set_query::PointInSetQuery) for point fields.
+  /// Matches any supplied keyword. The returned [`IndexOrDocValuesQuery`]
+  /// pairs a [`TermInSetQuery`] on the postings with the same set evaluated
+  /// against doc values. Both queries share the packed terms and each owns
+  /// its field name.
   ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `values` - Values to match.
-  ///
-  /// Accepts arrays, vectors, or iterators of text, bytes, or `BytesRef` values.
+  /// Accepts arrays, vectors or iterators of text, bytes or `BytesRef` values.
   /// For an empty set, pass `std::iter::empty::<&str>()`.
   pub fn new_set_query<T, I, B>(field: T, values: I) -> Result<IndexOrDocValuesQuery>
   where

@@ -35,11 +35,9 @@ use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ram_usage_estimator::{size_of_array_capacity, size_of_vec};
 
-/// Prefix codes term instances (prefixes are shared). This is expected to be
-/// faster to build than an FST and might also be more compact if there are no
-/// common suffixes.
-///
-/// # Lucene Internal
+/// Stores sorted terms by sharing byte prefixes between consecutive terms of
+/// the same field. This can be cheaper to build than an FST and can use less
+/// space when suffixes rarely repeat. This is an internal API.
 #[derive(Debug, Clone)]
 pub struct PrefixCodedTerms<B = Vec<u8>> {
   content: smallvec::SmallVec<Cursor<B>, 1>,
@@ -77,7 +75,7 @@ impl<B> PrefixCodedTerms<B> {
     }
   }
 
-  /// Records del gen for this packet.
+  /// Records the deletion generation shared by the terms in this packet.
   pub fn set_del_gen(&mut self, del_gen: i64) {
     self.del_gen = del_gen;
   }
@@ -117,6 +115,8 @@ impl PrefixCodedTerms<Rc<Vec<u8>>> {
 }
 
 impl PrefixCodedTerms<Arc<Vec<u8>>> {
+  /// Starts a new traversal of the prefix-coded terms with independent cursor positions
+  /// over the shared byte buffers.
   pub fn iterator(&self) -> Result<TermIteratorArc> {
     let content = self.content.iter().map(|cursor| {
       let mut cursor = Cursor::new(cursor.get_ref().clone());
@@ -241,7 +241,8 @@ impl Accountable for PrefixCodedTerms<Arc<Vec<u8>>> {
   }
 }
 
-/// Builder for [`PrefixCodedTerms`]: call `add` repeatedly, then `finish`.
+/// Builds [`PrefixCodedTerms`]. Add terms in strictly increasing order by field
+/// and then term bytes, and call `finish` once after the last term.
 pub struct PrefixCodedTermsBuilder {
   output: ByteBuffersDataOutput,
   last_field: String,
@@ -265,11 +266,12 @@ impl PrefixCodedTermsBuilder {
       size: 0,
     }
   }
-  /// add a term.
+  /// Appends the field and bytes of a borrowed term.
   pub fn add_term(&mut self, term: &Term) -> Result<()> {
     self.add(term.field.as_str(), &term.bytes)
   }
-  /// Add a term. This fully consumes the incoming [`BytesRef`].
+  /// Appends the specified byte range. The builder retains a copy of the term bytes
+  /// for the next prefix comparison, so the caller can reuse the input afterward.
   pub fn add<'a, FName, B>(&mut self, field: FName, bytes: &BytesRef<B>) -> Result<()>
   where
     FName: Into<Cow<'a, str>>,
@@ -288,11 +290,12 @@ impl PrefixCodedTermsBuilder {
     let prefix;
     let mut new_field = None;
     if self.size > 0 && field_name == self.last_field {
-      // Same field as the last term
+      // The low bit stays clear. Store the shared prefix length in the remaining bits.
       prefix = StringHelper::bytes_difference(self.last_term_bytes.bytes(), bytes)?;
       self.output.write_vint((prefix << 1) as i32)?;
     } else {
-      // Field change
+      // The first term and each field change set the low bit, write the field name
+      // and start with a zero-length shared prefix.
       prefix = 0;
       self.output.write_vint(1)?;
       self.output.write_string(field_name)?;
@@ -312,7 +315,8 @@ impl PrefixCodedTermsBuilder {
         .copy_from_slice(&source[bytes.offset + prefix..bytes.offset + bytes.length]);
       self.last_term_bytes.set_length(bytes.length);
     } else {
-      // A size error must preserve the previous term used for prefix encoding.
+      // Check the required capacity before replacing the retained term. The encoded
+      // suffix has already been written to the output at this point.
       self.last_term_bytes.grow_no_copy(bytes.length)?;
       self
         .last_term_bytes
@@ -327,7 +331,8 @@ impl PrefixCodedTermsBuilder {
 
     Ok(())
   }
-  /// return finalized form.
+  /// Moves the output blocks into the term list. An empty list still has one empty
+  /// block. The builder retains its count and previous term.
   pub fn finish(&mut self) -> PrefixCodedTerms {
     let content_len = self.output.size();
     let blocks = self.output.take_raw_blocks();
@@ -359,6 +364,8 @@ pub type TermIteratorArc = TermIterator<Arc<Vec<u8>>>;
 /// Iterates over the terms stored in a prefix-coded term list.
 pub struct TermIterator<B> {
   input: ByteBuffersDataInput<B>,
+  /// Reuses the preceding term's prefix and overwrites the suffix as
+  /// the iterator advances. The returned term borrows this buffer.
   pub(crate) builder: BytesRefBuilder<Vec<u8>>,
   end: usize,
   del_gen: i64,
@@ -438,13 +445,13 @@ impl<B> FieldTermIterator for TermIterator<B>
 where
   B: ByteBuffersDataInputBlock,
 {
-  /// Returns current field. This method should not be called after iteration
-  /// is done. Note that you may use == to detect a change in field.
+  /// Borrows the current field name. Compare names by value to detect a field
+  /// change. At the end of iteration the name is cleared.
   fn field(&self) -> &str {
     &self.field
   }
 
-  /// Del gen of the current term
+  /// Returns the deletion generation of the entire term packet.
   fn del_gen(&self) -> i64 {
     self.del_gen
   }

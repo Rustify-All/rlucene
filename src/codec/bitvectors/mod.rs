@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! A simple bit-vector format that supports Hamming distance and stores vectors in an HNSW graph.
+//! Bit vectors stored in a flat file with an HNSW graph for search.
+//! Scores are based on Hamming distance.
 
 pub mod flat_bit_vectors_scorer;
 pub mod hnsw_bit_vectors_format;

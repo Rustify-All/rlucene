@@ -18,20 +18,15 @@ use crate::core::index::bytes_ref::BytesRefValueEnum;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::error::lucene_error::Result;
 
-/// Iterates through the postings.
-/// NOTE: you must first call [`next_doc`](DocIdSetIterator::next_doc) before
-/// using any of the per-doc methods.
+/// Iterates over postings for a term. Position the cursor on a matching document
+/// with [`DocIdSetIterator::next_doc`] or [`DocIdSetIterator::advance`] before
+/// accessing per-document data.
 pub trait PostingsEnum: DocIdSetIterator {
-  /// Returns term frequency in the current document, or 1 if the field was
-  /// indexed with [`DOCS`](crate::core::index::index_options::IndexOptions::Docs)
-  /// only.  Do not call this before
-  /// [`DocIdSetIterator::next_doc`] is first called, nor after
-  /// [`DocIdSetIterator::next_doc`] returns
-  /// [`DocIdSetIterator#
-  /// NO_MORE_DOCS`](crate::core::search::doc_id_set_iterator::NO_MORE_DOCS)
-  ///
-  /// NOTE: if this enum was obtained with [`NONE`], the result of this method
-  /// is undefined.
+  /// Returns the frequency for the current document, or one for a field indexed
+  /// with [`IndexOptions::Docs`](crate::core::index::index_options::IndexOptions::Docs).
+  /// Request [`FREQS`] or a feature that includes it. The result is unspecified with
+  /// [`NONE`]. Do not call before positioning the cursor or after it reaches
+  /// [`NO_MORE_DOCS`](crate::core::search::doc_id_set_iterator::NO_MORE_DOCS).
   fn freq(&mut self) -> Result<i32>;
 
   /// Returns the next position, or -1 if positions were not indexed.
@@ -46,8 +41,8 @@ pub trait PostingsEnum: DocIdSetIterator {
   /// indexed.
   fn end_offset(&self) -> Result<i32>;
 
-  /// Returns the payload at this position, or None if no payload was indexed.
-  /// Do not modify the returned bytes.
+  /// Returns the current payload or `None` if this position has none. Copy any
+  /// borrowed bytes that must survive advancing the cursor.
   fn get_payload(&self) -> Result<Option<BytesRefValueEnum<'_>>>;
 
   /// Visits this borrowed cursor while retaining its concrete type.
@@ -82,7 +77,8 @@ pub const PAYLOADS: i16 = POSITIONS | 1 << 6;
 /// Requests positions, offsets and payloads as well as frequencies.
 pub const ALL: i16 = OFFSETS | PAYLOADS;
 
-/// Returns true if the given feature is requested in the flags.
+/// Returns `true` if every bit of `feature` is present in `flags`. The zero mask
+/// [`NONE`] therefore matches any flags.
 pub fn feature_requested(flags: i32, feature: i16) -> bool {
   (flags & (feature as i32)) == (feature as i32)
 }

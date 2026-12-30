@@ -146,7 +146,8 @@ where
   Ok(())
 }
 
-// Check that segments written with different postings formats can merge.
+// Only the middle batch contains the id field, which uses DirectPostingsFormat.
+// Merging it with two content-only batches must preserve all 30 documents.
 #[test]
 fn test_merge_unused_per_field_codec() -> Result<()> {
   let mut random = random();
@@ -176,8 +177,8 @@ fn test_merge_unused_per_field_codec() -> Result<()> {
 
 #[test]
 fn test_change_codec_and_merge() -> Result<()> {
-  // TODO: Check which per-field formats actually participate in the merge of segments
-  // written by different codecs.
+  // TODO: Verify which formats participate in the merge. Both writers use
+  // the same per-field selection here, and the queries check only hit counts.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   if cfg!(feature = "test_log_verbose") {
@@ -220,7 +221,7 @@ fn test_change_codec_and_merge() -> Result<()> {
     MockAssertingCodec::new(),
   ))); // Use the default postings format for content.
   let writer = new_writer(dir.clone(), iwconf)?;
-  // The new writer changes the format for subsequent segments only.
+  // Append two batches containing bbb and check that the earlier terms remain searchable.
   if cfg!(feature = "test_log_verbose") {
     println!("TEST: add docs w/ Standard codec for content field");
   }
@@ -228,7 +229,7 @@ fn test_change_codec_and_merge() -> Result<()> {
   writer.commit()?;
   assert_eq!(30, writer.get_doc_stats()?.max_doc);
   assert_query(Term::from_text("content", "bbb"), dir.clone(), 10)?;
-  assert_query(Term::from_text("content", "ccc"), dir.clone(), 10)?; // //
+  assert_query(Term::from_text("content", "ccc"), dir.clone(), 10)?; // The original batch with an id field.
   assert_query(Term::from_text("content", "aaa"), dir.clone(), 10)?;
 
   if cfg!(feature = "test_log_verbose") {
@@ -267,9 +268,8 @@ fn assert_query(t: Term, dir: Arc<DirEnum>, num: usize) -> Result<()> {
   searcher.reader_context.reader().close()
 }
 
-/*
- * Test per field codec support - adding fields with random codecs
- */
+// Reopen the writer for each batch, vary field counts, tokenization and norms,
+// and check the cumulative document count after each optional merge.
 #[test]
 fn test_stress_per_field_codec() -> Result<()> {
   let mut random = random();
@@ -334,7 +334,7 @@ fn do_test_mixed_postings(codec: AssertingCodec) -> Result<()> {
   iwc.set_codec(codec);
   let iw = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
   let mut ft = FieldType::from_ref(&*text_field::TYPE_NOT_STORED)?;
-  // turn on vectors for the checkindex cross-check
+  // Store term vectors with positions and offsets for the index checker to compare with postings.
   ft.set_store_term_vectors(true)?;
   ft.set_store_term_vector_offsets(true)?;
   ft.set_store_term_vector_positions(true)?;
@@ -378,7 +378,7 @@ fn test_merge_called_on_two_formats() -> Result<()> {
   let mut doc = Document::new();
   doc.add(StringField::from_string("f1", "val1", Store::No)?);
   doc.add(StringField::from_string("f2", "val2", Store::Yes)?);
-  doc.add(IntPoint::new("f3", [3])?); // Points are not indexed as postings and should not appear in the merge fields
+  doc.add(IntPoint::new("f3", [3])?); // Neither postings merge should see this point field.
   doc.add(StringField::from_string("f4", "val4", Store::No)?);
   iwriter.add_document(doc)?;
   iwriter.commit()?;

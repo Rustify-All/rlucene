@@ -30,61 +30,37 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::info_stream::InfoStreamMT;
 
-/// [`DocumentsWriterDeleteQueue`] is a non-blocking linked pending deletes
-/// queue. Unlike other queue implementations, we only maintain the tail of the
-/// queue. The delete queue is always used in a context of a set of
-/// [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)
-/// instances and a global delete pool. Each DWPT and the global pool need to
-/// maintain their 'own' head of the queue (as a [`DeleteSlice`]
-/// instance per
-/// [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)).
-/// The differences between DWPT and the global pool are:
+/// A singly linked queue of pending deletes and doc values updates. Appending a node
+/// and assigning its sequence number are serialized by the queue lock. Each node
+/// publishes its successor once, and a separate lock protects the shared tail.
 ///
-/// - DWPT starts maintaining a head after adding its first document (since for
-///   its segment-private deletes, only the deletes after that document are
-///   relevant)
-/// - The global pool starts maintaining the head immediately upon instance
-///   creation by taking the sentinel instance as its initial head
+/// The queue keeps the tail. Each [`DeleteSlice`] tracks its own head and tail. The
+/// global slice starts at the sentinel and accumulates updates for earlier segments.
+/// Each [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)
+/// starts with an empty slice at the tail when it is created. A slice excludes its
+/// head and includes its tail. Shared `Arc` links keep the needed nodes alive until
+/// the slices advance and release them.
 ///
-/// Since each [`DeleteSlice`] maintains its own head and the list
-/// is singly linked through `Arc`s, dropping obsolete references prunes the list. All
-/// nodes in the list that remain relevant should be directly or indirectly
-/// referenced by either:
+/// A per-thread writer finishes a block in the following order.
 ///
-/// - A DWPT's private [`DeleteSlice`]
-/// - The global [`BufferedUpdates`] slice
+/// 1. Reserve IDs and process the documents. Remember the document count before the
+///    block as the exclusive upper bound for private deletes.
+/// 2. Once the entire block has been processed, call [`Self::add_with_slice`] to
+///    append its delete or update node, or [`Self::update_slice`] for an insertion.
+///    The queue sequence number orders this operation relative to other updates.
+/// 3. Apply the slice to the private [`BufferedUpdates`] through that boundary and
+///    reset it. The new documents are outside the delete range.
 ///
-/// Each DWPT and the global delete pool maintain their private
-/// [`DeleteSlice`] instance. For DWPT, updating a slice is
-/// equivalent to atomically finalizing a document. The slice update guarantees
-/// a "happens before" relationship to all other updates in the same indexing
-/// session. When a DWPT updates a document:
-///
-/// 1. Consumes a document and finishes its processing
-/// 2. Updates its private [`DeleteSlice`] through either:
-///    - [`update_slice`](DocumentsWriterDeleteQueue::update_slice), or
-///    - [`add_with_slice`](DocumentsWriterDeleteQueue::add_with_slice) (if the
-///      document has a delete term)
-/// 3. Applies all deletes in the slice to its private
-///    [`BufferedUpdates`] and resets it
-/// 4. Increments its internal document ID
-///
-/// The DWPT doesn't apply its current document's delete term until it updates
-/// its delete slice, ensuring update consistency. If the update fails before
-/// updating the [`DeleteSlice`], the delete term won't be added to either its
-/// private deletes or the global deletes.
-///
-/// # Type References
-/// [`BufferedUpdates`]
-/// [`DeleteSlice`]
-/// [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)
+/// A failure before the block reaches the queue cannot publish its replacement
+/// delete to either the private or the global buffer. A later concurrent delete
+/// remains available for the next slice update.
 pub struct DocumentsWriterDeleteQueue {
   // Serializes operations on the shared queue state.
   queue_lock: Mutex<QueueState>,
   // The current end (latest delete operation) in the delete queue.
   tail: Mutex<Arc<Node>>,
   closed: AtomicBool,
-  // Only acquired to update the global deletes, crate-visible for access by tests.
+  // Protects both the global slice and its accumulated updates. Tests can access this lock.
   pub(crate) global_buffer_lock: Mutex<GlobalBufferState>,
   pub(crate) generation: i64,
   /// Generates the sequence number that IW returns to callers changing the
@@ -120,10 +96,8 @@ impl QueueState {
 }
 
 pub(crate) struct GlobalBufferState {
-  /// Used to record deletes against all prior (already written to disk)
-  /// segments. Whenever any segment flushes, we bundle up this set of
-  /// deletes and insert into the buffered updates stream before the
-  /// newly flushed segment(s).
+  /// Collect updates for earlier segments. A segment flush freezes the global buffer
+  /// and publishes the resulting packet before the new segment.
   global_slice: DeleteSlice,
   global_buffered_updates: BufferedUpdates,
 }
@@ -223,7 +197,7 @@ impl DocumentsWriterDeleteQueue {
       updates,
     )))
   }
-  /// invariant for document update
+  /// Appends an update and sets the private slice boundary to exactly that node.
   pub(crate) fn add_with_slice(
     &self,
     delete_node: Arc<Node>,
@@ -244,6 +218,8 @@ impl DocumentsWriterDeleteQueue {
     Ok(seq_no)
   }
 
+  /// Links the update at the tail under the queue lock and assigns its sequence
+  /// number before another operation can append a node.
   pub(crate) fn add(&self, new_node: Arc<Node>) -> Result<i64> {
     let _queue_lock = self.queue_lock.lock();
     self.ensure_open()?;
@@ -264,9 +240,8 @@ impl DocumentsWriterDeleteQueue {
       Some(global_state) => global_state,
       None => &*self.global_buffer_lock.lock(),
     };
-    //  Check if all items in the global slice were applied,
-    //  if the global slice is up-to-date,
-    //  and if `global_buffered_updates` has changes.
+    // Checks for buffered updates, unapplied nodes in the global slice or newer
+    // nodes beyond its current tail.
     global_state.global_buffered_updates.any() || !global_state.global_slice.is_empty() || {
       let current_tail = self.tail.lock();
       !Arc::ptr_eq(&global_state.global_slice.slice_tail, &current_tail)
@@ -301,30 +276,25 @@ impl DocumentsWriterDeleteQueue {
   ) -> Result<Option<FrozenBufferedUpdates>> {
     let mut global_state = self.global_buffer_lock.lock();
     self.ensure_open()?;
-    // Here we freeze the global buffer so we need to lock it, apply all
-    // deletes in the queue and reset the global slice so unreferenced nodes are dropped.
-    // Take the current tail make this local any
+    // Hold the global buffer lock through the freeze. Applying the slice advances
+    // its head, allowing nodes no longer needed by any slice to be released.
     let current_tail = self.tail.lock().clone();
-    // Changes after this call are applied later
-    // and not relevant here
+    // Capture the tail once. Later appends belong to a subsequent packet.
     if let Some(slice) = caller_slice {
-      // Update the callers slices so we are on the same page
+      // End the caller's private slice at the same node as the frozen global slice.
       slice.slice_tail = current_tail.clone();
     }
     let result = self.freeze_global_buffer_internal(&mut global_state, current_tail)?;
     Ok(result)
   }
-  /// This may freeze the global buffer unless the delete queue has already
-  /// been closed. If the queue has been closed, this method will return
-  /// `None`.
+  /// Freezes outstanding global updates, returning `Ok(None)` for a closed queue
+  /// or an empty buffer.
   pub(crate) fn maybe_freeze_global_buffer(&self) -> Result<Option<FrozenBufferedUpdates>> {
     let mut global_state = self.global_buffer_lock.lock();
 
     if !self.closed.load(Ordering::SeqCst) {
-      // Here we freeze the global buffer so we need to lock it,
-      //  apply all deletes in the queue and reset the global slice
-      // so unreferenced nodes are dropped.
-      let current_tail = self.tail.lock().clone(); // Take the current tail and make this local
+      // Freeze and clear the buffered updates while holding the global lock.
+      let current_tail = self.tail.lock().clone(); // Snapshot the boundary for this freeze.
       self.freeze_global_buffer_internal(&mut global_state, current_tail)
     } else {
       debug_assert!(
@@ -363,7 +333,8 @@ impl DocumentsWriterDeleteQueue {
     let tail = self.tail.lock().clone();
     DeleteSlice::new(tail)
   }
-  /// Negative result means there were new deletes since we last applied.
+  /// Assigns a sequence number even when the slice is current. A negative result
+  /// signals that the tail moved and the caller must apply the new entries.
   pub(crate) fn update_slice(&self, slice: &mut DeleteSlice) -> Result<i64> {
     let _queue_lock = self.queue_lock.lock();
     self.ensure_open()?;
@@ -377,20 +348,21 @@ impl DocumentsWriterDeleteQueue {
       }
     };
     if let Some(current_tail) = current_tail {
-      // new deletes arrived since we last checked
+      // Include all entries up to the observed tail and signal the change.
       slice.slice_tail = current_tail;
       seq_no = -seq_no;
     }
     Ok(seq_no)
   }
 
-  /// Just like `update_slice`, but does not assign a sequence number.
+  /// Moves the global slice to the supplied tail without allocating a sequence
+  /// number. Returns whether the tail changed.
   fn update_slice_no_seq_no(
     global_state: &mut GlobalBufferState,
     current_tail: &Arc<Node>,
   ) -> bool {
     if !Arc::ptr_eq(&global_state.global_slice.slice_tail, current_tail) {
-      // New deletes arrived since the last check
+      // The global slice has not yet included this tail.
       global_state.global_slice.slice_tail = Arc::clone(current_tail);
       true
     } else {
@@ -469,21 +441,22 @@ impl DocumentsWriterDeleteQueue {
   pub(crate) fn get_last_sequence_number(&self) -> i64 {
     self.next_seq_no.load(Ordering::SeqCst) - 1
   }
-  /// Inserts a gap in the sequence numbers.
-  /// This is used by IW during flush or commit to ensure any in-flight
-  /// threads get sequence numbers inside the gap.
+  /// Reserves a gap by advancing the counter without assigning the intervening
+  /// numbers to new operations. Aborting all writers uses this to move past
+  /// operations that may still be in flight.
   pub(crate) fn skip_sequence_numbers(&self, jump: i64) {
     self.next_seq_no.fetch_add(jump, Ordering::SeqCst);
   }
 
-  /// Returns the maximum completed sequence number for this queue.
+  /// Reports the last sequence number once this queue has advanced its counter.
+  /// Until then, consult the preceding generation's counter or the initial value.
   pub(crate) fn get_max_completed_seq_no(&self) -> i64 {
     let seq_no = self.next_seq_no.load(Ordering::SeqCst);
 
     if self.start_seq_no < seq_no {
       self.get_last_sequence_number()
     } else {
-      // If we haven't advanced the sequence number, fall back to the previous queue
+      // No sequence number has been consumed in this generation yet.
       let value = self.previous_max_seq_id.get();
       debug_assert!(
         value < self.start_seq_no,
@@ -495,17 +468,10 @@ impl DocumentsWriterDeleteQueue {
     }
   }
 
-  /// Advances the queue to the next queue on flush. This carries over the
-  /// generation to the next queue and sets the maximum sequence number
-  /// based on the given `max_num_pending_ops`. This method can only be
-  /// called once; subsequently, the returned queue should be used.
-  ///
-  /// # Arguments
-  /// - `max_num_pending_ops`: The maximum number of possible concurrent
-  ///   operations that will execute on this queue after it was advanced.
-  ///
-  /// # Returns
-  /// A new `DocumentsWriterDeleteQueue` as the successor of this queue.
+  /// Creates the successor queue for a full flush. Reserve `max_num_pending_ops`
+  /// sequence numbers for operations that may still run against this queue, then
+  /// one for the flush boundary. The successor starts immediately after that
+  /// boundary with the generation incremented by one. A second advance is an error.
   pub(crate) fn advance_queue(
     &self,
     max_num_pending_ops: i64,
@@ -530,8 +496,8 @@ impl DocumentsWriterDeleteQueue {
     ))
   }
 
-  /// Returns the maximum sequence number for this queue.
-  /// This value will change once this queue is advanced.
+  /// Returns the inclusive sequence limit. Advancing replaces `i64::MAX` with
+  /// the reserved boundary of this generation.
   pub(crate) fn get_max_seq_no(&self) -> i64 {
     self.max_seq_no.load(Ordering::SeqCst)
   }
@@ -554,11 +520,11 @@ impl Accountable for DocumentsWriterDeleteQueue {
   }
 }
 
-/// A delete slice for buffered updates.
+/// A private cursor over shared updates, excluding the head and including the tail.
 pub(crate) struct DeleteSlice {
   // Each slice is updated through exclusive access, even though the nodes are shared.
-  slice_head: Arc<Node>, // Head of the slice
-  slice_tail: Arc<Node>, // Tail of the slice
+  slice_head: Arc<Node>, // Exclusive start.
+  slice_tail: Arc<Node>, // Inclusive end.
 }
 
 impl DeleteSlice {
@@ -566,9 +532,7 @@ impl DeleteSlice {
   /// node.
   pub(crate) fn new(current_tail: Arc<Node>) -> Self {
     Self {
-      // Initially this is a 0 length slice pointing to the 'current' tail
-      // of the queue. Once we update the slice we only need
-      // to assign the tail and have a new slice
+      // The initial slice is empty. Moving only the tail exposes later entries.
       slice_head: current_tail.clone(),
       slice_tail: current_tail,
     }
@@ -576,13 +540,12 @@ impl DeleteSlice {
 
   pub(crate) fn apply(&mut self, del: &mut BufferedUpdates, doc_id_upto: i32) -> Result<()> {
     if Arc::ptr_eq(&self.slice_head, &self.slice_tail) {
-      // 0 length slice
+      // Identical node pointers mean that no updates are pending in this slice.
       return Ok(());
     }
-    // When we apply a slice we take the head and get its next as our first
-    //item to apply and continue until we applied the tail. If the head and
-    //tail in this slice are not equal then there will be at least one more
-    //present node in the slice!
+    // Start with the successor of the head and apply through the tail, inclusive.
+    // A missing link before the tail violates the slice invariant. Advance the head
+    // only after the entire slice has been applied successfully.
     {
       let mut current = &self.slice_head;
       loop {
@@ -604,7 +567,7 @@ impl DeleteSlice {
     Ok(())
   }
   pub(crate) fn reset(&mut self) {
-    // Reset to a 0 length slice
+    // Release the consumed prefix by moving the head to the tail.
     if !Arc::ptr_eq(&self.slice_head, &self.slice_tail) {
       self.slice_head = self.slice_tail.clone();
     }
@@ -626,7 +589,7 @@ impl DeleteSlice {
   }
 }
 
-/// Represents a node in a linked list.
+/// One shared queue entry and its link to the next entry.
 pub(crate) struct Node {
   /// The successor is published once, before the queue advances its tail.
   next: OnceLock<Arc<Node>>,
@@ -643,6 +606,8 @@ impl Node {
 }
 impl Drop for Node {
   fn drop(&mut self) {
+    // Release the unshared prefix iteratively to avoid recursive drops on long chains.
+    // A node with another owner keeps the rest of the chain alive.
     let mut next = self.next.take();
     while let Some(node) = next {
       match Arc::into_inner(node) {
@@ -666,7 +631,7 @@ impl Display for Node {
     write!(f, "{}", self.item)
   }
 }
-// empty node
+// The sentinel anchors the first empty slice. Applying it is an error.
 pub(crate) struct EmptyNode;
 impl Default for EmptyNode {
   fn default() -> Self {
@@ -691,7 +656,7 @@ impl Display for EmptyNode {
     write!(f, "")
   }
 }
-// term node
+// A single term delete.
 pub(crate) struct TermNode {
   item: Term,
 }
@@ -710,7 +675,7 @@ impl Display for TermNode {
     write!(f, "del={}", self.item)
   }
 }
-// query node
+// A single query delete.
 pub(crate) struct QueryNode {
   item: Query,
 }
@@ -732,7 +697,7 @@ impl Display for QueryNode {
     }
   }
 }
-// query node array
+// Query deletes appended together at one sequence number.
 pub(crate) struct QueryNodeArray {
   item: Vec<Query>,
 }
@@ -755,7 +720,7 @@ impl Display for QueryNodeArray {
   }
 }
 
-// term node array
+// Term deletes appended together at one sequence number.
 pub(crate) struct TermNodeArray {
   item: Vec<Term>,
 }
@@ -786,7 +751,8 @@ impl Display for TermNodeArray {
   }
 }
 
-// doc values update node
+// A batch of binary or numeric doc values updates. Applying the node buffers
+// the changes under the caller's document ID limit.
 
 pub(crate) struct DocValuesUpdatesNode {
   item: Vec<DocValuesUpdate>,

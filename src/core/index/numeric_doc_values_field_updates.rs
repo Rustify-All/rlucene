@@ -35,7 +35,8 @@ use crate::core::util::packed::paged_growable_writer::PagedGrowableWriter;
 use crate::core::util::packed::paged_mutable::PagedMutable;
 use std::mem::size_of_val;
 
-/// A `DocValuesFieldUpdates` which holds updates of documents, of a single [`NumericDocValuesField`](crate::core::document::numeric_doc_values_field::NumericDocValuesField).
+/// Buffers numeric DocValues updates for one field. The shared update machinery
+/// tracks document IDs while this buffer holds values at the corresponding indices.
 pub(crate) struct NumericDocValuesFieldUpdates {
   values: AbstractPagedMutable<AbstractPagedMutableBaseEnum>,
   min_value: i64,
@@ -55,6 +56,9 @@ impl NumericDocValuesFieldUpdates {
       values_iter: None,
     })
   }
+  // For a known range, store offsets from the minimum with enough bits to cover
+  // the full span. Wrapping subtraction and addition preserve the bit pattern even
+  // when the span exceeds i64::MAX.
   pub(crate) fn with_range(min_value: i64, max_value: i64) -> Result<NumericDocValuesFieldUpdates> {
     let bits_per_value = PackedInts::unsigned_bits_required(max_value.wrapping_sub(min_value));
     let sub_reader = AbstractPagedMutableBaseEnum::Mutable(PagedMutable::with_overhead_ratio(

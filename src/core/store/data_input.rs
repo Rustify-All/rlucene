@@ -24,9 +24,9 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
-// Reserve for medium-sized metadata collections, where the benchmarks show
-// a benefit. Small and unusually large collections keep ordinary growth.
-// The entry count comes from the input file, so never reserve without a bound.
+// Consider preallocation for metadata collections with 8 to 1024 entries.
+// The count comes from the file. Keep the reservation bounded and use
+// ordinary growth for small or unusually large collections.
 const MAX_INITIAL_STRING_COLLECTION_CAPACITY: i32 = 1024;
 
 // Keep the extra reservation logic out of the ordinary decoding methods, so
@@ -40,7 +40,7 @@ fn read_medium_string_map<DI: DataInput + ?Sized>(
   for i in 0..4 {
     let key = input.read_string()?.into_owned();
     let value = input.read_string()?.into_owned();
-    // Only reserve if the initial entries actually need a larger table.
+    // Reserve for the declared count only if the first four keys are distinct.
     if i == 3 && map.len() == 3 && !map.contains_key(&key) {
       map.reserve(count as usize - map.len());
     }
@@ -63,6 +63,7 @@ fn read_medium_string_set<DI: DataInput + ?Sized>(
   let mut set = HashSet::new();
   for i in 0..4 {
     let value = input.read_string()?.into_owned();
+    // As with map keys, wait for four distinct entries before reserving.
     if i == 3 && set.len() == 3 && !set.contains(&value) {
       set.reserve(count as usize - set.len());
     }
@@ -101,16 +102,10 @@ pub trait DataInput: Display + DataInputExt {
   /// # See Also
   /// [`DataOutput::write_byte`](crate::core::store::data_output::DataOutput::write_byte)
   fn read_byte(&mut self) -> Result<u8>;
-  /// Reads the next `len` bytes, borrowing a contiguous input range when possible.
-  ///
-  /// The result borrows this input until its last use. Callers that need to keep
-  /// bytes across another input operation must obtain ownership. This entry uses
-  /// the same read semantics as [`Self::read_bytes`], independent of buffer policy.
-  /// Implementations may borrow their own reusable scratch buffer when the
-  /// input cannot provide a contiguous view. Borrowed alone does not imply
-  /// zero copying. A result that needs to outlive the borrow must be owned.
-  /// On success the input advances by `len`. On failure it retains the state
-  /// changes of the ordinary read path; reads are not rolled back.
+  /// Reads the next `len` bytes and advances by that length on success. A
+  /// borrowed result can point into the input or into reusable scratch space
+  /// filled by copying. Take ownership to keep the bytes across another input
+  /// operation. A failed read can leave partial progress and is not rolled back.
   fn get_bytes(&mut self, len: usize) -> Result<Cow<'_, [u8]>>;
   /// Reads a specified number of bytes into an array at the specified offset.
   ///
@@ -122,20 +117,12 @@ pub trait DataInput: Display + DataInputExt {
   /// # See Also
   /// [`DataOutput::write_bytes_range`](crate::core::store::data_output::DataOutput::write_bytes_range)
   fn read_bytes(&mut self, b: &mut [u8], offset: usize, len: usize) -> Result<()>;
-  /// Reads a specified number of bytes into an array at the specified offset,
-  /// with control over whether the read should be buffered. Callers who
-  /// have their own buffer should pass `false` for `use_buffer`.
+  /// Reads `len` bytes into `b` starting at `offset`. Pass `false` for the
+  /// buffering hint if the caller already buffers reads.
   /// [`BufferedIndexInput`](crate::core::store::buffered_index_input::BufferedIndexInput)
-  /// respects this hint. The default implementation ignores it.
-  ///
-  /// # Arguments
-  /// * `b` - The array to read bytes into.
-  /// * `offset` - The offset in the array to start storing bytes.
-  /// * `len` - The number of bytes to read.
-  /// * `use_buffer` - Set to `false` if the caller handles buffering.
-  ///
-  /// # See Also
-  /// [`DataOutput::write_bytes_with_len`](crate::core::store::data_output::DataOutput::write_bytes_with_len)
+  /// honors this hint. The default delegates to [`Self::read_bytes`] and
+  /// ignores it. See also
+  /// [`DataOutput::write_bytes_with_len`](crate::core::store::data_output::DataOutput::write_bytes_with_len).
   fn read_bytes_with_buffer(
     &mut self,
     b: &mut [u8],
@@ -170,22 +157,16 @@ pub trait DataInput: Display + DataInputExt {
     Ok(i32::from_le_bytes([b1, b2, b3, b4]))
   }
 
-  /// Reads a group of variable-length integers into `dst` starting at `offset`.
-  /// Random-access inputs can often decode a group more efficiently.
+  /// Reads four group-varint values into `dst` starting at `offset`. A random-access
+  /// input can decode them directly from the current block when enough bytes remain.
   ///
   /// This API is experimental.
   fn read_group_vint(&mut self, dst: &mut [i32], offset: usize) -> Result<()>;
-  /// Reads an `i32` stored in a variable-length format. Reads between one and
-  /// five bytes, with smaller values taking fewer bytes. Negative numbers
-  /// are supported but should be avoided.
-  ///
-  /// # Format
-  /// The format is described further in
-  /// [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint).
-  ///
-  ///
-  /// # See Also
+  /// Decodes the low seven bits of each byte, least significant group first.
   /// [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint)
+  /// uses one to five bytes, with five for negative values. The default decoder
+  /// reads until the continuation bit clears, using wrapping shifts without
+  /// enforcing a five-byte limit.
   #[inline]
   fn read_vint(&mut self) -> Result<i32> {
     read_vint_by_byte(self)
@@ -240,13 +221,8 @@ pub trait DataInput: Display + DataInputExt {
     Ok(())
   }
 
-  /// Reads a specified number of `f32` values into a slice at the
-  /// specified offset.
-  ///
-  /// # Arguments
-  /// * `dst` - The slice to read values into.
-  /// * `offset` - The offset in the slice to start storing `f32` values.
-  /// * `len` - The number of `f32` values to read.
+  /// Reads `len` little-endian 32-bit patterns into `dst` starting at `offset`,
+  /// interpreting each with `f32::from_bits`.
   fn read_floats(&mut self, dst: &mut [f32], offset: usize, len: usize) -> Result<()> {
     CoreHelper::check_from_index_size(offset, len, dst.len())?;
     let mut i = 0;
@@ -257,17 +233,12 @@ pub trait DataInput: Display + DataInputExt {
     Ok(())
   }
 
-  /// Reads an `i64` stored in a variable-length format. Reads between one and
-  /// nine bytes, with smaller values taking fewer bytes. Negative numbers
-  /// are not supported.
-  ///
-  /// # Format
-  /// The format is described further in
+  /// Decodes seven bits per byte as in
   /// [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint).
-  ///
-  ///
-  /// # See Also
   /// [`DataOutput::write_vlong`](crate::core::store::data_output::DataOutput::write_vlong)
+  /// writes nonnegative values in one to nine bytes. The default decoder also
+  /// accepts the tenth byte used by [`Self::read_zlong`] and continues with
+  /// wrapping shifts until the continuation bit clears.
   fn read_vlong(&mut self) -> Result<i64> {
     let mut b = self.read_byte()? as i64;
     let mut i = b & 0x7F;
@@ -288,11 +259,12 @@ pub trait DataInput: Display + DataInputExt {
   fn read_zlong(&mut self) -> Result<i64> {
     Ok(BitUtil::zig_zag_decode_i64(self.read_vlong()? as u64))
   }
-  /// Reads a string, borrowing valid UTF-8 from the input or its scratch buffer.
-  /// Obtain ownership to retain the result across another input operation.
+  /// Reads a VInt byte length followed by UTF-8 bytes. Valid text can borrow
+  /// from the input or its scratch buffer. Invalid sequences become replacement
+  /// characters in an owned string. Take ownership to keep borrowed text across
+  /// another read.
   ///
-  /// # See Also
-  /// [`DataOutput::write_string`](crate::core::store::data_output::DataOutput::write_string)
+  /// See [`DataOutput::write_string`](crate::core::store::data_output::DataOutput::write_string).
   fn read_string<'a>(&'a mut self) -> Result<std::borrow::Cow<'a, str>> {
     let length = self.read_vint()?.try_convert()?;
     Ok(match self.get_bytes(length)? {

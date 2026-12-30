@@ -122,7 +122,8 @@ where
 
 // LeafCollector supplies the current Scorable directly to collect.
 impl TermsWithScoreCollector<(), ()> {
-  /// Chooses the right TermsWithScoreCollector implementation.
+  /// Collects `field` from sorted or sorted-set doc values according to its multiplicity.
+  /// The score mode determines how to combine scores for each term.
   #[allow(dead_code)]
   pub(super) fn create<V: CollectorVisitor>(
     field: &str,
@@ -239,7 +240,7 @@ impl<F: Function> TermsWithScoreCollector<F, Avg> {
   }
 }
 
-// SV.Avg
+// For single-valued averages, a missing value contributes to the empty term.
 impl<LR: LeafReader> LeafCollector
   for TermsWithScoreLeafCollector<'_, SortedDocValuesFunction<'_>, LR, Avg>
 {
@@ -358,7 +359,7 @@ impl<LR: LeafReader, F: SortedSetFunction, M: Mode> LeafCollector
   }
 }
 
-// MV.Avg
+// For multi-valued averages, count the document once for each of its terms.
 impl<LR: LeafReader, F: SortedSetFunction> LeafCollector
   for TermsWithScoreLeafCollector<'_, F, LR, Avg>
 {

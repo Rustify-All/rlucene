@@ -17,10 +17,11 @@
 use crate::core::util::attribute::Attribute;
 use crate::core::util::error::lucene_error::Result;
 
-/// Determines the position of this token relative to the previous `Token` in a [`TokenStream`](crate::core::analysis::token_stream::TokenStream),
+/// Determines the position of this token relative to the previous token in a [`TokenStream`](crate::core::analysis::token_stream::TokenStream),
 /// used in phrase searching.
 ///
-/// The default value is `1`.
+/// The default value is `1`. At the start of a field, indexing requires
+/// a positive first increment. A later increment of zero is valid.
 ///
 /// Common uses include the following.
 ///
@@ -52,7 +53,7 @@ pub trait PositionIncrementAttribute: Attribute {
   /// See [`Self::get_position_increment`].
   fn set_position_increment(&mut self, position_increment: i32) -> Result<()>;
 
-  /// Returns the position increment of this Token.
+  /// Returns the position increment of the current token.
   ///
   /// # See
   ///

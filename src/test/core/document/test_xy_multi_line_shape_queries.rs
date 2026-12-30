@@ -28,7 +28,8 @@ use crate::test::core::document::test_xy_line_shape_queries::LineValidator;
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::{Rng, RngExt};
 
-/// Random Cartesian bounding box, line, and polygon query tests for randomly indexed arrays of lines.
+/// Exercises box, line, polygon, point and distance queries over `XYShape`.
+/// Each nonmissing value represents one to four Cartesian lines.
 struct TestXYMultiLineShapeQueries;
 
 impl BaseXYShapeTestCaseHook for TestXYMultiLineShapeQueries {

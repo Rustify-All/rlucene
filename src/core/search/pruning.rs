@@ -22,10 +22,10 @@ pub enum Pruning {
   /// Not allowed to skip documents.
   #[default]
   None,
-  /// Allowed to skip documents that compare strictly better than the top
-  /// value, or strictly worse than the bottom value.
+  /// May skip hits strictly before the paging boundary or strictly after the
+  /// queue bottom. Ties may still be decided by another sort key.
   GreaterThan,
-  /// Allowed to skip documents that compare better than the top value,
-  /// or worse than or equal to the bottom value.
+  /// May also skip ties with the bottom. A single numeric sort with a full
+  /// queue can tighten the paging bound to exclude ties there as well.
   GreaterThanOrEqualTo,
 }

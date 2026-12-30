@@ -26,12 +26,11 @@ use rand::Rng;
 #[allow(dead_code)] // for quick search
 pub struct TestLucene94FieldInfosFormat;
 
-// Ensures that all expected vector similarity functions are translatable
-// in the format.
+// Check the order of the similarity functions identified by field-info ordinals.
 #[test]
 fn test_vector_similarity_funcs() {
-  // This does not necessarily have to be all similarity functions, but
-  // differences should be considered carefully.
+  // The format may support a subset of the available functions. Reordering
+  // these entries would change the meaning of ordinals in existing files.
   let expected_values = [
     VectorSimilarityFunction::Euclidean,
     VectorSimilarityFunction::DotProduct,

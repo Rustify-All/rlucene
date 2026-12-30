@@ -48,11 +48,9 @@ use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 #[allow(dead_code)] // for quick search
 struct TestDocument;
 
-/// Tests the [`Document::remove_field`] method for a brand-new [`Document`]
-/// that has not been indexed yet.
-///
-/// # Errors
-/// - Returns an error if execution fails.
+/// Check that a stored binary field is unindexed and that adding another
+/// binary value under the same name preserves both byte sequences in order.
+/// Removing the string field leaves both binary values intact.
 #[test]
 fn test_binary_field() -> Result<()> {
   let binary_val = "this text will be stored as a byte array in the index";
@@ -112,11 +110,8 @@ fn test_binary_field() -> Result<()> {
   assert_eq!(doc.get_fields().len(), 0);
   Ok(())
 }
-/// Tests the [`Document::remove_field`] method for a brand-new [`Document`]
-/// that has not been indexed yet.
-///
-/// # Errors
-/// - Returns an error if execution fails.
+/// Remove all occurrences of a name or just the first matching field in
+/// a new document. Repeated removal of an absent name has no effect.
 #[test]
 fn test_remove_for_new_document() -> Result<()> {
   let mut doc = make_document_with_fields()?;
@@ -181,6 +176,7 @@ fn test_constructor_exceptions() -> Result<()> {
   let mut doc = Document::new();
   let mut ft2 = FieldType::new();
   ft2.set_stored(true)?;
+  // Requesting term vectors on an unindexed field fails when the document is added.
   ft2.set_store_term_vectors(true)?;
   doc.add(Field::from_string("name", "value", ft2)?);
 
@@ -203,7 +199,8 @@ fn test_clear_document() -> Result<()> {
   Ok(())
 }
 
-// Lucene checks at runtime that callers cannot modify the returned field list.
+// The Java test attempts to mutate the field list at runtime. Here get_fields
+// returns a shared slice, so the type system rules out that operation.
 #[test]
 #[ignore = "Java-only: Document::get_fields returns an immutable Rust slice by type"]
 fn test_get_fields_immutable() -> Result<()> {
@@ -227,7 +224,7 @@ fn test_get_values_for_indexed_document() -> Result<()> {
   let reader = writer.get_reader(&mut random)?;
   let searcher = index_searcher::from_reader(reader)?;
 
-  // search for something that does exist
+  // Look up the document by its first keyword value.
   let query = TermQuery::new(Term::from_text("keyword", "test1"));
 
   // The unfiltered keyword query should match one document.
@@ -341,8 +338,7 @@ fn do_assert(doc: &Document, from_index: bool) -> Result<()> {
   assert_eq!(keyword_field_values.len(), 2);
   assert_eq!(text_field_values.len(), 2);
   assert_eq!(unindexed_field_values.len(), 2);
-  // this test cannot work for documents retrieved from the index
-  // since unstored fields will obviously not be returned
+  // Only the original document includes the unstored fields.
   if !from_index {
     assert_eq!(unstored_field_values.len(), 2);
   }
@@ -371,8 +367,7 @@ fn do_assert(doc: &Document, from_index: bool) -> Result<()> {
     unindexed_field_values[1].string_value()?.unwrap().as_ref(),
     "test2"
   );
-  // this test cannot work for documents retrieved from the index
-  // since unstored fields will obviously not be returned
+  // Only the original document includes the unstored fields.
   if !from_index {
     assert_eq!(
       unstored_field_values[0].string_value()?.unwrap().as_ref(),
@@ -414,7 +409,7 @@ fn test_field_set_value() -> Result<()> {
   let searcher = index_searcher::from_reader(reader)?;
 
   let query = TermQuery::new(Term::from_text("keyword", "test"));
-  // The unfiltered keyword query should match all three documents.
+  // The keyword stays constant as the document is reused with three different IDs.
   let top_docs = searcher.search(query, 1000)?;
   let hits = top_docs.score_docs();
   assert_eq!(hits.len(), 3);
@@ -467,7 +462,7 @@ fn test_invalid_fields() -> Result<()> {
 
 #[test]
 fn test_numeric_field_as_string() -> Result<()> {
-  // build document
+  // Verify that stored integers are exposed as strings in insertion order.
   let mut doc = Document::new();
   doc.add(StoredField::from_i32("int", 5)?);
   assert_eq!("5", doc.get("int")?.unwrap().as_ref());
@@ -478,7 +473,7 @@ fn test_numeric_field_as_string() -> Result<()> {
   let values = doc.get_values("int")?;
   assert!(values.iter().map(|v| v.as_ref()).eq(["5", "4"]));
 
-  // index it
+  // Repeat the same checks after loading the stored fields from the index.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let iw = RandomIndexWriter::new(&mut random, dir.clone())?;

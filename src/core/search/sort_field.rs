@@ -52,25 +52,20 @@ use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
 
-/// Stores information about how to sort documents by terms in an individual
-/// field. Fields must be indexed to sort by them.
+/// Describes one sort criterion. The built-in numeric and term comparators read
+/// doc values. Sorting by score or document ID does not require a named field.
 ///
-/// Sorting on a numeric field that is indexed with both doc values and points
-/// may use an optimization to skip non-competitive documents. This optimization
-/// relies on the assumption that the same data is stored in these points and
-/// doc values.
-///
-/// Sorting on a SORTED(_SET) field that is indexed with both doc values and
-/// term index may use an optimization to skip non-competitive documents. This
-/// optimization relies on the assumption that the same data is stored in these
-/// term index and doc values.
+/// Comparators may skip noncompetitive documents using numeric points or a
+/// term index for sorted or sorted-set values. This requires the indexed data
+/// to match the doc values, including the numeric type used to encode points.
 #[derive(Clone)]
 pub struct SortField {
   field: Option<String>,
+  /// Determines how values of this field are interpreted for sorting.
   pub(crate) type_: SortFieldType,
   // Custom sorts obtain their comparator from this source.
   pub(crate) comparator_source: Option<FieldComparatorSourceEnum>,
-  /// defaults to natural order
+  /// Reverses the natural order when set. Defaults to `false`.
   pub(crate) reverse: bool,
   /// Determines how missing values are ordered and supplies numeric defaults.
   pub(crate) missing_value: Option<MissingValueEnum>,
@@ -81,22 +76,8 @@ pub struct SortField {
 }
 
 impl SortField {
-  /// Creates a sort by terms in the given field with the type of term values
-  /// explicitly given.
-  ///
-  /// # Arguments
-  ///
-  /// - `field`: Name of the field to sort by. Can be `None` if `field_type`
-  ///   is `SCORE` or `DOC`.
-  /// - `field_type`: Type of values in the terms.
-  /// - `sub_sort_field`: Provides additional (or customized) sorting
-  ///   functionality. This could be a trait or type that encapsulates more
-  ///   advanced logic.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the field is `None` and the type is not `SCORE` or
-  /// `DOC`.
+  /// Sorts by `field` according to `field_type` in its natural order.
+  /// Only score and document-ID sorts allow the field name to be `None`.
   pub fn new<T>(field: Option<T>, field_type: SortFieldType) -> Result<Self>
   where
     T: Into<String>,
@@ -104,23 +85,8 @@ impl SortField {
     let field = field.map(|f| f.into());
     SortField::init_field_type(field, field_type)
   }
-  /// Creates a sort, possibly in reverse, by terms in the given field with
-  /// the type of term values explicitly given.
-  ///
-  /// # Arguments
-  ///
-  /// - `field`: Name of the field to sort by. Can be `None` if `field_type`
-  ///   is `SCORE` or `DOC`.
-  /// - `field_type`: Type of values in the terms.
-  /// - `reverse`: `true` if natural order should be reversed.
-  /// - `Sub_sort_field`: An additional sorting criterion or a custom
-  ///   implementation that provides extended sorting logic. It can be used to
-  ///   define advanced or secondary sorting behavior.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the `field` is `None` and the `field_type` is not
-  /// `SCORE` or `DOC`.
+  /// Creates the same sort as [`Self::new`] and reverses its order when `reverse`
+  /// is true. Only score and document-ID sorts can omit the field name.
   pub fn with_reverse<T>(field: Option<T>, field_type: SortFieldType, reverse: bool) -> Result<Self>
   where
     T: Into<String>,
@@ -129,21 +95,8 @@ impl SortField {
     result.reverse = reverse;
     Ok(result)
   }
-  /// Creates a sort with a custom comparison function and an optional
-  /// sub-sort field.
-  ///
-  /// # Arguments
-  ///
-  /// - `field`: Name of the field to sort by.
-  /// - `comparator`: A source that returns a comparator for sorting hits;
-  ///   cannot be `None`
-  /// - `sub_sort_field`: An additional sorting criterion or a custom
-  ///   implementation that provides extended sorting logic. It can be used to
-  ///   define advanced or secondary sorting behavior.
-  /// # Errors
-  ///
-  /// Returns an error if the `field` is `None` and the `field_type` is not
-  /// `SCORE` or `DOC`.
+  /// Creates a custom sort for a named field. A missing `field` returns an error.
+  /// Supply the comparator source in `Some`. Debug builds assert its presence.
   pub fn with_comparator<T>(
     field: Option<T>,
     comparator: Option<FieldComparatorSourceEnum>,
@@ -157,22 +110,8 @@ impl SortField {
     result.comparator_source = comparator;
     Ok(result)
   }
-  /// Creates a sort, possibly in reverse, with a custom comparison function
-  /// and an optional sub-sort field.
-  ///
-  /// # Arguments
-  ///
-  /// - `field`: Name of the field to sort by.
-  /// - `comparator`: A source that returns a comparator for sorting hits.
-  ///   cannot be `None`
-  /// - `reverse`: `true` if natural order should be reversed.
-  /// - `Sub_sort_field`: An additional sorting criterion or a custom
-  ///   implementation that provides extended sorting logic. It can be used to
-  ///   define advanced or secondary sorting behavior.
-  /// # Errors
-  ///
-  /// Returns an error if the `field` is `None` and the `field_type` is not
-  /// `SCORE` or `DOC`.
+  /// Creates a custom sort with [`Self::with_comparator`] and applies `reverse`.
+  /// The field name and comparator source have the same requirements.
   pub fn with_comparator_reverse<T>(
     field: Option<T>,
     comparator: Option<FieldComparatorSourceEnum>,
@@ -216,19 +155,11 @@ impl SortField {
   pub fn get_missing_value(&self) -> Option<&MissingValueEnum> {
     self.missing_value.as_ref()
   }
-  /// Returns the name of the field.
-  ///
-  /// This could return `None` if the sort is by `SCORE` or `DOC`.
-  ///
-  /// # Returns
-  /// The name of the field, or `None` if the sort is by `SCORE` or `DOC`.
+  /// Borrows the configured field name. Score and document-ID sorts may omit it.
   pub fn get_field(&self) -> Option<&str> {
     self.field.as_deref()
   }
-  /// Returns the type of contents in the field.
-  ///
-  /// # Returns
-  /// One of the constants: `SCORE`, `DOC`, `STRING`, `INT`, or `FLOAT`.
+  /// Returns the [`SortFieldType`] that selects the comparator.
   pub fn get_type(&self) -> SortFieldType {
     self.type_
   }
@@ -239,65 +170,43 @@ impl SortField {
   pub fn get_reverse(&self) -> bool {
     self.reverse
   }
-  /// Enables/disables numeric sort optimization to use the indexed data.
-  ///
-  /// Enabled by default. By default, sorting on a numeric field activates point sort optimization
-  /// that can efficiently skip over non-competitive hits. Sort optimization has a number of
-  /// requirements, one of which is that [`SortFieldType`] matches the Point type with which the field
-  /// was indexed (e.g. sort on IntPoint field should use [`SortFieldType::Int`]). Another requirement
-  /// is that the same data is indexed with points and doc values for the field.
-  ///
-  /// By default, sorting on a SORTED(_SET) field activates sort optimization that can efficiently
-  /// skip over non-competitive hits. Sort optimization requires that the same data is indexed with
-  /// term index and doc values for the field.
-  ///
-  /// # Parameters
-  /// - `optimize_sort_with_indexed_data`: providing `false` disables the optimization, in cases where
-  ///   these requirements can't be met.
+  /// Controls whether a comparator may use indexed data to skip noncompetitive
+  /// hits. Enabled by default. Numeric points and doc values must hold the same
+  /// values and the point type must agree with the sort type. For instance,
+  /// use [`SortFieldType::Int`] with `IntPoint`. For sorted and sorted-set values,
+  /// the term index must contain the same data as the doc values.
   ///
   /// # Deprecated
-  /// Should only be used for compatibility with 8.x indices that got created with inconsistent data
-  /// across fields, or the wrong sort configuration in the index sort.
+  /// Pass `false` for compatibility with older 8.x indices if these requirements
+  /// are violated or the index sort was configured incorrectly.
   pub fn set_optimize_sort_with_indexed_data(&mut self, optimize_sort_with_indexed_data: bool) {
     self.optimize_sort_with_indexed_data = optimize_sort_with_indexed_data
   }
-  ///  Returns whether sort optimization should be optimized with points index
+  /// Returns whether the comparator may use indexed data for skipping.
   pub fn get_optimize_sort_with_indexed_data(&self) -> bool {
     self.optimize_sort_with_indexed_data
   }
-  /// Enables/disables numeric sort optimization to use the Points index.
-  ///
-  /// Enabled by default. By default, sorting on a numeric field activates point sort optimization
-  /// that can efficiently skip over non-competitive hits. Sort optimization has a number of
-  /// requirements, one of which is that [`SortFieldType`] matches the Point type with which the field
-  /// was indexed (e.g. sort on IntPoint field should use [`SortFieldType::Int`]). Another requirement
-  /// is that the same data is indexed with points and doc values for the field.
-  ///
-  /// # Parameters
-  /// - `optimize_sort_with_points`: providing `false` disables the optimization, in cases where these
-  ///   requirements can't be met.
+  /// Delegates to [`Self::set_optimize_sort_with_indexed_data`]. This controls
+  /// the same flag for numeric points and indexed terms.
   ///
   /// # Deprecated
-  /// Should only be used for compatibility with 8.x indices that got created with inconsistent data
-  /// across fields, or the wrong sort configuration in the index sort.
-  /// This is a duplicate method for [`SortField::set_optimize_sort_with_indexed_data`].
+  /// Kept for compatibility with 8.x indices whose data or sort configuration
+  /// prevents safe skipping.
   pub fn set_optimize_sort_with_points(&mut self, optimize_sort_with_points: bool) {
     self.set_optimize_sort_with_indexed_data(optimize_sort_with_points);
   }
 
-  /// Returns whether sort optimization should be optimized with points index.
-  ///
-  /// # Returns
-  /// Whether sort optimization should be optimized with points index.
+  /// Returns the shared flag for skipping with indexed data.
   ///
   /// # Deprecated
-  /// This is a duplicate method for [`SortField::get_optimize_sort_with_indexed_data`].
+  /// Alias for [`Self::get_optimize_sort_with_indexed_data`].
   pub fn get_optimize_sort_with_points(&self) -> bool {
     self.get_optimize_sort_with_indexed_data()
   }
 }
 impl SortFiledBase for SortField {
-  /// Set the value to use for documents that don't have a value.
+  /// Sets the substitute for a missing numeric value or the placement of missing
+  /// term values. Rejects incompatible types and unsupported sort criteria.
   fn set_missing_value<T>(&mut self, missing_value: T) -> Result<()>
   where
     T: Into<MissingValueEnum>,
@@ -703,8 +612,7 @@ impl SortFieldProvider for Provider {
   }
 }
 
-/// Specifies the type of the terms to be sorted, or special types such as
-/// [`Self::Custom`].
+/// Selects a built-in comparator, a custom source, or a sort requiring rewrite.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 pub enum SortFieldType {
   /// Sort by document score (relevance). Sort values are `f32` and higher
@@ -715,36 +623,31 @@ pub enum SortFieldType {
   /// values are at the front.
   Doc,
 
-  /// Sort using term values as `String`. Sort values are `String` and lower
-  /// values are at the front.
+  /// Sort by increasing term bytes. Compare ordinals within a segment and use
+  /// the actual bytes when comparing values from different segments.
   String,
 
-  /// Sort using term values as encoded `i32`. Sort values are `i32` and
-  /// lower values are at the front. Fields must either be not indexed or
-  /// indexed with [`IntPoint`](crate::core::document::int_point::IntPoint).
+  /// Sort by increasing `i32` doc values. Point-based skipping requires the
+  /// same values indexed with [`IntPoint`](crate::core::document::int_point::IntPoint).
   Int,
 
-  /// Sort using term values as encoded `f32`. Sort values are `f32` and
-  /// lower values are at the front. Fields must either be not indexed or
-  /// indexed with [`FloatPoint`](crate::core::document::float_point::FloatPoint).
+  /// Sort by increasing `f32` doc values. Point-based skipping requires the
+  /// same values indexed with [`FloatPoint`](crate::core::document::float_point::FloatPoint).
   Float,
 
-  /// Sort using term values as encoded `i64`. Sort values are `i64` and
-  /// lower values are at the front. Fields must either be not indexed or
-  /// indexed with [`LongPoint`](crate::core::document::long_point::LongPoint).
+  /// Sort by increasing `i64` doc values. Point-based skipping requires the
+  /// same values indexed with [`LongPoint`](crate::core::document::long_point::LongPoint).
   Long,
 
-  /// Sort using term values as encoded `f64`. Sort values are `f64` and
-  /// lower values are at the front. Fields must either be not indexed or
-  /// indexed with [`DoublePoint`](crate::core::document::double_point::DoublePoint).
+  /// Sort by increasing `f64` doc values. Point-based skipping requires the
+  /// same values indexed with [`DoublePoint`](crate::core::document::double_point::DoublePoint).
   Double,
 
-  /// Sort using a custom comparator. Sort values are ordered by the comparator's Rust
-  /// [`Ord`] semantics.
+  /// Use the comparator created by the configured comparator source.
   Custom,
 
-  /// Sort using term values as `String`, but comparing by value (using [`str::cmp`]) for all
-  /// comparisons. This is typically slower than [`Self::String`], which uses ordinals.
+  /// Compare term bytes directly for every comparison. This can be slower than
+  /// [`Self::String`], which can compare ordinals within a segment.
   StringVal,
 
   /// Force rewriting of [`SortField`] using [`SortField::rewrite`] before it can
@@ -803,9 +706,9 @@ impl Display for SortFieldType {
 
 #[derive(Clone)]
 pub enum MissingValueEnum {
-  /// Pass this to `set_missing_value` to have missing string values sort first.
+  /// Place missing terms first in natural order, last in reversed order.
   StringFirst,
-  /// Pass this to `set_missing_value` to have missing string values sort last.
+  /// Place missing terms last in natural order, first in reversed order.
   StringLast,
   Int(i32),
   Long(i64),
@@ -882,7 +785,7 @@ impl PartialEq for MissingValueEnum {
       },
       MissingValueEnum::Float(val) => {
         if let MissingValueEnum::Float(other_val) = other {
-          // NaN sorts after all other values, regardless of its sign.
+          // The sortable encoding equates all NaNs and distinguishes signed zeros.
           NumericUtils::float_to_sortable_int(*val)
             == NumericUtils::float_to_sortable_int(*other_val)
         } else {
@@ -891,7 +794,7 @@ impl PartialEq for MissingValueEnum {
       },
       MissingValueEnum::Double(val) => {
         if let MissingValueEnum::Double(other_val) = other {
-          // NaN sorts after all other values, regardless of its sign.
+          // The sortable encoding equates all NaNs and distinguishes signed zeros.
           NumericUtils::double_to_sortable_long(*val)
             == NumericUtils::double_to_sortable_long(*other_val)
         } else {
@@ -1153,19 +1056,9 @@ pub trait SortFiledBase: Display {
   fn set_missing_value<T>(&mut self, missing_value: T) -> Result<()>
   where
     T: Into<MissingValueEnum>;
-  /// Rewrites this [`SortField`], returning a new [`SortField`] if a change is made.
-  ///
-  /// Implementations should provide this method to define their rewriting behavior when this
-  /// [`SortField`] is of type [`SortFieldType::Rewritable`].
-  ///
-  /// # Arguments
-  ///
-  /// * `searcher` – The [`IndexSearcher`] used during rewriting.
-  ///
-  /// # Returns
-  ///
-  /// * `Some(SortField)` – if a rewritten sort field was created.
-  /// * `None` – if no rewriting is needed and the current sort field should be kept as is.
+  /// Resolves a rewritable sort field using the supplied searcher. Return
+  /// `Ok(Some(field))` for a replacement or `Ok(None)` to keep the original.
+  /// The default keeps the original field.
   fn rewrite<IRC, SIM>(&self, _reader: &IndexSearcher<IRC, SIM>) -> Result<Option<SortFieldEnum>>
   where
     SIM: Similarity,
@@ -1178,17 +1071,15 @@ pub trait SortFiledBase: Display {
   /// Whether the relevance score is needed to sort documents.
   fn needs_scores(&self) -> bool;
   type IndexSort: IndexSorter;
-  /// Returns an [`IndexSorter`] used for sorting index segments by this [`SortField`].
-  ///
-  /// If this [`SortField`] cannot be used for index sorting (for example, if it uses scores or other
-  /// query-dependent values), returns `None`.
-  ///
-  /// SortFields that implement this method should also implement a companion [`SortFieldProvider`] to
-  /// serialize and deserialize the sort in index segment headers.
+  /// Returns a sorter for use when writing index segments, or `Ok(None)` if
+  /// this criterion depends on scores or otherwise cannot order the index.
+  /// Provide a companion [`SortFieldProvider`] for persistent sorts so segment
+  /// metadata can be written and read.
   fn get_index_sorter(&self) -> Result<Option<Self::IndexSort>>;
   fn serialize<DO>(&self, out: &mut DO) -> Result<()>
   where
     DO: DataOutput;
   type FieldComparator: FieldComparator;
+  /// Creates the comparator for the requested hit capacity and pruning strategy.
   fn get_comparator(&self, num_hits: usize, pruning: Pruning) -> Result<Self::FieldComparator>;
 }

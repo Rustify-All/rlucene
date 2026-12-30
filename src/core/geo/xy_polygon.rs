@@ -26,8 +26,8 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
 
-/// Represents a polygon in cartesian space. You can construct the Polygon directly with `Vec<f32>`,
-/// `Vec<f32>` x, y arrays coordinates.
+/// A Cartesian polygon with a closed outer ring and optional holes.
+/// The polygon owns boxed slices of `f32` coordinates and holes.
 #[derive(Clone, Debug)]
 pub struct XYPolygon {
   x: Box<[f32]>,
@@ -51,7 +51,9 @@ pub struct XYPolygon {
 }
 
 impl XYPolygon {
-  /// Creates a new Polygon from the supplied x, y arrays, and optionally any holes.
+  /// Builds the outer ring from equal-length coordinate sequences with at
+  /// least four entries, including the repeated closing vertex. Holes may
+  /// not themselves have holes. All coordinates must be finite.
   pub fn new<A, B, H>(x: A, y: B, holes: H) -> Result<Self>
   where
     A: Into<Vec<f32>>,
@@ -111,7 +113,8 @@ impl XYPolygon {
       min_y = CoreHelper::min_f32(XYEncodingUtils::check_val(y[i])?, min_y);
       max_y = CoreHelper::max_f32(y[i], max_y);
 
-      // Accumulate signed area relative to the closing vertex to determine the winding order.
+      // Form each cross product in f32 relative to the closing vertex,
+      // then widen the result for the f64 winding sum.
       winding_sum += ((x[j] - x[num_pts]) * (y[i] - y[num_pts])
         - (y[j] - y[num_pts]) * (x[i] - x[num_pts])) as f64;
 
@@ -136,7 +139,7 @@ impl XYPolygon {
       winding_order,
     })
   }
-  /// returns the number of vertex points
+  /// Counts the vertices in the shell, including the repeated closing vertex.
   pub fn num_points(&self) -> usize {
     self.x.len()
   }
@@ -171,7 +174,8 @@ impl XYPolygon {
     &self.holes[i]
   }
 
-  /// Returns the winding order (CW, COLINEAR, CCW) for the polygon shell
+  /// Returns `Ccw` for a negative winding sum and `Cw` otherwise. A zero
+  /// sum is classified as `Cw`.
   pub fn get_winding_order(&self) -> WindingOrder {
     self.winding_order
   }

@@ -54,10 +54,11 @@ const EXTRA: &str = "extra";
 #[allow(dead_code)] // for quick search
 struct TestSimpleExplanationsWithFillerDocs {
   context: BaseExplanationTestContext,
-  /// Number of empty documents inserted after each test document.
+  /// Number of filler documents inserted after each test document.
   num_filler_docs: usize,
-  /// Number of empty documents inserted before the first test document.
+  /// Number of filler documents inserted before the first test document.
   pre_filler_docs: usize,
+  /// When set, each filler is a random test document marked with this additional field.
   extra: Option<&'static str>,
 }
 

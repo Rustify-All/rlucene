@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Postings formats that can delegate to different formats for each field.
+//! Select postings, doc values and vector formats by field and restrict
+//! the merge state to the fields handled by each format.
 
 pub mod per_field_doc_values_format;
 pub mod per_field_knn_vectors_format;

@@ -52,7 +52,7 @@ use rand::prelude::StdRng;
 use rand::{Rng, RngExt};
 use std::collections::{HashMap, HashSet};
 
-/// Basic tests of PerFieldKnnVectorsFormat.
+/// Tests per-field vector format selection, including merges and dimension limits.
 #[allow(dead_code)] // for quick search
 struct TestPerFieldKnnVectorsFormat {
   codec: RandomCodec,
@@ -184,7 +184,7 @@ fn test_two_fields_two_formats() -> Result<()> {
   writer.add_document(&mut doc)?;
   writer.close()?;
 
-  // Check that each format was used to write the expected field
+  // Each recording format should see only its assigned field.
   assert_eq!(
     HashSet::from(["field1".to_string()]),
     format1.fields_written()
@@ -194,7 +194,7 @@ fn test_two_fields_two_formats() -> Result<()> {
     format2.fields_written()
   );
 
-  // Double-check the vectors were written
+  // Reopen the segment and check that a nearest-neighbor search finds one hit per field.
   {
     let reader = directory_reader::open(dir.clone())?;
     let leaf = get_only_leaf_reader(reader)?;
@@ -260,7 +260,7 @@ fn test_merge_uses_new_format() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
-  // Check that the new format was used while merging
+  // Each format selected by the new writer must record its own field during the merge.
   assert_eq!(
     HashSet::from(["field1".to_string()]),
     format1.fields_written()
@@ -303,7 +303,7 @@ fn test_max_dimensions_per_field_format() -> Result<()> {
   writer.add_document(doc2)?;
   writer.close()?;
 
-  // Check that the vectors were written
+  // Search each field with its own dimension, 32 for field1 and 33 for field2.
   {
     let reader = directory_reader::open(dir.clone())?;
     let searcher = new_searcher_with_reader(reader)?;

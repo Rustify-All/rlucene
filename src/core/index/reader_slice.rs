@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/// Subreader slice from a parent composite reader.
+/// Describes a subreader by its starting document ID, length and reader index
+/// in a composite view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReaderSlice {
   pub start: usize,

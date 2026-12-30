@@ -144,11 +144,10 @@ where
     ))
   }
   pub fn num_docs(&self) -> Result<i32> {
-    // Skip `ensure_open` here to avoid its cost. Compute `num_docs` lazily so that
-    // creating a wrapper that hides documents stays cheap until the count is needed.
-    // The relaxed load can allow concurrent callers to recompute the count, which
-    // is acceptable because the subreaders likely cache their own counts.
-    // This corresponds to Java's opaque read: http://gee.cs.oswego.edu/dl/html/j9mm.html#opaquesec.
+    // Skip the open-state check on this hot path. Defer counting live documents until first
+    // use so wrappers that hide documents stay cheap to construct. A relaxed load suffices
+    // for the count alone. Racing callers may both compute it, but subreaders typically
+    // cache their counts too.
     let num_docs = self.num_docs.load(Ordering::Relaxed);
     if num_docs != -1 {
       return Ok(num_docs);
@@ -260,7 +259,7 @@ where
     }
     Ok(total)
   }
-  /// Helper method for implementations to get the document base of a sub-reader index.
+  /// Returns the first global document ID assigned to the subreader at `reader_index`.
   pub fn reader_base(&self, reader_index: usize) -> Result<usize> {
     if reader_index >= self.sub_reader.len() {
       return Err(LuceneError::illegal_argument(
@@ -443,7 +442,7 @@ where
 {
   type IndexInput = <R::StoredFields as RawStoredFieldsReader>::IndexInput;
 }
-/// Helper method for implementations to get the corresponding reader for a document ID.
+/// Validates a global document ID and returns the index of the subreader that owns it.
 pub fn reader_index(doc_id: i32, max_doc: i32, starts: &[usize]) -> Result<usize> {
   if doc_id < 0 || doc_id >= max_doc {
     return Err(LuceneError::illegal_argument(format!(

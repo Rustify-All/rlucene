@@ -38,7 +38,7 @@ pub trait Tokenizer: TokenStream {
 }
 
 pub struct TokenizerBase<A: TokenStreamAttributes = Attributes> {
-  /// The text source for this Tokenizer.
+  /// Active reader, or a guard against reading outside a reset stream.
   pub(crate) input: ReaderEnum,
   /// Reader that becomes the active input on [`TokenStream::reset`].
   pub(crate) input_pending: ReaderEnum,
@@ -63,8 +63,8 @@ impl<A: TokenStreamAttributes> Drop for TokenizerBase<A> {
 }
 
 impl<A: TokenStreamAttributes> Closeable for TokenizerBase<A> {
-  /// Releases resources associated with this stream.
-  /// Tokenizer implementations must also call this method to close the input reader.
+  /// Closes the active reader. On success, releases the active and pending
+  /// inputs. Tokenizers must forward `close` so a new reader can be staged.
   fn close(&mut self) -> Result<()> {
     self.input.close()?;
     // LUCENE-2387. Release both readers after close so their storage can be reclaimed.
@@ -81,6 +81,8 @@ impl<A: TokenStreamAttributes> TokenStream for TokenizerBase<A> {
     self.default_end()
   }
 
+  /// Moves the pending reader into the active slot. A second reset
+  /// without new input leaves the tokenizer with an illegal-state reader.
   fn reset(&mut self) -> Result<()> {
     self.default_reset()?;
     self.input = std::mem::take(&mut self.input_pending);
@@ -96,8 +98,9 @@ impl<A: TokenStreamAttributes> TokenStream for TokenizerBase<A> {
     &mut self.token_stream_base.att
   }
 
-  /// Stages a new reader for the next reset. An analyzer typically uses this
-  /// to reuse a tokenizer after its previous input has been closed.
+  /// Stages a reader for the next reset. Returns an illegal-state error
+  /// if the previous reader is still active. Calling this twice before
+  /// reset replaces the pending reader.
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
     if !matches!(self.input, ReaderEnum::IllegalState(_)) {
       return Err(LuceneError::illegal_state(

@@ -40,45 +40,32 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::SeqCst;
 
-/// This struct keeps track of each [`SegmentInfos`] instance that is still "live", either because it
-/// corresponds to a `segments_N` file in the [`Directory`] (a "commit", i.e. a committed
-/// [`SegmentInfos`]) or because it's an in-memory [`SegmentInfos`] that a writer is actively
-/// updating but has not yet committed. This struct uses simple reference counting to map the live
-/// [`SegmentInfos`] instances to individual files in the [`Directory`].
+/// Tracks file references from retained commits, the latest non-commit checkpoint
+/// and other users of the writer. Several commits can share the same files. A file
+/// becomes eligible for deletion when its last reference is released.
 ///
-/// The same directory file may be referenced by more than one [`IndexCommit`], i.e. more than one
-/// [`SegmentInfos`]. Therefore we count how many commits reference each file. When all the commits
-/// referencing a certain file have been deleted, the refcount for that file becomes zero, and the
-/// file is deleted.
+/// [`IndexDeletionPolicy`] selects commits to retire at initialization, on new
+/// commits and when the policy is revisited. The default policy,
+/// [`KeepOnlyLastCommitDeletionPolicy`](crate::core::index::keep_only_last_commit_deletion_policy::KeepOnlyLastCommitDeletionPolicy),
+/// keeps the newest commit. This deleter releases references for retired commits
+/// and delegates physical removal to the file deleter and directory.
 ///
-/// A separate deletion policy trait ([`IndexDeletionPolicy`]) is consulted on creation.
-/// (`on_init`) and once per commit (`on_commit`), to decide when a commit should be removed.
-///
-/// It is the business of the [`IndexDeletionPolicy`] to choose when to delete commit points. The
-/// actual mechanics of file deletion, retrying, etc., derived from the deletion of commit points is
-/// the business of the `IndexFileDeleter`.
-///
-/// The current default deletion policy is [`KeepOnlyLastCommitDeletionPolicy`](crate::core::index::keep_only_last_commit_deletion_policy::KeepOnlyLastCommitDeletionPolicy), which removes all
-/// prior commits when a new commit has completed. This matches the behavior before 2.2.
-///
-/// Note that you must hold the `write.lock` before instantiating This struct. It opens `segments_N`
-/// file(s) directly with no retry logic.
+/// Hold the write lock before constructing the deleter. It reads `segments_N`
+/// files directly without retrying failed reads.
 pub struct IndexFileDeleter<D>
 where
   D: Directory,
 {
-  /// Holds all commits (segments_N) currently in the index.
-  /// This will have just 1 commit if you are using the
-  /// default delete policy (KeepOnlyLastCommitDeletionPolicy).
-  /// Other policies may leave commit points live for longer
-  /// in which case this list would be longer than 1.
+  /// Known commits in generation order after initialization. A new index can
+  /// have none. The default policy retains only the newest commit, while other
+  /// policies may retain several.
   commits: Vec<Arc<CommitPoint<D>>>,
 
-  /// Holds files we had incref'd from the previous non-commit checkpoint.
+  /// Files retained by the latest non-commit checkpoint, also across intervening commits.
   last_files: Option<CheckpointFiles>,
 
-  /// Commits that the IndexDeletionPolicy have decided to delete.
-  // This shared flag signals pending deletions. The individual commits record which ones to remove.
+  /// Shared signal that at least one commit has been marked for deletion.
+  // Each commit keeps its own deletion flag to identify the entries to remove.
   commits_to_delete: Arc<AtomicBool>,
 
   info_stream: InfoStreamMT,
@@ -86,7 +73,7 @@ where
   directory_orig: Arc<D>,
   directory: Arc<IndexWriterDir<D>>,
 
-  /// Whether the starting commit was deleted.
+  /// Whether the startup policy marked the incoming commit for deletion.
   pub(crate) starting_commit_deleted: bool,
 
   file_deleter: FileDeleter<D, MessengerImpl>,
@@ -95,8 +82,9 @@ impl<D> IndexFileDeleter<D>
 where
   D: Directory,
 {
-  /// Initialize the deleter: find all previous commits in the Directory, incref the files they reference, call the policy to let it delete commits.
-  /// This will remove any files not referenced by any of the commits.
+  /// Finds existing commits and counts references to their files before
+  /// applying the deletion policy. This lets the deleter remove unreferenced
+  /// files without deleting files still needed by retained commits.
   #[allow(clippy::too_many_arguments)]
   pub fn new<P, I>(
     files: I,
@@ -112,7 +100,7 @@ where
     P: IndexDeletionPolicy<Arc<CommitPoint<D>>>,
     I: IntoIterator<Item = String>,
   {
-    // init fields
+    // Track the incoming generation independently of the newest listed commit.
     let files = files.into_iter();
     let commits = Vec::new();
     let mut last_segment_infos: Option<SegmentInfos<D>> = None;
@@ -127,7 +115,7 @@ where
             )?;
     }
 
-    // create file_deleter
+    // Use the writer directory for file operations and the original directory for commit identity.
     let file_deleter = FileDeleter::new(
       directory.clone(),
       Some(MessengerImpl::new(info_stream.clone(), false)),
@@ -155,7 +143,7 @@ where
           || is_segments
           || file.starts_with(IndexFileNames::PENDING_SEGMENTS)
         {
-          // Add this file to refCounts with initial count 0:
+          // Register new names at zero without resetting references already acquired.
           if is_segments {
             index_file_deleter.file_deleter.init_ref_count(&file);
             // Read each segments file as a commit and retain all files it references.
@@ -193,13 +181,8 @@ where
       && current_commit_point.is_none()
       && initial_index_exists
     {
-      // We did not in fact see the segments_N file
-      // corresponding to the segment_infos that was passed
-      // in.  Yet, it must exist, because our caller holds
-      // the write lock.  This can happen when the directory
-      // listing was stale (eg when index accessed via NFS
-      // client with stale directory listing cache).  So we
-      // try now to explicitly open this commit point:
+      // A stale listing, for example on NFS, can omit the incoming commit. The
+      // write lock protects it, so try opening its known file name directly.
       let sis = SegmentInfos::read_commit(directory_orig.clone(), &file);
       let sis = sis.map_err(|e| {
         if e.is_io_error() {
@@ -233,16 +216,17 @@ where
     }
 
     if is_reader_init {
-      // Incoming SegmentInfos may have NRT changes not yet visible in the latest commit, so we have
-      // to protect its files from deletion too:
+      // A near-real-time reader can reference uncommitted files. Protect those
+      // files before collecting abandoned ones.
       index_file_deleter.checkpoint(segment_infos, false, policy)?;
     }
 
-    // keep commits sorted by generation
+    // Present commits to the deletion policy from oldest to newest.
     index_file_deleter.commits.sort_unstable();
 
     let pending = directory_orig.get_pending_deletions()?;
-    // The tracked index files exclude the write lock.
+    // Include pending deletions when reserving generations. Those names may
+    // still be in use even though they no longer appear in directory listings.
     let relevant_files = index_file_deleter.file_deleter.get_all_files();
     if !pending.is_empty() {
       let relevant_files = relevant_files.chain(pending.iter());
@@ -259,7 +243,8 @@ where
       )?;
     }
 
-    // inflate gens and delete abandoned files
+    // Only after reserving generations can we discard abandoned files. Every
+    // commit file discovered above should already have a positive count.
     let unrefed = index_file_deleter.file_deleter.get_unrefed_files()?;
     for file in &unrefed {
       if file.starts_with(IndexFileNames::SEGMENTS) {
@@ -277,11 +262,9 @@ where
     index_file_deleter
       .file_deleter
       .delete_owned_files_if_no_ref(unrefed)?;
-    // Finally, give policy a chance to remove things on
-    // startup:
+    // Let the policy mark obsolete commits before releasing their references.
     policy.on_init(&index_file_deleter.commits)?;
-    // Always protect the incoming segment_infos since
-    // sometime it may not be the most recent commit
+    // Protect the incoming state even if the writer opened an older commit.
     index_file_deleter.checkpoint(segment_infos, false, policy)?;
 
     index_file_deleter.starting_commit_deleted = match current_commit_point {
@@ -322,7 +305,8 @@ where
       },
     }
   }
-  /// Removes pending commit points by decrementing every referenced segment file.
+  /// Releases file references for commits marked by the policy and removes them
+  /// from the ordered list. Other commits or checkpoints may still use the files.
   fn delete_commits(&mut self) -> Result<()> {
     #[cfg(test)]
     let _execution_scope = ExecutionScope::enter(
@@ -333,15 +317,15 @@ where
       return Ok(());
     }
     let mut removed = smallvec::SmallVec::<_, 2>::new();
-    // commits retains each owner until the compaction below.
+    // Borrow the marked entries. The commits vector owns them until compaction.
     for commit in &self.commits {
       if commit.is_deleted() {
         removed.push(commit);
       }
     }
 
-    // First decref all files that had been referred to by
-    // the now-deleted commits:
+    // Continue releasing other commits after a decrement error or panic. Keep
+    // the first failure and attach subsequent failures to it.
     let mut first_failure: Option<CaughtResult> = None;
     for commit in removed {
       if self.info_stream.is_enabled("IFD") {
@@ -370,7 +354,7 @@ where
     }
     self.commits_to_delete.store(false, SeqCst);
 
-    // Now compact commits to remove deleted ones (preserving the sort):
+    // Preserve generation order when compacting the list before reporting a failure.
     self.commits.retain(|commit| !commit.is_deleted());
 
     if let Some(first_failure) = first_failure {
@@ -379,11 +363,10 @@ where
     Ok(())
   }
 
-  /// Writer calls this when it has hit an error and had to roll back, to tell us that there may now be unreferenced files in the filesystem.
-  /// So we re-list the filesystem and delete such files.
-  /// If `segment_name` is present, we will only delete files corresponding to that segment.
+  /// Rescans the entire directory during rollback. Remove unreferenced codec,
+  /// commit and pending commit files, excluding the writer lock.
   pub(crate) fn refresh(&self) -> Result<()> {
-    // debug_assert!(self.locked());
+    // The writer holds its inner lock across the rescan and deletion.
     let mut to_delete = HashSet::new();
 
     let files = self.directory.list_all()?;
@@ -394,8 +377,8 @@ where
       let is_segments = file_name.starts_with(IndexFileNames::SEGMENTS);
       let is_pending_segments = file_name.starts_with(IndexFileNames::PENDING_SEGMENTS);
 
-      // we only try to clear out pending_segments_N during rollback(), because we don't
-      // ref-count it
+      // A pending commit file has no normal checkpoint reference. Include it
+      // in this rollback scan so an interrupted commit can be cleaned up.
       if !is_lock_file
         && !self.file_deleter.exists(&file_name)
         && (is_codec_match || is_segments || is_pending_segments)
@@ -422,10 +405,9 @@ where
     }
     true
   }
-  /// Revisits the [`IndexDeletionPolicy`] by calling its [`IndexDeletionPolicy::on_commit()`] again with the known commits.
-  /// This is useful when using a deletion policy that holds onto index commits.
-  /// The application may know that some commits are no longer held by the policy and call `IndexWriter::delete_unused_files()`,
-  /// which will attempt to delete those unused commits again.
+  /// Runs [`IndexDeletionPolicy::on_commit`] again if there are known commits.
+  /// [`IndexWriter::delete_unused_files`](crate::core::index::index_writer::IndexWriter::delete_unused_files)
+  /// uses this path to reconsider commits after a policy stops protecting them.
   pub(crate) fn revisit_policy<P>(&mut self, policy: &P) -> Result<()>
   where
     P: IndexDeletionPolicy<Arc<CommitPoint<D>>>,
@@ -444,18 +426,14 @@ where
 
     Ok(())
   }
-  /// For definition of “check point” see [`IndexWriter`](crate::core::index::index_writer::IndexWriter) comments: “Clarification: Check Points (and commits)”.
+  /// Records a consistent [`SegmentInfos`] state after its files have been written.
   ///
-  /// Writer calls this when it has made a “consistent change” to the index, meaning new files are
-  /// written to the index and the in-memory [`SegmentInfos`] have been modified to point to those files.
+  /// A commit takes its own references, including `segments_N`, appends a commit
+  /// point and runs the deletion policy. It leaves the non-commit checkpoint intact.
   ///
-  /// This may or may not be a commit (`segments_N` may or may not have been written).
-  ///
-  /// We simply incref the files referenced by the new [`SegmentInfos`] and decref the files we had
-  /// previously seen (if any).
-  ///
-  /// If this is a commit, we also call the policy to give it a chance to remove other commits. If
-  /// any commits are removed, we decref their files as well.
+  /// A non-commit checkpoint acquires the new file references before releasing the
+  /// previous checkpoint so files present in both stay protected. It excludes
+  /// `segments_N` and does not call the policy.
   pub fn checkpoint<P>(
     &mut self,
     segment_infos: &SegmentInfos<D>,
@@ -470,18 +448,19 @@ where
       ExecutionOwner::IndexFileDeleter,
       ExecutionMethod::Checkpoint,
     );
-    // `IndexFileDeleter` runs while the writer's inner mutex is held.
+    // Writer operations serialize checkpoints under the inner mutex. Initialization
+    // can also checkpoint the incoming state before the writer is published.
     let t0 = std::time::Instant::now();
 
     {
       if self.info_stream.is_enabled("IFD") {
-        // TODO:
+        // TODO: Log the checkpoint details here. Elapsed time is reported below.
       }
     }
     if is_commit {
       let files = segment_infos.files(true)?;
       self.inc_ref_files(files.iter())?;
-      // Append to our commits list:
+      // The commit point takes ownership of the file set just counted.
       self.commits.push(Arc::new(CommitPoint::new(
         Arc::clone(&self.commits_to_delete),
         Arc::clone(&self.directory_orig),
@@ -492,9 +471,11 @@ where
       debug_assert!(self.assert_commits_are_not_deleted(&self.commits));
       // Let the deletion policy choose which commits to retire.
       policy.on_commit(&self.commits)?;
-      // Decref files for commits that were deleted by the policy:
+      // Release the references of commits marked by the policy.
       self.delete_commits()?;
     } else {
+      // A single segment with only base files can share its immutable file set.
+      // Otherwise collect all files referenced by the current segment list.
       let new_files = if let [info] = segment_infos.iter()
         && info.has_only_base_files()
       {
@@ -503,7 +484,7 @@ where
         CheckpointFiles::Owned(segment_infos.files(false)?)
       };
       self.inc_ref_files(new_files.as_set().iter())?;
-      // DecRef old files from the last checkpoint, if any:
+      // Release the previous non-commit checkpoint after protecting its replacement.
       let old_files = self.last_files.take();
       self.dec_ref(old_files.iter().flat_map(|files| files.as_set().iter()))?;
       drop(old_files);
@@ -539,7 +520,8 @@ where
     self.file_deleter.inc_ref(files)
   }
 
-  /// Decrefs all provided files, even on error; returns first error hit, if any.
+  /// Attempts all decrements and deletion of files whose counts reach zero.
+  /// Reports the first failure, retaining later failures as suppressed errors.
   pub(crate) fn dec_ref<'a, I>(&mut self, files: I) -> Result<()>
   where
     I: IntoIterator<Item = &'a String>,
@@ -556,7 +538,8 @@ where
   pub fn exists(&self, file_name: &str) -> bool {
     self.file_deleter.exists(file_name)
   }
-  /// Deletes the specified files, but only if they are new (have not yet been incref'd)
+  /// Deletes candidate files with no positive reference count, including names
+  /// already registered with a count of zero.
   pub(crate) fn delete_new_files<'a, I>(&self, files: I) -> Result<()>
   where
     I: IntoIterator<Item = &'a String>,
@@ -592,8 +575,9 @@ where
     Ok(())
   }
 }
-/// Holds details for each commit point. This struct is also passed to the deletion policy.
-/// Note: This struct has a natural ordering that is inconsistent with equals.
+/// Snapshot of a commit passed to the deletion policy. Equality includes the
+/// identity of the original directory and the generation. Ordering compares
+/// generations and requires both commits to belong to the same directory.
 pub struct CommitPoint<D> {
   pub(crate) files: Vec<String>,
   pub(crate) segments_file_name: String,
@@ -614,7 +598,8 @@ where
     segment_infos: &SegmentInfos<D>,
     referenced_files: Option<HashSet<String>>,
   ) -> Result<Self> {
-    // TODO：是不是只要保存segment的ID就行,避免一些拷贝
+    // TODO: Investigate sharing commit metadata to reduce copying. A retained
+    // commit must still expose its own user data and complete set of file names.
     let user_data = segment_infos.get_user_data().clone();
     let segments_file_name = segment_infos
       .get_segments_file_name()
@@ -699,7 +684,8 @@ where
     self.directory_orig.clone()
   }
 
-  /// Called only be the deletion policy, to remove this commit point from the index.
+  /// Marks this commit once and signals the deleter. The policy callback does
+  /// not release any files directly.
   fn delete(&self) -> Result<()> {
     if !self.deleted.swap(true, SeqCst) {
       self
@@ -764,9 +750,9 @@ impl Messenger for MessengerImpl {
 use crate::core::index::index_writer::WRITE_LOCK_NAME;
 use crate::core::index::segment_infos::generation_from_segments_file_name;
 
-/// Set all gens beyond what we currently see in the directory, to avoid double-write in cases
-/// where the previous [`IndexWriter`](crate::core::index::index_writer::IndexWriter) did not gracefully close/rollback (e.g. OS/machine crashed or
-/// lost power).
+/// Reserves names seen in the directory, including files left by an interrupted
+/// write. Advance the segment counter and per-segment update generations past
+/// observed values. The commit generation itself is incremented at write time.
 pub(crate) fn inflate_gens<'a, D, I>(
   infos: &mut SegmentInfos<D>,
   files: I,
@@ -777,11 +763,10 @@ where
 {
   let mut max_segment_gen = i64::MIN;
   let mut max_segment_name = i64::MIN;
-  // Confusingly, this is the union of liveDocs, field infos, doc values
-  // (and maybe others, in the future) gens.  This is somewhat messy,
-  // since it means DV updates will suddenly write to the next gen after
-  // live docs' gen, for example, but we don't have the APIs to ask the
-  // codec which file is which:
+  // A codec cannot identify the kind of update from the file name here.
+  // Track the highest generation across live documents, field metadata
+  // and doc values together. A doc values update may therefore skip ahead
+  // to the generation after a live documents file.
   let mut max_per_segment_gen = HashMap::with_capacity(infos.size());
 
   for file_name in files {
@@ -794,8 +779,8 @@ where
           max_segment_gen = max_segment_gen.max(gen_);
         },
         Err(e) => {
-          // trash file: we have to handle this since we allow anything starting with 'segments'
-          // here
+          // The prefix check also accepts unrelated names. Ignore invalid numbers
+          // but propagate other errors.
           if !matches!(e.kind(), LuceneErrorKind::NumberFormat(_)) {
             return Err(e);
           }
@@ -808,8 +793,7 @@ where
           max_segment_gen = max_segment_gen.max(gen_);
         },
         Err(e) => {
-          // trash file: we have to handle this since we allow anything starting with
-          // 'pending_segments' here
+          // A pending prefix alone does not guarantee a numeric generation.
           if !matches!(e.kind(), LuceneErrorKind::NumberFormat(_)) {
             return Err(e);
           }
@@ -826,7 +810,7 @@ where
         file_name.to_lowercase().ends_with(".tmp")
       };
       if is_temp_file {
-        // A temp file: don't try to look at its gen
+        // Temporary files reserve neither segment numbers nor update generations here.
         continue;
       }
       max_segment_name = max_segment_name.max(i64::from_str_radix(&segment_name[1..], 36)?);
@@ -839,7 +823,8 @@ where
           cur_gen = cur_gen.max(gen_);
         },
         Err(e) => {
-          // trash file: we have to handle this since codec regex is only so good
+          // A codec-like name can have a nonnumeric generation. Ignore that parse
+          // failure and propagate errors of other kinds.
           if !matches!(e.kind(), LuceneErrorKind::NumberFormat(_)) {
             return Err(e);
           }
@@ -849,7 +834,7 @@ where
     }
   }
 
-  // Generation is advanced before write:
+  // Keep the highest commit generation as the base for the next increment.
   let next_gen = infos.get_generation().max(max_segment_gen);
   infos.set_next_write_generation(next_gen)?;
 

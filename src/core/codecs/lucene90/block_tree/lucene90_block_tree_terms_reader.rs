@@ -38,27 +38,22 @@ use std::sync::Arc;
 
 type FieldReaders<I, PR> = Box<[Arc<FieldReader<I, PR>>]>;
 
-/// A block-based terms index and dictionary that assigns terms to variable
-/// length blocks according to how they share prefixes. The terms index is a
-/// prefix trie whose leaves are term blocks. The advantage of this approach is
-/// that `seek_exact` is often able to determine a term cannot exist without
-/// doing any IO, and intersection with Automata is very fast. Note that this
-/// terms dictionary has its own fixed terms index (i.e., it does not support a
-/// pluggable terms index implementation).
+/// Reads a term dictionary grouped by common prefixes. Each field has
+/// a fixed finite-state transducer (FST) backed by the `.tip` input. Its
+/// outputs identify blocks in `.tim`. An exact seek can often rule out a
+/// term from the index alone, avoiding a dictionary block read. Automaton
+/// intersection uses prefixes to skip whole subtrees.
 ///
-/// **NOTE**: this terms dictionary supports `min/max_items_per_block` during
-/// indexing to control how much memory the terms index uses.
+/// As in a [burst trie](https://citeseer.ist.psu.edu/viewdoc/summary?doi=10.1.1.18.3499),
+/// prefixes group terms into blocks. The writer can split a large group
+/// into floor blocks selected by the first byte after the prefix. The
+/// minimum and maximum entry counts chosen at write time affect the size
+/// of the index and the amount of scanning required within each block.
 ///
-/// The data structure used by this implementation is very similar to a [burst
-/// trie](https://citeseer.ist.psu.edu/viewdoc/summary?doi=10.1.1.18.3499), but with added logic to break
-/// up too-large blocks of all terms sharing a given prefix into smaller ones.
-///
-/// Use [`CheckIndex`](crate::core::index::check_index::CheckIndex) with the `-verbose` option to see summary statistics on the
-/// blocks in the dictionary.
-///
-/// See [`Lucene90BlockTreeTermsWriter`](crate::core::codecs::lucene90::block_tree::lucene90_block_tree_terms_writer::Lucene90BlockTreeTermsWriter).
-///
-/// [`Lucene90BlockTreeTermsWriter`]: crate::core::codecs::lucene90::block_tree::lucene90_block_tree_terms_writer::Lucene90BlockTreeTermsWriter
+/// Use [`Terms::get_stats`](crate::core::index::terms::Terms::get_stats)
+/// on the field for block statistics. See
+/// [`Lucene90BlockTreeTermsWriter`](crate::core::codecs::lucene90::block_tree::lucene90_block_tree_terms_writer::Lucene90BlockTreeTermsWriter)
+/// for the on-disk layout.
 pub struct Lucene90BlockTreeTermsReader<I, PR>
 where
   I: IndexInput,
@@ -287,8 +282,8 @@ where
       let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| meta_in.close()));
       IOUtils::use_or_suppress_caught_result(meta_result, close_result)?;
 
-      // At this point the checksum of the meta file has been verified so the lengths
-      // are likely correct
+      // The verified metadata supplies the expected lengths. Check those
+      // and the data footers now, leaving full checksums to check_integrity.
       CodecUtil::retrieve_checksum_with_expected(
         index_in
           .as_mut()
@@ -454,7 +449,8 @@ where
       ))
     }));
 
-    // Clear so refs to terms index are releasable even if the caller hangs onto us.
+    // Release our field readers even if closing an input failed. Existing
+    // iterators may still hold their own references.
     let fields = std::mem::take(&mut *self.field_readers.write());
     drop(fields);
     unwrap_caught_result!(close_result)

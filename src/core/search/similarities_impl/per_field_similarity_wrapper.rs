@@ -19,11 +19,12 @@ use crate::core::search::collection_statistics::CollectionStatistics;
 use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::search::term_statistics::TermStatistics;
 use crate::core::util::error::lucene_error::Result;
-/// Provides the ability to use a different [`Similarity`] for different fields.
+/// Selects a [`Similarity`] by field name with [`Self::get`]. The norm helper uses
+/// the field from the inversion state. The scorer helper uses the field from
+/// collection statistics. All selections must share the wrapper’s scorer type.
 ///
-/// Implementations should implement [`Self::get`] to return an appropriate [`Similarity`] for the field.
-/// For `Similarity::as_tfidf`, forward to `self.get(field).as_tfidf(field)` so nested
-/// wrappers can resolve the field's TF-IDF similarity.
+/// Forward `Similarity::as_tfidf` to `self.get(field).as_tfidf(field)` to allow
+/// nested wrappers to resolve the field’s TF-IDF model.
 pub trait PerFieldSimilarityWrapper: Similarity {
   fn compute_norm(&self, state: &FieldInvertState) -> Result<i64> {
     self.get(state.get_name()).compute_norm(state)

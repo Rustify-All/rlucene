@@ -31,7 +31,7 @@ use crate::test::core::document::test_xy_polygon_shape_queries::PolygonValidator
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::Rng;
 
-/// Tests queries over Cartesian polygon shape doc values.
+/// Checks random bounding boxes against Cartesian polygon shape doc values.
 struct TestXYPolygonShapeDVQueries;
 
 impl BaseXYShapeTestCaseHook for TestXYPolygonShapeDVQueries {
@@ -62,43 +62,43 @@ impl BaseXYShapeTestCaseHook for TestXYPolygonShapeDVQueries {
 }
 
 impl BaseXYShapeDocValueTestCaseHook for TestXYPolygonShapeDVQueries {
-  /// Test random line queries.
+  /// Skips random line queries for this shape doc values fixture.
   fn verify_random_line_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 
-  /// Test random polygon queries.
+  /// Skips random polygon queries for this shape doc values fixture.
   fn verify_random_polygon_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 
-  /// Test random point queries.
+  /// Skips random point queries for this shape doc values fixture.
   fn verify_random_point_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 
-  /// Test random distance queries.
+  /// Skips random distance queries for this shape doc values fixture.
   fn verify_random_distance_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 }

@@ -78,12 +78,10 @@ where
   }
 }
 
-/// Keeps track of current plus old [`IndexSearcher`]s, closing the old ones once they have timed
-/// out.
-///
-/// Keeping many searchers around uses more open files and RAM than keeping a single searcher.
-/// However, when [`DirectoryReader`] reopening is used, the searchers usually share almost all
-/// segments and the additional resource usage is contained.
+/// Retains [`IndexSearcher`] instances by reader version until [`Self::prune`] or
+/// [`Self::close`] releases their reader references. Call `prune` periodically to
+/// expire older searchers. Keeping more readers open costs file handles and RAM,
+/// though readers reopened from a [`DirectoryReader`] usually share most segments.
 ///
 /// This API is experimental.
 pub struct SearcherLifetimeManager<
@@ -137,11 +135,10 @@ where
     Ok(())
   }
 
-  /// Records that the provided searcher is now in use. It is fine to pass the same searcher more
-  /// than once.
-  ///
-  /// The returned token can later be passed to [`acquire`](Self::acquire) to retrieve the same
-  /// searcher.
+  /// Records a searcher and returns its reader version as the token for
+  /// [`Self::acquire`]. Recording the same searcher again leaves its timestamp
+  /// unchanged. If the initial lookup finds the version already registered to
+  /// a different searcher allocation, this call returns an argument error.
   pub fn record(&self, searcher: &Arc<ManagedSearcher<DR, SIM>>) -> Result<i64> {
     self.ensure_open()?;
     // TODO: Consider private IDs to isolate searcher tracking from reader version errors.
@@ -175,10 +172,10 @@ where
     Ok(version)
   }
 
-  /// Retrieves a previously recorded searcher if it has not yet been closed.
-  ///
-  /// For each returned searcher, call [`Self::release`] exactly once when finished,
-  /// including when returning an error.
+  /// Returns a recorded searcher if the version is still present and its reader
+  /// reference can be incremented. Returns `None` otherwise. A closed manager
+  /// returns an error. Pair each successful acquisition with one [`Self::release`],
+  /// including on error paths.
   pub fn acquire(&self, version: i64) -> Result<Option<Arc<ManagedSearcher<DR, SIM>>>> {
     self.ensure_open()?;
     let searcher = self
@@ -238,12 +235,14 @@ where
   pub fn close(&self) -> Result<()> {
     let _operation_lock = self.operation_lock.lock();
     self.closed.store(true, Ordering::SeqCst);
-    // Remove the entry before closing, so a second close cannot decrement the reference count again.
+    // Take the whole map before closing its trackers. A second close must
+    // not decrement their reader references again.
     let to_close = std::mem::take(&mut *self.searchers.write());
 
     IOUtils::close_with(to_close.values(), |tracker| tracker.close())?;
 
-    // Make some effort to catch misuse.
+    // A concurrent record that got past ensure_open may have inserted a new
+    // tracker after the map was taken. Report it if still present.
     if !self.searchers.read().is_empty() {
       return Err(LuceneError::illegal_state(
         "another thread called record while this SearcherLifetimeManager instance was being closed; not all searchers were closed",
@@ -268,8 +267,8 @@ where
     SIM: Similarity;
 }
 
-/// A simple pruner that drops searchers older by more than the specified number of seconds than
-/// the newest searcher.
+/// Prunes a searcher when the time since its immediate successor was recorded
+/// strictly exceeds the limit in seconds. The newest searcher has age zero.
 pub struct PruneByAge {
   max_age_sec: f64,
 }

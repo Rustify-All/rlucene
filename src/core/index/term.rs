@@ -24,13 +24,9 @@ use crate::core::index::{BytesRef, BytesRefBuilder};
 use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::ram_usage_estimator::{size_of_string, size_of_vec};
-/// A [`Term`] represents a word from text. This is the unit of search.
-/// It is composed of two elements:
-/// - the text of the word, as a string,
-/// - and the name of the field that the text occurred in.
-///
-/// Note that terms may represent more than words from text fields,
-/// but also things like dates, email addresses, URLs, etc.
+/// A unit of search consisting of a field name and a byte sequence. The bytes may be a
+/// UTF-8 word, an email address, a URL or an encoded value such as a date. Terms can also
+/// contain arbitrary binary data.
 #[derive(Clone, Debug)]
 pub struct Term {
   pub field: String,
@@ -51,7 +47,7 @@ impl Term {
     }
   }
 
-  /// Constructs a Term with the given field and the bytes from a builder.
+  /// Consumes the builder and copies its active bytes into a term for the given field.
   pub fn from_bytes_ref_builder<T>(fld: T, bytes_builder: BytesRefBuilder<Vec<u8>>) -> Result<Self>
   where
     T: Into<String>,
@@ -59,8 +55,7 @@ impl Term {
     Ok(Self::new(fld, bytes_builder.get_bytes_ref_copy()?))
   }
 
-  /// Constructs a Term with the given field and text.
-  /// That accepts a Term parameter.
+  /// Copies the UTF-8 bytes of `text` into a term for the given field.
   pub fn from_text<T, S>(fld: T, text: S) -> Self
   where
     T: Into<String>,
@@ -70,11 +65,8 @@ impl Term {
     Self::new(fld, BytesRef::from_string(v))
   }
 
-  /// Constructs a Term with the given field and empty text. This serves two
-  /// purposes: 1) reuse of a Term with the same field. 2) pattern for a
-  /// query.
-  ///
-  /// Fld field's name
+  /// Constructs a term with an empty byte sequence. This can serve as a reusable term for
+  /// the field or as a starting pattern for a query.
   pub fn from_empty<T>(fld: T) -> Self
   where
     T: Into<String>,
@@ -87,8 +79,8 @@ impl Term {
     &self.field
   }
 
-  /// Returns a human-readable form of the term text. If the term is not valid
-  /// UTF-8, the raw bytes will be printed instead.
+  /// Borrows the active bytes as text when they form valid UTF-8. Otherwise returns the
+  /// formatted byte representation as an owned string.
   pub fn get_string(term_text: &BytesRef<Vec<u8>>) -> Result<Cow<'_, str>> {
     // Prefer borrowed UTF-8 text, falling back to a byte representation for binary terms.
     match term_text
@@ -102,13 +94,12 @@ impl Term {
     }
   }
 
-  /// Returns the text of this term. In the case of words, this is simply the
-  /// text of the word. In the case of dates and other types, this is an
-  /// encoding of the value as a string.
+  /// Displays this term’s bytes using [`Self::get_string`]. Encoded values are displayed
+  /// as stored, without decoding field-specific formats.
   pub fn text(&self) -> Result<Cow<'_, str>> {
     Self::get_string(&self.bytes)
   }
-  /// Returns the bytes of this term, these should not be modified.
+  /// Borrows this term’s byte buffer and the range identifying the term within it.
   pub fn bytes(&self) -> &BytesRef<Vec<u8>> {
     &self.bytes
   }
@@ -161,13 +152,8 @@ impl PartialEq for Term {
 impl Eq for Term {}
 
 impl Ord for Term {
-  /// Compares two terms, returning an `Ordering`:
-  ///
-  /// - `Ordering::Less` if this term belongs before the argument
-  /// - `Ordering::Equal` if this term is equal to the argument
-  /// - `Ordering::Greater` if this term belongs after the argument
-  ///
-  /// The ordering of terms is first by field, then by the text (bytes).
+  /// Compares field names first, then the active byte sequences in unsigned lexicographic
+  /// order. Terms compare equal only when both parts agree.
   fn cmp(&self, other: &Self) -> Ordering {
     let field_order = self.field.cmp(&other.field);
     if field_order != Ordering::Equal {

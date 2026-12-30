@@ -28,20 +28,16 @@ use crate::core::util::number::format_java_float;
 use std::fmt::Write as _;
 use std::fmt::{Display, Formatter};
 
-/// Represents a closed polygon on the earth's surface. You can either construct the Polygon directly
-/// yourself with `f64` coordinate slices, or use [`Polygon::from_geo_json`] if you have a
-/// polygon already encoded as a [GeoJSON](http://geojson.org/geojson-spec.html) string.
+/// A closed geographic polygon in decimal degrees. Construct one from
+/// latitude and longitude sequences or parse [GeoJSON](http://geojson.org/geojson-spec.html)
+/// with [`Polygon::from_geo_json`].
 ///
-/// NOTES:
+/// Use a clockwise shell and counterclockwise holes. Repeat the first
+/// vertex to close each ring, avoid self-intersections and split polygons
+/// that cross the dateline into one polygon on each side. The constructor
+/// records the winding order without enforcing it or testing for crossings.
 ///
-/// 1. Coordinates must be in clockwise order, except for holes. Holes must be in
-///    counter-clockwise order.
-/// 2. The polygon must be closed: the first and last coordinates need to have the same values.
-/// 3. The polygon must not be self-crossing, otherwise may result in unexpected behavior.
-/// 4. All latitude/longitude values must be in decimal degrees.
-/// 5. Polygons cannot cross the 180th meridian. Instead, use two polygons: one on each side.
-/// 6. For more advanced GeoSpatial indexing and query operations see the `spatial-extras`
-///    module
+/// For additional geographic operations, see Lucene's Java `spatial-extras` module.
 #[derive(Clone, Debug)]
 pub struct Polygon {
   poly_lats: Box<[f64]>,
@@ -65,7 +61,10 @@ pub struct Polygon {
 }
 
 impl Polygon {
-  /// Creates a new Polygon from the supplied latitude/longitude array, and optionally any holes.
+  /// Builds the outer ring from equal-length coordinate sequences with at
+  /// least four entries, including the repeated closing vertex. Holes may
+  /// not themselves have holes. Latitudes and longitudes must be in their
+  /// valid degree ranges.
   pub fn new<A, B, H>(poly_lats: A, poly_lons: B, holes: H) -> Result<Self>
   where
     A: Into<Vec<f64>>,
@@ -151,7 +150,7 @@ impl Polygon {
       winding_order,
     })
   }
-  /// returns the number of vertex points
+  /// Counts the vertices in the shell, including the repeated closing vertex.
   pub fn num_points(&self) -> usize {
     self.poly_lats.len()
   }
@@ -185,7 +184,8 @@ impl Polygon {
   pub(crate) fn get_hole(&self, i: usize) -> &Polygon {
     &self.holes[i]
   }
-  /// Returns the winding order (CW, COLINEAR, CCW) for the polygon shell
+  /// Returns `Ccw` for a negative winding sum and `Cw` otherwise. A zero
+  /// sum is classified as `Cw`.
   pub fn winding_order(&self) -> WindingOrder {
     self.winding_order
   }

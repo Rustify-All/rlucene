@@ -17,7 +17,9 @@
 use crate::core::search::disi_wrapper::DisiWrapper;
 use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-/// A priority queue of [`DocIdSetIterator`](crate::core::search::doc_id_set_iterator::DocIdSetIterator)s that orders by the current doc ID.
+/// A min-heap of indices into a caller-owned slice of [`DisiWrapper`] values.
+/// The current document IDs in the wrappers determine the order. Queue
+/// operations move indices while the scorers stay in their original slots.
 #[derive(Default)] // for std::mem::take
 pub struct DisiPriorityQueue {
   size: usize,
@@ -51,6 +53,7 @@ impl DisiPriorityQueue {
     self.size
   }
 
+  /// Returns the index of a wrapper on the least document ID, or `None` if empty.
   pub fn top(&self) -> Option<usize> {
     if self.size == 0 {
       None
@@ -58,7 +61,9 @@ impl DisiPriorityQueue {
       Some(self.heap[0])
     }
   }
-  /// Return the 2nd least value in this heap, or None if the heap contains less than 2 values
+  /// Returns the wrapper index with the second-smallest document ID, or
+  /// `None` if fewer than two wrappers remain. One of the root's children
+  /// must hold this entry, even if several document IDs tie.
   pub fn top2<S>(&self, wrappers: &[DisiWrapper<S>]) -> Option<usize>
   where
     S: Scorer,
@@ -77,7 +82,8 @@ impl DisiPriorityQueue {
       },
     }
   }
-  /// Get the list of scorers which are on the current doc.
+  /// Links the wrappers on the least document ID and returns the first index.
+  /// Requires a nonempty heap. Links are stored in the wrappers themselves.
   pub fn top_list_root<S>(&self, wrappers: &mut [DisiWrapper<S>]) -> usize
   where
     S: Scorer,
@@ -106,6 +112,7 @@ impl DisiPriorityQueue {
     wrappers[w1_index].next = Some(w2_index);
     w1_index
   }
+  /// Prepends the matching wrappers in the subtree rooted at `i` to the list of ties.
   pub fn top_list<S>(
     &self,
     list: usize,
@@ -173,11 +180,11 @@ impl DisiPriorityQueue {
   where
     S: Scorer,
   {
-    // Nothing to do if empty:
+    // An empty batch needs no capacity or source-range check.
     if len == 0 {
       return Ok(());
     }
-    // Fail early if we're going to over-fill:
+    // Check for size overflow and sufficient heap capacity before changing the queue.
     let new_size = self.size.checked_add(len).ok_or_else(|| {
       LuceneError::array_index_out_of_bounds(format!(
         "Cannot add {} elements to a queue with remaining capacity {}",
@@ -203,12 +210,12 @@ impl DisiPriorityQueue {
         entries.len()
       )));
     }
-    // Copy the entries over to our heap array:
+    // Append the validated range of wrapper indices without moving the scorers.
     for (idx, entry) in entries[offset..end].iter().enumerate() {
       self.heap[self.size + idx] = *entry;
     }
     self.size = new_size;
-    // Heapify in bulk:
+    // Restore heap order from the last internal node up to the root.
     let first_leaf_index = self.size >> 1;
 
     for root_index in (0..first_leaf_index).rev() {
@@ -276,7 +283,7 @@ impl DisiPriorityQueue {
     self.heap[0] = top_replacement;
     self.update_top(wrappers)
   }
-  /// Clear the heap.
+  /// Clears the active entries and zeroes the backing array, retaining its capacity.
   pub fn clear(&mut self) {
     for v in self.heap.iter_mut() {
       *v = 0;

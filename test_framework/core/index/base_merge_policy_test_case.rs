@@ -800,6 +800,8 @@ where
   }
 }
 
+/// Derives simulated file lengths from the size encoded in each `.fake` name.
+/// Live-docs files contribute zero bytes.
 pub(crate) struct FakeDirectory {
   id: Identity,
 }

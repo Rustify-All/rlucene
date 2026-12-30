@@ -20,74 +20,68 @@ use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Provides support for converting dates to strings and vice-versa.
+/// Converts between UTC dates and strings for indexed fields and search terms.
 ///
-/// The strings are structured so that lexicographic sorting orders them by
-/// date, which makes them suitable for use as field values and search terms.
+/// For years `0000` through `9999`, strings at the same resolution sort
+/// chronologically and can be parsed back to the start of that period.
+/// Formatting allows a sign or a wider year, but parsing always expects
+/// four leading digits for the year.
 ///
-/// This type also helps limit the resolution of dates. Do not save dates with
-/// a finer resolution than you really need, since range and prefix queries over
-/// date strings require more memory and become slower at finer resolutions.
-///
-/// Another approach is to index unix timestamps as numeric values and query
-/// them with point range queries.
+/// Choose the coarsest resolution that meets the query requirements. Finer
+/// resolutions can produce more distinct terms, increasing the cost of range
+/// and prefix queries. Alternatively, index Unix timestamps as numeric points
+/// and use point range queries.
 pub struct DateTools;
 
 impl DateTools {
-  /// Converts a date to a string suitable for indexing.
-  ///
-  /// The returned string is in the `yyyyMMddHHmmssSSS` format or shorter,
-  /// depending on the requested `resolution`, using UTC as the timezone.
+  /// Formats the UTC date at the requested resolution, discarding submillisecond
+  /// precision before calling [`time_to_string`](Self::time_to_string).
   pub fn date_to_string(date: DateTime<Utc>, resolution: Resolution) -> Result<String> {
     Self::time_to_string(date.timestamp_millis(), resolution)
   }
 
-  /// Converts a millisecond time to a string suitable for indexing.
+  /// Formats milliseconds since the Unix epoch as a UTC date for indexing.
   ///
-  /// `time` is expressed as milliseconds since January 1, 1970, 00:00:00 UTC.
-  /// The returned string is in the `yyyyMMddHHmmssSSS` format or shorter,
-  /// depending on the requested `resolution`, using UTC as the timezone.
+  /// The format is `yyyyMMddHHmmssSSS` up to the requested `resolution`. The year
+  /// occupies at least four characters. Returns an error for timestamps outside
+  /// the supported calendar range.
   pub fn time_to_string(time: i64, resolution: Resolution) -> Result<String> {
     let date = date_time_from_millis(Self::round(time, resolution)?)?;
     format_date(date, resolution)
   }
 
-  /// Converts a string produced by [`time_to_string`](Self::time_to_string) or
-  /// [`date_to_string`](Self::date_to_string) back to milliseconds since
-  /// January 1, 1970, 00:00:00 UTC.
-  ///
-  /// Returns an error if `date_string` is not in the expected format.
+  /// Parses a date with [`string_to_date`](Self::string_to_date) and returns
+  /// milliseconds since the Unix epoch at the start of the specified UTC period.
   pub fn string_to_time(date_string: &str) -> Result<i64> {
     Ok(Self::string_to_date(date_string)?.timestamp_millis())
   }
 
-  /// Converts a string produced by [`time_to_string`](Self::time_to_string) or
-  /// [`date_to_string`](Self::date_to_string) back to a date.
+  /// Parses a UTC date with a four-digit year, optionally followed by month,
+  /// day, hour, minute, second and millisecond, in that order. Missing month
+  /// and day default to `1` and omitted time components to `0`.
   ///
-  /// Returns an error if `date_string` is not in the expected format.
+  /// Returns an error for non-ASCII digits, incomplete components, unsupported
+  /// lengths or invalid calendar values.
   pub fn string_to_date(date_string: &str) -> Result<DateTime<Utc>> {
     parse_date_string(date_string)
   }
 
-  /// Limits a date's resolution.
-  ///
-  /// For example, `2004-09-21 13:50:11` will be changed to
-  /// `2004-09-01 00:00:00` when using [`Resolution::Month`].
-  ///
-  /// Returns the date with all values more precise than `resolution` set to `0`
-  /// or `1`.
+  /// Returns the start of the UTC period containing `date`. For example,
+  /// [`Resolution::Month`] maps `2004-09-21 13:50:11` to `2004-09-01 00:00:00`.
+  /// Even at millisecond resolution, finer fractions of a second are discarded.
   pub fn round_date(date: DateTime<Utc>, resolution: Resolution) -> Result<DateTime<Utc>> {
     date_time_from_millis(Self::round(date.timestamp_millis(), resolution)?)
   }
 
-  /// Limits a millisecond time's resolution.
+  /// Rounds milliseconds since the Unix epoch down to the start of the
+  /// requested UTC period. Finer time components become zero and omitted
+  /// month and day components become one.
   ///
-  /// For example, `1095767411000` (which represents
-  /// `2004-09-21 13:50:11`) will be changed to `1093989600000`
-  /// (`2004-09-01 00:00:00`) when using [`Resolution::Month`].
+  /// For example, [`Resolution::Month`] maps `1095774611000` (2004-09-21
+  /// 13:50:11 UTC) to `1093996800000` (2004-09-01 00:00:00 UTC).
   ///
-  /// Returns the date with all values more precise than `resolution` set to `0`
-  /// or `1`, expressed as milliseconds since January 1, 1970, 00:00:00 UTC.
+  /// [`Resolution::Millisecond`] returns `time` unchanged without converting
+  /// it to a calendar date.
   pub fn round(time: i64, resolution: Resolution) -> Result<i64> {
     // Milliseconds are already the finest resolution represented by the input.
     if resolution == Resolution::Millisecond {
@@ -151,7 +145,7 @@ impl Resolution {
   /// Constant for millisecond granularity.
   pub const MILLISECOND: Resolution = Resolution::Millisecond;
 
-  /// Returns the length of the date string format for this resolution.
+  /// Returns the formatted length at this resolution for a four-digit year.
   pub const fn format_len(self) -> usize {
     match self {
       Resolution::Year => 4,

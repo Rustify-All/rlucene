@@ -20,19 +20,11 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::cell::Cell;
 use std::fmt::{Display, Formatter};
 
-/// A [`Scorer`](crate::core::search::scorer::Scorer) that wraps another scorer and caches the score
-/// of the current document.
-///
-/// Successive calls to `score()` will return the same result and will not invoke
-/// the wrapped scorer’s `score()` method, unless the current document has changed.
-///
-/// This struct is useful due to changes in the [`Collector`](crate::core::search::collector::Collector) trait, where the score
-/// is not computed for a document by default—only if the collector explicitly requests it.
-///
-/// Some collectors may need to use the score in multiple places, but they only have a
-/// [`Scorer`](crate::core::search::scorer::Scorer) reference and could otherwise end up computing
-/// the score of the same
-/// document more than once.
+/// Wraps a [`Scorable`] so several consumers can share one score calculation.
+/// The leaf collector resets its cache when setting the scorer and before each
+/// `collect` call. Within that call the first successful score request fills the
+/// cache and later requests reuse the value. A hit whose score is never requested
+/// incurs no scoring work from this wrapper.
 pub struct ScoreCachingWrappingScorer<'a, S> {
   cache: &'a ScoreCachingWrappingScorerCache,
   in_: S,
@@ -52,12 +44,13 @@ impl ScoreCachingWrappingScorerCache {
   }
 
   fn init(&self) {
-    // The cached score belongs only to the previously collected document.
+    // Invalidate the previous score before exposing the wrapper to the collector.
     self.score_is_cached.set(false);
   }
 }
 
-/// Creates a new instance by wrapping the given scorer.
+/// Borrows the collector’s cache for this scorer view. The collector controls
+/// when to invalidate the cached value.
 impl<'a, S> ScoreCachingWrappingScorer<'a, S> {
   fn new_with_cache(in_: S, cache: &'a ScoreCachingWrappingScorerCache) -> Self {
     Self { cache, in_ }

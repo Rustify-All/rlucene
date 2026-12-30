@@ -16,13 +16,11 @@
  */
 use crate::core::util::bit_util::BitUtil;
 
-/// Bit mixing utilities. The purpose of these methods is to evenly distribute
-/// key space over the `i32` range.
+/// Bit mixers that spread keys across the 32-bit result space. The key-specific entry
+/// points return `u32`. The 64-bit mixing primitive retains all 64 bits.
 ///
-/// Forked from `com.carrotsearch.hppc.BitMixer`
-///
-/// GitHub: <https://github.com/carrotsearch/hppc>
-/// Release: 0.10.0
+/// Adapted from `com.carrotsearch.hppc.BitMixer` in [HPPC](https://github.com/carrotsearch/hppc)
+/// 0.10.0.
 pub struct BitMixer;
 impl BitMixer {
   pub const PHI_C32: u32 = 0x9e3779b9;
@@ -33,33 +31,32 @@ impl BitMixer {
     (key as u32).wrapping_mul(Self::PHI_C32)
   }
 
-  /// Mix an `i8` key using phi strategy.
+  /// Sign-extends the byte before the golden-ratio multiplication and XOR fold.
   pub fn mix_i8(key: i8) -> u32 {
     Self::mix_phi_i8(key)
   }
 
-  /// Mix a `u16` key using phi strategy.
+  /// Mixes a zero-extended 16-bit key with the golden-ratio multiplier and XOR fold.
   pub fn mix_u16(key: u16) -> u32 {
     Self::mix_phi_u16(key)
   }
 
-  /// Mix a `char` (Rust `char` is u32) key using phi strategy.
+  /// Mixes the Unicode scalar value of a Rust `char` using the 32-bit golden-ratio mixer.
   pub fn mix_char(key: char) -> u32 {
     Self::mix_phi_i32(key as i32)
   }
 
-  /// Better mix for larger key domains: mix an `i32` key using mix32.
+  /// Mixes the 32 bits of the signed key with [`Self::mix32`] for larger key domains.
   pub fn mix_i32(key: i32) -> u32 {
     Self::mix32(key as u32)
   }
 
-  /// Mix an `f32` key using mix32 on its bit representation.
+  /// Applies [`Self::mix32`] to the float bits after canonicalizing NaNs.
   pub fn mix_f32(key: f32) -> u32 {
     Self::mix32(BitUtil::float_to_int_bits(key) as u32)
   }
 
-  /// Mix an `f64` key using mix64 on its bit representation, returning lower
-  /// 32 bits.
+  /// Canonicalizes NaNs, mixes the 64-bit representation and returns the low 32 bits.
   pub fn mix_f64(key: f64) -> u32 {
     (Self::mix64(BitUtil::double_to_long_bits(key) as u64) & 0xFFFF_FFFF) as u32
   }
@@ -68,7 +65,7 @@ impl BitMixer {
   pub fn mix_i64(key: i64) -> u32 {
     (Self::mix64(key as u64) & 0xFFFF_FFFF) as u32
   }
-  /// MH3's finalization step (32-bit variant).
+  /// The 32-bit MurmurHash3 finalizer, with multiplication wrapping modulo 2³².
   pub fn mix32(mut k: u32) -> u32 {
     k ^= k >> 16;
     k = k.wrapping_mul(0x85eb_ca6b);
@@ -87,7 +84,8 @@ impl BitMixer {
     z ^ (z >> 32)
   }
 
-  /// Mix using golden ratio (φ) strategy, for small key types.
+  /// Multiplies a small key by the golden-ratio constant and folds the upper 16 bits
+  /// into the lower half. [`Self::mix_u8`] omits the fold.
   pub fn mix_phi_u8(k: u8) -> u32 {
     let h = (k as u32).wrapping_mul(BitMixer::PHI_C32);
     h ^ (h >> 16)

@@ -45,14 +45,15 @@ impl Default for MatchNoDocsQuery {
 }
 
 impl MatchNoDocsQuery {
-  /// Creates an instance with default settings.
+  /// Creates a query that matches nothing and has an empty diagnostic reason.
   pub fn new() -> Self {
     Self {
       id: Identity::new(),
       reason: Cow::Borrowed(""),
     }
   }
-  /// Provides a reason explaining why this query was used
+  /// Attaches a diagnostic reason. It does not affect which documents match
+  /// or whether two such queries compare equal.
   pub fn with_reason<T>(reason: T) -> Self
   where
     T: Into<Cow<'static, str>>,

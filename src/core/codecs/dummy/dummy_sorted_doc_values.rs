@@ -85,7 +85,6 @@ impl SortedDocValues for DummySortedDocValues {
     dummy_unreachable!()
   }
 
-  // fn terms_enum(&mut self) -> Result<TermsEnums<I, AV>> {
-  //     dummy_unreachable!()
-  // }
+  // The associated `TermsEnum` type above satisfies the trait for this
+  // placeholder. No execution path should request its terms.
 }

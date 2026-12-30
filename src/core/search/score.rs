@@ -22,7 +22,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 pub struct Score {
   pub(crate) score: f32,
 }
-// for padding
+// An unused score slot starts at zero.
 impl Default for Score {
   fn default() -> Score {
     Self { score: 0.0 }

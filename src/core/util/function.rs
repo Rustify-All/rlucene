@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// Maps a borrowed input to a result and propagates failures to the caller.
 pub trait Function<T, R> {
   fn apply(&self, t: &T) -> Result<R>;
 }

@@ -33,21 +33,16 @@ use crate::core::util::error::lucene_error::Result;
 /// increasing order of doc ID. Its two-phase approximation shares the same cursor.
 /// Advancing and scoring borrow the same owner for one operation at a time.
 pub trait Scorer: Scorable + DocIdSetIterator + TwoPhaseIterator {
-  /// Returns the document currently being scored, preserving the scorer-specific view.
-  /// This is distinct from the full matching iterator cursor.
+  /// Returns the document currently being scored. Its ID can coincide with the
+  /// full iterator’s ID, but wrappers may expose a different scoring view.
   fn scoring_doc_id(&mut self) -> Result<i32>;
 
-  /// Advance to the block of documents that contains `target` in order to get
-  /// scoring information about this block.
+  /// Prepares block score information for `target` without moving the document
+  /// cursor. Returns the inclusive end of the block, before the first document of
+  /// the next block. The default returns [`NO_MORE_DOCS`].
   ///
-  /// This method is implicitly called by [`DocIdSetIterator::advance`] and
-  /// [`DocIdSetIterator::next_doc`] on the returned doc ID. Calling this method
-  /// doesn't modify the current `doc_id()`. It returns a number that is greater
-  /// than or equal to all documents contained in the current block, but less than
-  /// any doc IDs of the next block. `target` must be `>= doc_id()` as well as all
-  /// targets that have been passed to `advance_shallow` so far.
-  ///
-  /// The default implementation returns [`NO_MORE_DOCS`].
+  /// Keep `target` at least as large as the current document and all previous
+  /// shallow targets. Normal iterator advances may also update the block state.
   fn advance_shallow(&mut self, _target: i32) -> Result<i32> {
     Ok(NO_MORE_DOCS)
   }
@@ -55,8 +50,8 @@ pub trait Scorer: Scorable + DocIdSetIterator + TwoPhaseIterator {
     Ok(NO_MORE_DOCS)
   }
 
-  /// Return the maximum score that documents between the last `target` that this
-  /// iterator was `advance_shallow`’d to (included) and `upto` (included) can get.
+  /// Returns an upper bound on scores from the most recent shallow target through
+  /// `upto`, inclusive at both ends.
   fn get_max_score(&mut self, upto: i32) -> Result<f32>;
 
   fn default_cost(&mut self) -> Result<i64> {
@@ -161,9 +156,9 @@ where
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd)]
 pub enum TwoPhaseState {
-  /// Has two_phase_iterator
+  /// A separate confirmation step can verify approximation candidates.
   Yes,
-  /// no two_phase_iterator
+  /// The iterator already identifies matching documents.
   No,
 }
 

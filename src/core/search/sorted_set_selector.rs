@@ -30,8 +30,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// Selects a value from the document's set to use as the representative value.
 pub struct SortedSetSelector;
 impl SortedSetSelector {
-  /// Wraps a multi-valued SortedSetDocValues as a single-valued view, using
-  /// the specified selector.
+  /// Consumes a [`SortedSetDocValues`] cursor and exposes one ordinal per
+  /// document with values. Reuses the underlying single-valued cursor when
+  /// available. Rejects dictionaries with `i32::MAX` or more distinct terms.
   pub fn wrap<S>(
     mut sorted_set: S,
     selector: SortedSetSelectorType,
@@ -64,13 +65,10 @@ impl SortedSetSelector {
     }
   }
 }
-/// Type of selection to perform.
-///
-/// # Limitations
-/// - Fields containing `i32::MAX` or more unique values are unsupported.
-/// - Selectors other than [`SortedSetSelectorType::Min`] require optional codec
-///   support. However, several codecs provided by Lucene, including the current
-///   default codec, support this.
+/// Chooses a representative from the sorted ordinals of a document.
+/// A multi-valued cursor reads ordinals sequentially through the selected
+/// one. The minimum needs one read. The two middle selectors read about half
+/// the ordinals, and the maximum reads them all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SortedSetSelectorType {
   /// Selects the minimum value in the set.
@@ -93,7 +91,7 @@ impl SortedSetSelectorType {
     &[Self::Min, Self::Max, Self::MiddleMin, Self::MiddleMax]
   }
 }
-/// Wraps a SortedSetDocValues and returns the first ordinal (min)
+/// Reads the first ordinal of each nonempty set.
 pub struct MinValue<S> {
   inner: S,
   ord: i32,
@@ -198,7 +196,7 @@ where
     self.default_terms_enum()
   }
 }
-/// Wraps a SortedSetDocValues and returns the last ordinal (max)
+/// Reads through the last ordinal of each nonempty set and keeps that maximum.
 pub struct MaxValue<S> {
   inner: S,
   ord: i32,
@@ -307,8 +305,7 @@ where
     self.default_terms_enum()
   }
 }
-/// Wraps a SortedSetDocValues and returns the middle ordinal (or min of the
-/// two)
+/// Reads through ordinal index `(count - 1) / 2`, the lower middle for even counts.
 pub struct MiddleMinValue<S> {
   inner: S,
   ord: i32,
@@ -417,8 +414,7 @@ where
     self.default_terms_enum()
   }
 }
-/// Wraps a SortedSetDocValues and returns the middle ordinal (or max of the
-/// two)
+/// Reads through ordinal index `count / 2`, the upper middle for even counts.
 pub struct MiddleMaxValue<S> {
   inner: S,
   ord: i32,

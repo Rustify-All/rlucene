@@ -18,34 +18,15 @@ use crate::core::util::error::lucene_error::Result;
 
 /// A runnable automaton that accepts byte slices as input.
 pub trait ByteRunnable {
-  /// Returns the state obtained by reading the given byte from the given
-  /// state.
-  ///
-  /// Returns -1 if not obtaining any such state.
-  ///
-  /// # Parameters
-  /// - `state`: the last state
-  /// - `c`: the input codepoint
-  ///
-  /// # Returns
-  /// The next state, or -1 if no such transition.
+  /// Reads byte `c` from `state`. Returns the destination or `-1` if no
+  /// transition matches.
   fn step(&mut self, state: i32, c: i32) -> Result<i32>;
 
-  /// Returns acceptance status for given state.
-  ///
-  /// # Parameters
-  /// - `state`: the state
-  ///
-  /// # Returns
-  /// Whether the state is accepted.
+  /// Returns whether `state` accepts the input consumed so far.
   fn is_accept(&self, state: i32) -> Result<bool>;
 
-  /// Returns number of states this automaton has.
-  ///
-  /// Note: This may not be an accurate number in case of an NFA.
-  ///
-  /// # Returns
-  /// Number of states.
+  /// Returns the state count. An NFA runner may discover additional states
+  /// as it runs.
   fn get_size(&self) -> usize;
 
   /// Returns `true` if the automaton accepts the selected range of the byte slice.

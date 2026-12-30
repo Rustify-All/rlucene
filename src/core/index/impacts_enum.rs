@@ -27,7 +27,7 @@ pub trait ImpactsEnum: PostingsEnum + ImpactsSource {}
 macro_rules! define_impacts_enum_enum {
     (
         $enum_name:ident,
-        $impacts_wrapper:ident, // ImpactsEnum2 / ImpactsEnum3 / ...
+        $impacts_wrapper:ident, // Wraps the impacts returned by each variant.
         [$($V:ident),+ $(,)?]
     ) => {
         pub enum $enum_name<$($V),+> {

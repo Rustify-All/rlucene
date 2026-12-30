@@ -98,8 +98,8 @@ impl FieldType {
     }
   }
 
-  /// Creates a new mutable FieldType with all of the properties from
-  /// `ref_field`.
+  /// Copies the indexing and storage settings and any codec attributes into
+  /// a mutable field type. Unlike `clone`, this clears the frozen flag.
   pub fn from_ref<FT>(ref_field: &FT) -> Result<Self>
   where
     FT: IndexableFieldType,
@@ -154,8 +154,7 @@ impl FieldType {
       attributes: ref_field.get_attributes().cloned().map(Arc::new),
     })
   }
-  /// Returns an error if this FieldType is frozen.
-  /// Implementations should call this from setters for additional state.
+  /// Returns an error if this field type is frozen. Setters check this before making changes.
   pub fn check_if_frozen(&self) -> Result<()> {
     if self.frozen {
       return Err(LuceneError::illegal_state(
@@ -182,12 +181,8 @@ impl FieldType {
     Ok(())
   }
 
-  /// Set to true to tokenize this field's contents via the configured
-  /// Analyzer.
-  ///
-  /// # Error
-  ///
-  /// Error if this FieldType is frozen against future modifications.
+  /// Enables tokenization for postings. A field that supplies its own token
+  /// stream bypasses the analyzer. Returns an error if the type is frozen.
   pub fn set_tokenized(&mut self, value: bool) -> Result<()> {
     self.check_if_frozen()?;
     self.tokenized = value;
@@ -248,19 +243,15 @@ impl FieldType {
     self.omit_norms = value;
     Ok(())
   }
-  /// Sets the indexing options for the field.
-  ///
-  /// # Error
-  ///
-  /// Error if this FieldType is frozen against future modifications or if the
-  /// provided value is invalid.
+  /// Sets the information to record in postings. Returns an error if the type is frozen.
   pub fn set_index_options(&mut self, value: IndexOptions) -> Result<()> {
     self.check_if_frozen()?;
     self.index_options = value;
     Ok(())
   }
 
-  /// Enables points indexing.
+  /// Indexes all point dimensions. Pass zero for both arguments to disable
+  /// points. The same limits apply as in [`Self::set_dimensions_with_index`].
   pub fn set_dimensions(
     &mut self,
     dimension_count: usize,
@@ -269,7 +260,12 @@ impl FieldType {
     self.set_dimensions_with_index(dimension_count, dimension_count, dimension_num_bytes)
   }
 
-  /// Enables points indexing with selectable dimension indexing.
+  /// Stores all point dimensions and uses the first `index_dimension_count`
+  /// for the index key. Pass three zeros to disable points.
+  ///
+  /// Returns an error for a frozen type, a count or byte width above the
+  /// point limits, or more indexed dimensions than stored dimensions.
+  /// With points enabled, both counts and the byte width must be positive.
   pub fn set_dimensions_with_index(
     &mut self,
     dimension_count: usize,
@@ -335,8 +331,9 @@ impl FieldType {
     Ok(())
   }
 
-  /// Enables vector indexing, with the specified number of dimensions and
-  /// distance function.
+  /// Configures the dimension, encoding and similarity function for vector
+  /// indexing. Rejects a frozen field type or a nonpositive dimension.
+  /// The indexing chain checks the format-specific upper bound separately.
   pub fn set_vector_attributes(
     &mut self,
     num_dimensions: i32,
@@ -362,13 +359,9 @@ impl FieldType {
     Ok(())
   }
 
-  /// Puts an attribute value.
-  ///
-  /// This is a key-value mapping for the field that the codec can use to
-  /// store additional metadata.
-  ///
-  /// If a value already exists for the field, it will be replaced with the
-  /// new value.
+  /// Associates codec metadata with a key and returns its previous value,
+  /// or `None` for a new key. A map shared with a clone is copied on write.
+  /// Returns an error if this field type is frozen.
   pub fn put_attribute<T1, T2>(&mut self, key: T1, value: T2) -> Result<Option<String>>
   where
     T1: Into<String>,
@@ -388,12 +381,7 @@ impl FieldType {
     }
   }
 
-  /// Sets the field's DocValuesType.
-  ///
-  /// # Error
-  ///
-  /// Error if this FieldType is frozen against future modifications or if the
-  /// provided type is invalid.
+  /// Sets the doc values representation. Returns an error if the type is frozen.
   pub fn set_doc_values_type(&mut self, doc_values_type: DocValuesType) -> Result<()> {
     self.check_if_frozen()?;
     self.doc_values_type = doc_values_type;
@@ -420,7 +408,7 @@ impl IndexableFieldType for FieldType {
     self.stored
   }
 
-  /// Returns true if this field's value should be analyzed by the Analyzer.
+  /// Returns whether the field requests tokenization when writing postings.
   fn tokenized(&self) -> bool {
     self.tokenized
   }
@@ -460,8 +448,8 @@ impl IndexableFieldType for FieldType {
     &self.index_options
   }
 
-  /// Returns the DocValuesType (the default is DocValuesType::None, meaning
-  /// no docValues).
+  /// Returns the configured doc values representation. The default,
+  /// [`DocValuesType::None`], stores no doc values.
   fn doc_values_type(&self) -> &DocValuesType {
     &self.doc_values_type
   }

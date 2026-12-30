@@ -37,7 +37,7 @@ use crate::test_framework::core::util::test_util::DefaultPostingsFormat;
 use std::fmt::{Display, Formatter};
 use std::sync::{Arc, Mutex};
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Supplies the hooks for the per-field postings tests.
 struct TestPerFieldPostingsFormat2;
 
 pub(crate) struct MockAssertingCodec {

@@ -29,7 +29,8 @@ use crate::test_framework::core::geo::ShapeTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::{Rng, RngExt};
 
-/// Random Cartesian bounding box, line, and polygon query tests for randomly indexed lines.
+/// Exercises box, line, polygon, point and distance queries over `XYShape`.
+/// Each nonmissing value represents one Cartesian line.
 struct TestXYLineShapeQueries;
 
 impl BaseXYShapeTestCaseHook for TestXYLineShapeQueries {

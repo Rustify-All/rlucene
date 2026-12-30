@@ -51,35 +51,34 @@ use std::sync::Arc;
 /// execution depending upon the language they accept.
 #[derive(Clone)]
 pub struct CompiledAutomaton {
-  /// If `simplify` is true this will be the "simplified" type; else, this is
-  /// NORMAL
+  /// Simplification can recognize a deterministic input as empty, universal or
+  /// single-term. All other inputs use [`AutomatonType::Normal`].
   pub type_: AutomatonType,
 
   /// For [`AutomatonType::Single`] this is the singleton term.
   pub term: Option<BytesRef<Vec<u8>>>,
 
-  /// Matcher for quickly determining whether a byte slice is accepted. Only valid for
-  /// [`AutomatonType::Normal`].
+  /// Byte runner for a [`Normal`](AutomatonType::Normal) automaton compiled
+  /// into a DFA. The lazy NFA path leaves this field empty.
   pub run_automaton: Option<ByteRunAutomaton>,
 
-  /// Matcher directly run on a NFA, it will determinize the state on need and
-  /// caches it, note that this field and
-  /// [`CompiledAutomaton::run_automaton`] will not be present at the same
-  /// time.
-  ///
+  /// Lazy runner for a nondeterministic input that remains nondeterministic
+  /// in byte form. It computes and caches DFA states as needed. At most one
+  /// of this field and [`Self::run_automaton`] is populated.
   pub(crate) nfa_run_automaton: Option<Box<NFARunAutomaton>>,
 
-  /// Shared common suffix accepted by the automaton. Only valid for
-  /// [`AutomatonType::Normal`], and only when the automaton accepts an
-  /// infinite language. This will be `None` if the common prefix is
-  /// length 0.
+  /// Nonempty byte suffix shared by all accepted terms, when computed.
+  /// Only [`AutomatonType::Normal`] attempts this optimization. It is skipped
+  /// for known finite languages and when the byte automaton has more than
+  /// 1,000 states and transitions combined.
   pub common_suffix_ref: Option<Arc<BytesRef<Vec<u8>>>>,
 
-  /// Indicates if the automaton accepts a finite set of strings.
-  /// Only valid for [`AutomatonType::Normal`].
+  /// For [`AutomatonType::Normal`], this is the caller’s finiteness hint.
+  /// A false value also covers unknown finiteness.
   pub finite: bool,
 
-  /// Which state, if any, accepts all suffixes, else -1.
+  /// One accepting DFA state with a self-loop for every byte, or `-1` if
+  /// none was identified.
   pub sink_state: i32,
 
   transition: Transition,
@@ -91,7 +90,9 @@ impl CompiledAutomaton {
     Self::with_binary(automaton, false, true, false)
   }
 
-  /// Reports to the query visitor how this automaton matches terms in `field`.
+  /// Reports matches in `field` if the visitor accepts it. For a normal
+  /// automaton the visitor can request a clone of the byte DFA runner.
+  /// That request returns `None` on the lazy NFA path.
   pub fn visit<QV>(&self, visitor: &mut QV, parent: QueryRef<'_>, field: &str) -> Result<()>
   where
     QV: QueryVisitor,
@@ -123,19 +124,18 @@ impl CompiledAutomaton {
     }
     Ok(())
   }
-  /// Create this. If `simplify` is true, we run possibly expensive operations
-  /// to determine if the automaton is one of the cases in
-  /// [`AutomatonType`]. Set `finite` to `true` if the automaton is
-  /// finite, otherwise set to `false` if infinite or unknown.
+  /// Compiles a Unicode code point automaton. Set `finite` for a known finite
+  /// language and leave it false for infinite or unknown languages. Enabling
+  /// `simplify` allows potentially expensive checks on deterministic input
+  /// for the special cases in [`AutomatonType`].
   pub fn new(automaton: Automaton, finite: bool, simplify: bool) -> Result<Self> {
     Self::with_binary(automaton, finite, simplify, false)
   }
-  /// Compiles an automaton over Unicode code points or binary input.
-  ///
-  /// If `simplify` is true, possibly expensive operations will be performed
-  /// to determine if the automaton is one of the cases in
-  /// [`AutomatonType`]. Set `finite` to `true` if the automaton is
-  /// finite, or `false` if it is infinite or unknown.
+  /// Compiles byte labels when `is_binary` is true and Unicode code points
+  /// otherwise. Set `finite` for a known finite language. Infinite and unknown
+  /// languages both use false. With `simplify` enabled, deterministic inputs
+  /// are checked for special cases before a runner is built. These checks
+  /// can be expensive for large automata.
   pub fn with_binary(
     mut automaton: Automaton,
     finite: bool,
@@ -165,7 +165,7 @@ impl CompiledAutomaton {
           transition: Transition::default(),
         });
       }
-      // NOTE: only approximate, because automaton may not be minimal:
+      // This test may miss a universal language expressed by a nonminimal DFA.
       let is_total = if is_binary {
         Operations::is_total_with_range(&automaton, 0, 0xff)?
       } else {
@@ -221,13 +221,11 @@ impl CompiledAutomaton {
 
     let automaton_is_deterministic = automaton.is_deterministic();
     let binary = if is_binary {
-      // Caller already built binary automaton themselves, e.g. PrefixQuery
-      // does this since it can be provided with a binary (not necessarily
-      // UTF8!) term:
+      // A binary prefix query can supply arbitrary term bytes, including
+      // sequences that are invalid UTF-8.
       automaton
     } else {
-      // Incoming automaton is unicode, and we must convert to UTF8 to match what's in
-      // the index:
+      // Expand Unicode code point ranges into UTF-8 bytes for the term dictionary.
       match UTF32ToUTF8::new().convert(&automaton)? {
         Cow::Borrowed(_) => automaton,
         Cow::Owned(o) => o,
@@ -260,8 +258,9 @@ impl CompiledAutomaton {
         transition: Transition::default(),
       })
     } else {
-      // The input was deterministic. Converting code points to UTF-8 byte
-      // sequences should not cause exponential growth during determinization.
+      // Either the byte automaton is already deterministic or the input was a
+      // DFA before UTF-8 expansion. Restoring determinism in the latter case
+      // should avoid the exponential cost of general subset construction.
       let dfa = match Operations::determinize(&binary, i32::MAX as usize)? {
         Cow::Borrowed(_) => binary,
         Cow::Owned(o) => o,
@@ -366,11 +365,10 @@ impl CompiledAutomaton {
     Ok(v)
   }
 
-  /// Finds the largest term accepted by this [`Automaton`] that is `<=` the
-  /// provided input term.
-  ///
-  /// Builds the term in `output` and returns the owned bytes, or `None` when
-  /// `input` precedes the first accepted term. Requires a compiled DFA.
+  /// Finds the greatest accepted term at or below `input`. Builds it in `output`
+  /// and returns owned bytes, or `None` if the input precedes all accepted
+  /// terms. Requires a normal DFA without dead states. The greedy suffix
+  /// walk must terminate, as it does for a finite language.
   pub fn floor(
     &mut self,
     input: &BytesRef<Vec<u8>>,
@@ -469,6 +467,9 @@ impl CompiledAutomaton {
   pub fn get_transition_accessor(&self) {
     // use get_automaton instead of this
   }
+  /// Clones the runner for matching and transition access. Returns an error
+  /// when the compiled form does not have exactly one runner, including
+  /// when the language was simplified.
   pub fn get_automaton(&self) -> Result<AutomatonEnum> {
     // Simplified languages can have neither runner, but a DFA and an NFA runner are
     // mutually exclusive.
@@ -581,7 +582,7 @@ pub enum AutomatonEnum {
   NFA(Box<NFARunAutomaton>),
 }
 impl AutomatonEnum {
-  // -----Implement ByteRunnable----
+  // Dispatch byte matching to the table-driven DFA or the lazy NFA runner.
   pub fn step(&mut self, state: i32, c: i32) -> Result<i32> {
     match self {
       AutomatonEnum::Byte(bra) => bra.step(state, c),
@@ -626,7 +627,7 @@ impl AutomatonEnum {
       AutomatonEnum::NFA(nfa) => ByteRunnable::run(nfa.as_mut(), s, offset, length),
     }
   }
-  // -----Implement TransitionAccessor----
+  // Expose the same transition operations for both runners.
 
   pub fn init_transition(&mut self, state: i32, t: &mut Transition) -> Result<i32> {
     match self {

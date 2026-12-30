@@ -27,6 +27,8 @@ use crate::core::util::packed::packed64_single_block::{
 };
 use crate::core::util::packed::{Mutable, Reader};
 
+/// Fixed-width packed storage. A single-block variant keeps each value
+/// within a word. The contiguous Packed64 layout may split a value across words.
 pub(crate) enum MutablePacked64Enum {
   P64SingleBlock1(Packed64SingleBlock<Packed64SingleBlock1>),
   P64SingleBlock2(Packed64SingleBlock<Packed64SingleBlock2>),

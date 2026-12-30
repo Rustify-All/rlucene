@@ -1129,7 +1129,8 @@ impl KnnVectorsFormat for AssertingCodecKnnVectorsFormat {
   }
 }
 
-/// Static-dispatch access to overridable [`AssertingCodec`] methods.
+/// Selects postings, doc values and vector formats for individual fields.
+/// The codec's hook dispatches these calls to the configured test implementation.
 pub trait AssertingCodecBase {
   fn get_postings_format_for_field(&self, field: &str) -> Result<&AssertingCodecPostingsFormat>;
 
@@ -1163,10 +1164,8 @@ impl Default for AssertingCodecDefaults {
 }
 
 impl AssertingCodecDefaults {
-  /// Returns the postings format that should be used for writing new segments
-  /// of `field`.
-  ///
-  /// The default implementation always returns `Asserting`.
+  /// Returns the same `AssertingPostingsFormat` wrapper for every field
+  /// when writing new segments.
   pub fn get_postings_format_for_field(
     &self,
     _field: &str,
@@ -1174,10 +1173,8 @@ impl AssertingCodecDefaults {
     Ok(&self.default_format)
   }
 
-  /// Returns the doc values format that should be used for writing new
-  /// segments of `field`.
-  ///
-  /// The default implementation always returns `Asserting`.
+  /// Returns the same `AssertingDocValuesFormat` wrapper for every field
+  /// when writing new segments.
   pub fn get_doc_values_format_for_field(
     &self,
     _field: &str,
@@ -1185,10 +1182,8 @@ impl AssertingCodecDefaults {
     Ok(&self.default_dv_format)
   }
 
-  /// Returns the vectors format that should be used for writing new segments
-  /// of `field`.
-  ///
-  /// The default implementation always returns `Asserting`.
+  /// Returns the same `AssertingKnnVectorsFormat` wrapper for every field
+  /// when writing new segments.
   pub fn get_knn_vectors_format_for_field(
     &self,
     _field: &str,
@@ -1431,7 +1426,9 @@ impl PerFieldKnnVectorsFormatBase for AssertingCodecKnnVectorsFormatBase {
   }
 }
 
-/// Acts like the default codec but with additional asserts.
+/// Adds consistency checks to the default codec. A shared hook selects
+/// postings, doc values and vector formats per field. Field and segment
+/// metadata and compound files still use the delegate's formats.
 pub struct AssertingCodec {
   delegate: DefaultCodec,
   postings: PerFieldPostingsFormat<AssertingCodecPostingsFormatBase>,

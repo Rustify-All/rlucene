@@ -36,10 +36,8 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct TestIndexTooManyDocs;
 
-/*
- * This test produces a boat load of very small segments with lot of deletes which are likely deleting
- * the entire segment. see https://issues.apache.org/jira/browse/LUCENE-8043
- */
+// LUCENE-8043. Frequent flushes and concurrent deletions can remove
+// entire small segments. Exercise document accounting near a low limit.
 
 #[test]
 fn test_index_too_many_docs() -> Result<()> {

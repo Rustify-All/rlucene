@@ -21,9 +21,10 @@ use crate::core::util::error::lucene_error::Result;
 
 /// A data compressor.
 pub trait Compressor: Closeable {
-  /// Compress bytes into `out`. It is the responsibility of the compressor to
-  /// add all necessary information so that a [`Decompressor`](crate::core::codecs::compression::decompressor::Decompressor) will know
-  /// when to stop decompressing bytes from the stream.
+  /// Compresses the supplied input into `out`. Provide a fresh view of the
+  /// bytes to encode, positioned at its start. Include any framing needed
+  /// by the matching [`Decompressor`](crate::core::codecs::compression::decompressor::Decompressor)
+  /// in addition to the original length supplied by the caller.
   fn compress<DO>(
     &mut self,
     buffers_input: &mut ByteBuffersDataInput<&[u8]>,

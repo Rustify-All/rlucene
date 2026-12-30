@@ -43,15 +43,16 @@ use std::marker::PhantomData;
 /// [`LatLonShapeDocValues`](crate::core::document::lat_lon_shape_doc_values::LatLonShapeDocValues)
 /// and [`XYShapeDocValues`](crate::core::document::xy_shape_doc_values::XYShapeDocValues).
 ///
-/// A single field does not support multiple geometries. Computing their combined centroid
-/// would require storing the area of each original geometry.
+/// Each binary value represents one tessellation. Combining independently
+/// encoded geometries would require their original weights, such as polygon
+/// areas, to recompute the centroid. Those weights are not serialized.
 pub struct ShapeDocValues<E: Encoder, B: ByteSource = Vec<u8>> {
   // The comparator's reader owns the BytesRef so it can also borrow a document's bytes
   // without a self-referential field or a second copy of the binary value.
   shape_comparator: ShapeComparator<E, B>,
 }
 
-/// Doc value format version, for backwards compatibility with future encoding changes.
+/// First byte of the serialized tree. The reader checks it in debug builds.
 const VERSION: u8 = 0;
 
 impl<E: Encoder> ShapeDocValues<E> {
@@ -99,27 +100,31 @@ impl<E: Encoder, B: ByteSource> ShapeDocValues<E, B> {
     &self.shape_comparator.dv_reader.data.bytes.0
   }
 
-  /// Returns the number of terms (tessellated triangles) for this shape.
+  /// Returns the number of tree entries, including point and line components.
   pub fn number_of_terms(&self) -> i32 {
     self.shape_comparator.number_of_terms()
   }
 
-  /// Returns the minimum encoded x coordinate of the bounding box.
+  /// Returns the minimum encoded x of the reader's current box. This
+  /// starts as the root box and can change during traversal.
   pub fn get_encoded_min_x(&self) -> i32 {
     self.shape_comparator.get_min_x()
   }
 
-  /// Returns the minimum encoded y coordinate of the bounding box.
+  /// Returns the minimum encoded y of the reader's current box. This
+  /// starts as the root box and can change during traversal.
   pub fn get_encoded_min_y(&self) -> i32 {
     self.shape_comparator.get_min_y()
   }
 
-  /// Returns the maximum encoded x coordinate of the bounding box.
+  /// Returns the maximum encoded x of the reader's current box. This
+  /// starts as the root box and can change during traversal.
   pub fn get_encoded_max_x(&self) -> i32 {
     self.shape_comparator.get_max_x()
   }
 
-  /// Returns the maximum encoded y coordinate of the bounding box.
+  /// Returns the maximum encoded y of the reader's current box. This
+  /// starts as the root box and can change during traversal.
   pub fn get_encoded_max_y(&self) -> i32 {
     self.shape_comparator.get_max_y()
   }
@@ -142,7 +147,7 @@ impl<E: Encoder, B: ByteSource> ShapeDocValues<E, B> {
 
 impl<E: Encoder> ShapeDocValues<E> {
   fn compute_binary_value(tessellation: Vec<DecodedTriangle>) -> Result<BytesRef<Vec<u8>>> {
-    // DFS order serialization
+    // Store each node before its left and right subtrees so the writer can stream them in order.
     let mut dfs_serialized = Vec::with_capacity(tessellation.len());
     let writer = Self::build_tree(tessellation, &mut dfs_serialized)
       .and_then(|_| Writer::new::<E>(&dfs_serialized))
@@ -209,7 +214,7 @@ pub trait ShapeDocValuesBase<B: ByteSource>: Sized {
   fn get_bounding_box(&self) -> &Self::BoundingBox;
 }
 
-// Forward the inherited operations without exposing the tree through Deref.
+// Delegate to the shared shape data without exposing the tree through Deref.
 macro_rules! impl_shape_doc_values {
   ($shape:ident, $encoder:ty) => {
     impl<B: ByteSource> $shape<B> {
@@ -218,22 +223,26 @@ macro_rules! impl_shape_doc_values {
         self.base.number_of_terms()
       }
 
-      /// Returns the minimum encoded x coordinate of the bounding box.
+      /// Returns the minimum encoded x of the reader's current box. This
+      /// starts as the root box and can change during traversal.
       pub fn get_encoded_min_x(&self) -> i32 {
         self.base.get_encoded_min_x()
       }
 
-      /// Returns the minimum encoded y coordinate of the bounding box.
+      /// Returns the minimum encoded y of the reader's current box. This
+      /// starts as the root box and can change during traversal.
       pub fn get_encoded_min_y(&self) -> i32 {
         self.base.get_encoded_min_y()
       }
 
-      /// Returns the maximum encoded x coordinate of the bounding box.
+      /// Returns the maximum encoded x of the reader's current box. This
+      /// starts as the root box and can change during traversal.
       pub fn get_encoded_max_x(&self) -> i32 {
         self.base.get_encoded_max_x()
       }
 
-      /// Returns the maximum encoded y coordinate of the bounding box.
+      /// Returns the maximum encoded y of the reader's current box. This
+      /// starts as the root box and can change during traversal.
       pub fn get_encoded_max_y(&self) -> i32 {
         self.base.get_encoded_max_y()
       }
@@ -266,7 +275,10 @@ impl_shape_doc_values!(LatLonShapeDocValues, LatLonEncoder);
 impl_shape_doc_values!(XYShapeDocValues, XYEncoder);
 
 impl<E: Encoder> ShapeDocValues<E> {
-  /// Main entry point for building the tessellation tree.
+  /// Builds the tessellation tree in depth-first order and returns the
+  /// root index. An empty tessellation is rejected. A single component
+  /// needs no partitioning but still needs its weighted centroid normalized
+  /// when the weight is nonzero.
   fn build_tree(
     tessellation: Vec<DecodedTriangle>,
     dfs_serialized: &mut Vec<TreeNode>,
@@ -320,8 +332,8 @@ impl<E: Encoder> ShapeDocValues<E> {
       max_x = max_x.max(node.max_x);
 
       // Compute the running centroid stats.
-      total_signed_area += node.signed_area; // non-zero if any components are triangles
-      total_length += node.length; // non-zero if any components are line segments
+      total_signed_area += node.signed_area; // Only nondegenerate triangles contribute area.
+      total_length += node.length; // Only nonzero segments contribute length.
       if node.triangle.type_ == DecodedTriangleType::Point {
         num_x_pnt += node.mid_x;
         num_y_pnt += node.mid_y;
@@ -351,7 +363,9 @@ impl<E: Encoder> ShapeDocValues<E> {
     // Set the highest dimensional type.
     root.highest_type = highest_type;
 
-    // Compute centroid values for the root node so the centroid is consistent.
+    // Use only components of the highest dimension present. Average point
+    // coordinates directly. For lines and triangles normalize the weighted
+    // sum only if the corresponding total weight is nonzero.
     if highest_type == DecodedTriangleType::Point {
       root.mid_x = num_x_pnt / f64::from(count);
       root.mid_y = num_y_pnt / f64::from(count);
@@ -366,8 +380,8 @@ impl<E: Encoder> ShapeDocValues<E> {
         root.mid_y /= total_length;
       }
     } else {
-      // The numerator is the sum of triangle centroids weighted by triangle signed area.
-      // Divide by total signed area per http://www.faqs.org/faqs/graphics/algorithms-faq/
+      // Weight each triangle centroid by its absolute area and divide by
+      // the sum of those areas. See http://www.faqs.org/faqs/graphics/algorithms-faq/
       root.mid_x = num_x_ply;
       root.mid_y = num_y_ply;
       if total_signed_area != 0.0 {
@@ -391,7 +405,8 @@ impl<E: Encoder> ShapeDocValues<E> {
     if low > high {
       return Ok(None);
     }
-    // Add midpoint.
+    // Select the median by minimum coordinate, breaking ties by the maximum
+    // on the same axis. Start with y and alternate axes on descent.
     let mid = ((low as u32 + high as u32) >> 1) as i32;
     if low < high {
       let comparator = TreeNodeComparator { split_x };
@@ -405,7 +420,7 @@ impl<E: Encoder> ShapeDocValues<E> {
     }
     let new_node = dfs_serialized.len();
     dfs_serialized.push(std::mem::take(&mut triangles[mid as usize]));
-    // Set parent.
+    // Keep the parent index so the writer can retrieve its coordinate maxima.
     dfs_serialized[new_node].parent = parent;
 
     // Add children.
@@ -429,7 +444,7 @@ impl<E: Encoder> ShapeDocValues<E> {
     dfs_serialized[new_node].right = right;
     let (prefix, children) = dfs_serialized.split_at_mut(new_node + 1);
     let node = &mut prefix[new_node];
-    // Pull up values to this node.
+    // Extend this component’s bounds to cover both subtrees before sizing their deltas.
     if let Some(id) = left {
       let child = &children[id - new_node - 1];
       node.min_x = node.min_x.min(child.min_x);
@@ -445,7 +460,9 @@ impl<E: Encoder> ShapeDocValues<E> {
       node.max_y = node.max_y.max(child.max_y);
     }
 
-    // Adjust byte size based on new parent bbox values.
+    // Only now are the parent maxima final. A child's size includes its
+    // bounds, header, vertices and descendants. Its own length prefix
+    // is accounted for by the parent.
     if let Some(id) = left {
       let child = &mut children[id - new_node - 1];
       // Bounding box size.
@@ -455,7 +472,7 @@ impl<E: Encoder> ShapeDocValues<E> {
       child.byte_size += vlong_size(node.max_y as i64 - child.max_y as i64);
       // Component size.
       child.byte_size += Self::compute_component_size(child, node.max_x, node.max_y);
-      // Include byte size (if needed to be skipped).
+      // Count the length prefix as well as the bytes it lets the reader skip.
       node.byte_size += vint_size(child.byte_size) + child.byte_size;
     }
     if let Some(id) = right {
@@ -467,7 +484,7 @@ impl<E: Encoder> ShapeDocValues<E> {
       child.byte_size += vlong_size(node.max_y as i64 - child.max_y as i64);
       // Component size.
       child.byte_size += Self::compute_component_size(child, node.max_x, node.max_y);
-      // Include byte size (if needed to be skipped).
+      // Count the length prefix as well as the bytes it lets the reader skip.
       node.byte_size += vint_size(child.byte_size) + child.byte_size;
     }
     Ok(Some(new_node))
@@ -522,15 +539,16 @@ struct TreeNode {
   // Centroid running stats for this tree node.
   mid_x: f64,
   mid_y: f64,
-  // Only used for the centroid. DO NOT USE THIS FOR GEOGRAPHICAL SPATIAL AREA.
-  // Triangles are CCW, so this is positive unless the component is a point or line.
+  // Absolute planar area in decoded coordinates, used only to weight
+  // triangle centroids. It is zero for collinear vertices and is not a
+  // geodesic area.
   signed_area: f64,
-  // Only used for the centroid. DO NOT USE THIS FOR GEOGRAPHICAL DISTANCE.
-  // This is positive unless the component is a point or triangle.
+  // Euclidean length of the decoded segment, used only to weight its
+  // midpoint. Geographic coordinates here are degrees, not meters.
   length: f64,
   // Highest dimension represented by the shape when this node is the root.
   highest_type: DecodedTriangleType,
-  // Bounding box for the tree.
+  // Bounding box of this node and all its descendants.
   min_x: i32,
   max_x: i32,
   min_y: i32,
@@ -617,7 +635,7 @@ impl Writer {
   fn write_tree<E: Encoder>(&mut self, dfs_serialized: &[TreeNode]) -> Result<()> {
     // Write encoding version.
     self.output.write_byte(VERSION)?;
-    // Write number of terms (triangles).
+    // Count all components, including points and line segments.
     self
       .output
       .write_vint(dfs_serialized.len().try_convert()?)?;
@@ -625,7 +643,8 @@ impl Writer {
     let (root, nodes) = dfs_serialized
       .split_first()
       .ok_or_else(|| LuceneError::illegal_argument("empty tessellation"))?;
-    // Write bounding box, converting to variable long by translating.
+    // Shift each root bound by i32::MIN to write nonnegative VLongs.
+    // Root order is min_x, max_x, min_y, max_y. Child order differs.
     self
       .output
       .write_vlong(root.min_x as i64 - i32::MIN as i64)?;
@@ -639,7 +658,7 @@ impl Writer {
       .output
       .write_vlong(root.max_y as i64 - i32::MIN as i64)?;
 
-    // Write centroid.
+    // Apply the same translation to the two encoded centroid coordinates.
     self
       .output
       .write_vlong(E::encode_x(root.mid_x)? as i64 - i32::MIN as i64)?;
@@ -661,7 +680,8 @@ impl Writer {
     Ok(())
   }
 
-  /// Serializes a node in the most compact way possible.
+  /// Writes a non-root node. The length prefix covers the remaining bytes
+  /// of the entire subtree, whose descendants follow in depth-first order.
   fn write_node(&mut self, node: &TreeNode, parent: &TreeNode) -> Result<()> {
     // Write subtree total size.
     self.output.write_vint(node.byte_size)?; // variable
@@ -671,7 +691,9 @@ impl Writer {
     self.write_component(node, parent.max_x, parent.max_y) // variable
   }
 
-  /// Serializes a component (POINT, LINE, or TRIANGLE) in the most compact way possible.
+  /// Writes x and y deltas for one vertex of a point, two of a segment or
+  /// three of a triangle. Deltas are subtracted from the parent maxima on
+  /// read. The root uses its own maxima.
   fn write_component(&mut self, node: &TreeNode, p_max_x: i32, p_max_y: i32) -> Result<()> {
     let t = &node.triangle;
     self.output.write_vlong(p_max_x as i64 - t.a_x as i64)?;
@@ -687,7 +709,9 @@ impl Writer {
     Ok(())
   }
 
-  /// Writes the header metadata in the most compact way possible.
+  /// Packs the child, component and edge flags into one byte. Bits 0 and 1
+  /// mark the right and left subtrees. Bits 2 and 3 mark a point or a line,
+  /// and both are clear for a triangle. Bits 4–6 mark boundary edges AB, BC and CA.
   fn write_header(&mut self, node: &TreeNode) -> Result<()> {
     let mut header = 0x00;
     // Write left / right subtree.
@@ -719,6 +743,7 @@ impl Writer {
     self.output.write_vint(header)
   }
 
+  /// Write min_x, min_y, max_x and max_y as deltas from the corresponding parent maximum.
   fn write_bounds(&mut self, node: &TreeNode, parent: &TreeNode) -> Result<()> {
     self
       .output
@@ -747,6 +772,7 @@ impl<B: ByteSource> ByteSource for DocValueBytes<B> {
 
 /// Reads values from a shape doc values field.
 struct Reader<B> {
+  /// Cursor over the encoded shape stored in the binary doc value.
   data: ByteArrayDataInput<DocValueBytes<B>>,
   bbox: BBox,
 }
@@ -843,8 +869,7 @@ impl<B: ByteSource> DataInput for Reader<B> {
 
 struct Header;
 impl Header {
-  /// Reads the component type (POINT, LINE, TRIANGLE). The triangle type gives the
-  /// highest variable compression.
+  /// Decodes the point and line flags. A triangle needs neither flag.
   fn read_type(bits: i32) -> DecodedTriangleType {
     if bits & 0x04 == 0x04 {
       return DecodedTriangleType::Point; // _____1__ : point
@@ -984,7 +1009,11 @@ impl<E: Encoder, B: ByteSource> ShapeComparator<E, B> {
     Ok(())
   }
 
-  /// Computes a query component's relation to this shape, starting at the tree root.
+  /// Classifies the root box first. If it crosses the query boundary,
+  /// search the components for an intersection. The first hit yields
+  /// `CellCrossesQuery` and exhausting the tree yields `CellOutsideQuery`.
+  /// Only the root box test can return `CellInsideQuery`. The cursor rewinds
+  /// on exit, but the scratch bounds may still describe a descendant.
   fn relate<C: Component2D>(&mut self, query: &C) -> Result<Relation> {
     let result = (|| {
       // Skip version.
@@ -1088,7 +1117,7 @@ impl<E: Encoder, B: ByteSource> ShapeComparator<E, B> {
     node_size =
       node_size.wrapping_sub((self.dv_reader.data.get_position() - pre_pos).try_convert()?);
 
-    // Base case: query is disjoint.
+    // A query starting beyond either subtree maximum cannot reach this node or its children.
     if query_component2d.get_min_x() > E::decode_x(t_max_x)
       || query_component2d.get_min_y() > E::decode_y(t_max_y)
     {
@@ -1138,14 +1167,15 @@ impl<E: Encoder, B: ByteSource> ShapeComparator<E, B> {
           return Ok(Relation::CellCrossesQuery);
         }
       } else {
-        // Skip the subtree if the bbox doesn't match.
+        // The query ends before this subtree starts along the current split axis.
         self.dv_reader.skip_bytes(size as i64)?;
       }
     }
     Ok(Relation::CellOutsideQuery)
   }
 
-  /// Relates the component based on type (POINT, LINE, TRIANGLE).
+  /// The caller decoded the first x coordinate. Read the remaining coordinates
+  /// for this component type and return a crossing relation on intersection.
   fn relate_component<C: Component2D>(
     &mut self,
     type_: DecodedTriangleType,

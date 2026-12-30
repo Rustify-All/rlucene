@@ -45,7 +45,8 @@ impl BinaryTokenStreamAttributeImpl {
   pub fn new() -> Result<Self> {
     let packed_token = PackedTokenAttributeImpl::new()?;
     let binary = BytesTermAttributeImpl::default();
-    // TODO is there a better way to do this?
+    // TODO: Can the debug names for both attribute sets be derived
+    // from their bindings?
     #[cfg(any(test, debug_assertions))]
     let mut attribute = HashSet::new();
     #[cfg(any(test, debug_assertions))]

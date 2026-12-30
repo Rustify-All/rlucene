@@ -46,13 +46,13 @@
 //!
 //! | Operator | Requirement | Contributes to the score |
 //! | --- | --- | --- |
-//! | `Should` | Optional. When all clauses are optional, at least one must match. | Yes |
+//! | `Should` | Without a `Must` or `Filter`, at least one must match. A higher minimum can be required. | Yes |
 //! | `Must` | Every result must satisfy the clause. | Yes |
 //! | `Filter` | Every result must satisfy the clause. | No |
 //! | `MustNot` | No result may satisfy the clause. | No |
 //!
 //! Combining too many clauses can produce a `TooManyClauses` error. A typical
-//! cause is rewriting a wildcard query into a Boolean query with many term
+//! cause is selecting a Boolean rewrite for a wildcard query with many term
 //! clauses. The default limit is 1024. Change it with
 //! [`index_searcher::set_max_clause_count`].
 //!
@@ -158,18 +158,20 @@
 //! [`FunctionScoreQuery`](crate::queries::function::function_score_query::FunctionScoreQuery).
 //! For example, index `popularity` in a `NumericDocValuesField` and compute
 //! `similarity_score * ln(popularity)`. One way to implement this formula
-//! is to store the natural logarithm of each positive popularity value as
+//! is to store the natural logarithm of each popularity value of at least one as
 //! the bits of an `f64` in the field. Read it with
 //! [`double_values_source::from_double_field`] and pass the resulting source to
 //! [`FunctionScoreQuery::boost_by_value`](crate::queries::function::function_score_query::FunctionScoreQuery::boost_by_value).
-//! The original query still determines which documents match.
+//! Convert the field source with `.into()`. Missing values leave the original score
+//! unchanged. A negative or NaN product scores zero. The original query still
+//! determines which documents match.
 //!
 //! # Custom queries
 //!
 //! A custom query is an advanced extension. It is useful for new retrieval
 //! research or when existing queries cannot provide the required match details,
-//! as with the original development of span queries. When asking for help with
-//! a custom implementation, be prepared to share its code.
+//! as with the original development of span queries. To participate in the built-in
+//! query dispatch, a new query must also be represented in the relevant Rust enums.
 //!
 //! ## Query
 //!
@@ -188,12 +190,12 @@
 //! Keep searcher-dependent state such as index statistics in the weight so that
 //! the query remains reusable.
 //!
-//! * `scorer` creates a scorer for a segment.
+//! * `scorer` returns a scorer for a segment or `None` when no matches are possible.
 //! * `explain` describes how a particular document in a leaf was scored. For
 //!   example, a term weight can delegate to `SimScorer::explain` with an
 //!   explanation of the frequency and the document norm.
-//! * `matches` provides positions and offsets for a match in a leaf, useful for
-//!   highlighting.
+//! * `matches` can supply positions and offsets for highlighting. A match may
+//!   also have no term details, as with point queries.
 //!
 //! ## Scorer
 //!
@@ -201,8 +203,8 @@
 //! the current document. Its document iterator advances through matching IDs,
 //! `doc_id` identifies the current document, and `score` calculates its score.
 //! A term scorer delegates to the configured similarity's `SimScorer::score`
-//! with frequency and norm. The scorer's children expose the scoring hierarchy
-//! for more detailed inspection.
+//! with frequency and norm. Scorers that expose children allow more detailed
+//! inspection of the scoring hierarchy.
 //!
 //! ## Bulk scorer
 //!
@@ -216,19 +218,19 @@
 //!
 //! 1. The application passes a query and requested hit count to the searcher.
 //!    The searcher rewrites the query and creates a reusable weight using the
-//!    score mode and boost. An optional `Sort` changes result ordering without
-//!    changing the raw score.
+//!    score mode and boost. A field sort can avoid computing scores when neither
+//!    the sort nor the caller needs them.
 //! 2. For score order, the searcher uses a `TopScoreDocCollector` to retain
 //!    the best hits in a priority queue. A field sort uses a `TopFieldCollector`.
 //!    The searcher passes the weight and collector through the lower-level
-//!    search API. The resulting hits are returned in `TopDocs`.
+//!    search API. Score sorting returns `TopDocs` and field sorting returns `TopFieldDocs`.
 //! 3. The weight supplies the scorer appropriate to each query and segment.
 //!    For a typical multi-term Boolean query, `BooleanWeight` combines scorers
-//!    for required, optional and prohibited clauses. The original Lucene
-//!    walkthrough calls this combination `BooleanScorer2`.
+//!    for required, optional and prohibited clauses. The scorer supplier selects
+//!    an iterator or bulk scoring strategy for the leaf.
 //! 4. In the iterator path, each `next_doc` advances to the next match. A
-//!    simple OR combines the subscorers for its terms and sums the matching
-//!    contributions, the role of `DisjunctionSumScorer` in that walkthrough.
+//!    simple scoring OR can use `DisjunctionScorer` for traversal and
+//!    `DisjunctionSumScorer` to sum the matching contributions.
 
 pub(crate) mod abstract_knn_collector;
 pub mod approximation_disi;

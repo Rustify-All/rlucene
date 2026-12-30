@@ -26,7 +26,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 
-/// Sorts by distance from an origin location.
+/// Sorts by distance in meters from a validated latitude and longitude.
+/// Missing points sort last. Only `f64::INFINITY` is accepted as a missing value.
 #[derive(Clone)]
 pub struct LatLonPointSortField {
   latitude: f64,

@@ -14,6 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Concrete format choices for the parts of a codec. A format selects the
+//! reader or writer for a segment. The associated reader and writer enums
+//! retain that choice when subsequent operations are forwarded.
+//!
+//! Test configurations also include the formats for asserting and fault-injecting codecs.
 #[cfg(test)]
 use crate::core::codecs::knn_field_vectors_writer::VectorInput;
 

@@ -99,9 +99,11 @@ fn test_put_all_variants() {
 }
 #[test]
 fn test_methods() {
-  // TODO: Cover the map operations, including the restriction that key views cannot add keys.
+  // TODO: Cover the remaining map operations. Lucene also checks that its key view
+  // rejects additions. Here `original_keys` only yields borrowed character slices.
 }
-// TODO: Split the original sequence of operations into smaller independent tests.
+// Lucene tries mutations through an unmodifiable map. Rust requires a mutable
+// borrow for these operations, so there is no runtime exception to check here.
 #[test]
 fn test_modify_on_unmodifiable() -> crate::core::util::error::lucene_error::Result<()> {
   test_not_required_in_rust_lucene!();

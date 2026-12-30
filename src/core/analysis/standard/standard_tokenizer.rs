@@ -69,7 +69,7 @@ pub const HANGUL: i32 = 6;
 /// Emoji token type.
 pub const EMOJI: i32 = 7;
 
-/// Absolute maximum sized token
+/// Largest configurable token length in UTF-16 code units.
 pub const MAX_TOKEN_LENGTH_LIMIT: usize = 1024 * 1024;
 /// String token types corresponding to `i32` token-type constants.
 pub const TOKEN_TYPES: [&str; 8] = [
@@ -139,17 +139,12 @@ impl<A: TokenStreamAttributes> StandardTokenizer<A> {
       tokenizer_base,
     }
   }
-  /// Sets the maximum allowed token length.
+  /// Sets the scanner window and maximum token length in UTF-16 code
+  /// units. The default is [`DEFAULT_MAX_TOKEN_LENGTH`]. Long runs can
+  /// produce multiple tokens. The scanner keeps each Unicode scalar whole.
+  /// To discard long tokens, increase the limit and filter by length.
   ///
-  /// Tokens longer than this value will be split at this length and emitted as
-  /// multiple tokens. To discard long tokens, increase this limit and then
-  /// filter the resulting tokens by length. The default value
-  /// is [`DEFAULT_MAX_TOKEN_LENGTH`].
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the given length is outside the range
-  /// `[1, MAX_TOKEN_LENGTH_LIMIT]`.
+  /// Returns an error for zero or a value above [`MAX_TOKEN_LENGTH_LIMIT`].
   #[inline(always)]
   pub fn set_max_token_length(&mut self, length: usize) -> Result<()> {
     if length < 1 {
@@ -216,9 +211,9 @@ impl StandardTokenizerState {
     let final_offset =
       input.correct_offset(self.scanner.yychar() + self.scanner.match_length_units as i32);
     att.set_offset(final_offset, final_offset)?;
-    // Account for any tokens skipped at the end of the stream.
+    // Preserve the final increment and include any positions skipped
+    // after the last emitted token.
     let position_increment = att.get_position_increment()?;
-    // Include positions skipped after the final emitted token.
     att.set_position_increment(position_increment + self.skipped_positions)
   }
 }

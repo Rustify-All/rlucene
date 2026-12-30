@@ -18,6 +18,7 @@ use std::fs::File;
 use std::io;
 use std::io::Write;
 
+/// Routes writes and flushes to the selected file, standard output or standard error.
 pub enum OutputEnum {
   File(File),
   Stdout,

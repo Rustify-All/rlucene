@@ -45,7 +45,7 @@ impl GeoUtils {
   pub const MAX_LAT_RADIANS: f64 = Self::MAX_LAT_INCL * PI / 180.0;
 
   // The WGS84 mean radius comes from NGA Technical Report 8350.2.
-  /// Mean earth axis in meters (WGS84).
+  /// Mean Earth radius in meters (WGS84).
   pub const EARTH_MEAN_RADIUS_METERS: f64 = 6_371_008.771_4;
 
   const PIO2: f64 = FRAC_PI_2;
@@ -88,8 +88,10 @@ impl GeoUtils {
     SloppyMath::cos(a - Self::PIO2)
   }
 
-  /// Binary search to find the exact sort key needed to match the specified radius; any sort key
-  /// less than or equal to this is a query match.
+  /// Returns an inclusive haversine sort-key threshold for a radius in meters.
+  /// Search the nonnegative finite `f64` bit patterns for a key converting to
+  /// that radius. If no exact key exists, use the first one above it. For a
+  /// radius covering the globe, return a threshold exceeding all point keys.
   pub fn distance_query_sort_key(radius: f64) -> f64 {
     let max_sort_key = f64::MAX;
     let max_haversin = SloppyMath::haversin_meters_from_sort_key(max_sort_key);
@@ -127,8 +129,9 @@ impl GeoUtils {
     ceil
   }
 
-  /// Compute the relation between the provided box and distance query. This only works for boxes
-  /// that do not cross the dateline.
+  /// Classifies a nonwrapping box against a distance query. A box crossing
+  /// the dateline returns an error. If the corner and axis tests cannot
+  /// prove separation or full containment, return `CellCrossesQuery`.
   #[allow(clippy::too_many_arguments)]
   pub fn relate(
     min_lat: f64,
@@ -173,7 +176,8 @@ impl GeoUtils {
     Ok(Relation::CellCrossesQuery)
   }
 
-  /// Return whether all points of `[min_lon, max_lon]` are within 90 degrees of `lon`.
+  /// Tests whether the entire longitude interval lies strictly less than
+  /// 90 degrees from `lon`, shifting `lon` by one revolution when needed.
   pub fn within_90_lon_degrees(mut lon: f64, min_lon: f64, max_lon: f64) -> bool {
     if max_lon <= lon - 180.0 {
       lon -= 360.0;
@@ -200,7 +204,9 @@ impl GeoUtils {
     }
   }
 
-  /// Uses `orient` to compute whether two line segments cross.
+  /// Tests for a proper crossing. Each segment must have its endpoints
+  /// strictly on opposite sides of the other segment's supporting line.
+  /// Touching endpoints and collinear segments fail this test.
   #[allow(clippy::too_many_arguments)]
   pub fn line_crosses_line(
     a1x: f64,
@@ -216,7 +222,9 @@ impl GeoUtils {
       && Self::orient(a1x, a1y, b1x, b1y, a2x, a2y) * Self::orient(a1x, a1y, b1x, b1y, b2x, b2y) < 0
   }
 
-  /// Uses `orient` to compute whether two lines overlap each other.
+  /// Checks that all four orientation tests give zero. Collinear segments
+  /// can pass even when separated. Check their bounds separately when
+  /// testing for actual overlap.
   #[allow(clippy::too_many_arguments)]
   pub fn line_overlap_line(
     a1x: f64,
@@ -234,12 +242,10 @@ impl GeoUtils {
       && Self::orient(a1x, a1y, b1x, b1y, b2x, b2y) == 0
   }
 
-  /// uses orient method to compute whether two line segments cross; boundaries included - returning
-  /// true for lines that terminate on each other.
-  ///
-  /// e.g., (plus sign) + == true, and (capital 't') T == true
-  ///
-  /// Use `line_crosses_line` to exclude lines that terminate on each other from the truth table
+  /// Uses non-strict orientation tests, counting a T junction or a shared
+  /// endpoint as well as an interior crossing. Collinear segments pass
+  /// even when separated, so callers must check the bounds for overlap.
+  /// Use [`Self::line_crosses_line`] for strict interior crossings.
   #[allow(clippy::too_many_arguments)]
   pub fn line_crosses_line_with_boundary(
     a1x: f64,

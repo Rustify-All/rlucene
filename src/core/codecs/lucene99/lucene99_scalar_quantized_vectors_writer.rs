@@ -87,26 +87,22 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-// Used for determining when merged quantiles shifted too far from individual segment quantiles.
-// When merging quantiles from various segments, we need to ensure that the new quantiles
-// are not exceptionally different from an individual segments quantiles.
-// This would imply that the quantization buckets would shift too much
-// for floating point values and justify recalculating the quantiles. This helps preserve
-// accuracy of the calculated quantiles, even in adversarial cases such as vector clustering.
-// This number was determined via empirical testing
+// Recompute the quantiles if either endpoint in any segment shifts
+// by more than 1/32 of the merged range. Lucene chose this conservative
+// limit empirically to preserve accuracy when the segments contain
+// distinct clusters and averaging would move the bin boundaries too far.
 const QUANTILE_RECOMPUTE_LIMIT: f32 = 32.0;
-// Used for determining if a new quantization state requires a re-quantization
-// for a given segment.
-// This ensures that in expectation 4/5 of the vector would be unchanged by requantization.
-// Furthermore, only those values where the value is within 1/5 of the centre of a quantization
-// bin will be changed. In these cases the error introduced by snapping one way or another
-// is small compared to the error introduced by quantization in the first place. Furthermore,
-// empirical testing showed that the relative error by not requantizing is small (compared to
-// the quantization error) and the condition is sensitive enough to detect all adversarial cases,
-// such as merging clustered data.
+// For seven-bit values, tolerate an endpoint shift of one fifth of
+// a nominal bin width. The estimate is that about four fifths of the
+// components would keep their codes if quantized again. Those near a
+// rounding boundary can move to a neighboring bin with little extra
+// error. Lucene's experiments found this small relative to quantization
+// error while retaining sensitivity to merges of clustered data.
 const REQUANTIZATION_LIMIT: f32 = 0.2;
 
 /// Writes quantized vector values and metadata to index segments.
+///
+/// This experimental API may change in future versions.
 pub struct Lucene99ScalarQuantizedVectorsWriter<R, F>
 where
   R: FlatVectorsWriter,
@@ -820,8 +816,8 @@ where
     D2: Directory<IndexOutput = Self::IndexOutput>,
     CR: CodecReader,
   {
-    // Simply merge the underlying delegate, which just copies the raw vector data to a new
-    // segment file
+    // Merge the original float vectors first. Then derive a quantizer
+    // for this field and write the quantized rows for graph construction.
     let field_info_arc = merge_state
       .merge_field_infos
       .field_info_by_name(&field_info.name)?
@@ -897,7 +893,7 @@ where
     meta.write_int(BitUtil::float_to_int_bits(lower_quantile))?;
     meta.write_int(BitUtil::float_to_int_bits(upper_quantile))?;
   }
-  // write docIDs
+  // Write the document metadata and the sparse mapping, if needed.
   OrdToDocDISIReaderConfiguration::write_stored_meta(
     DIRECT_MONOTONIC_BLOCK_SHIFT,
     meta,
@@ -1032,14 +1028,16 @@ fn should_recompute_quantiles(
   false
 }
 
-/// Merges the quantiles of the segments and recalculates the quantiles if necessary.
+/// Builds a scalar quantizer for the merged float vectors of `field_info`.
 ///
-/// - `merge_state`: The merge state
-/// - `field_info`: The field info
-/// - `confidence_interval`: The confidence interval
-/// - `bits`: The number of bits
+/// Average each endpoint using the source vector counts as weights.
+/// Recalculate from the merged values if there are no contributing states,
+/// any state is missing or uses a different bit width, `bits` is four,
+/// or an endpoint moves by more than 1/32 of the merged range.
 ///
-/// Returns the merged quantiles.
+/// Recalculation counts the vectors in the merged view of `merge_state`,
+/// then opens a fresh iterator for quantization with `confidence_interval`
+/// and `bits`. This accounts for deletions when sampling the merged data.
 pub fn merge_and_recalculate_quantiles<D, CR>(
   merge_state: &MergeState<'_, D, CR>,
   field_info: &FieldInfo,
@@ -1061,7 +1059,7 @@ where
       let fvv = knn_vectors_reader.get_float_vector_values(&field_info.name)?;
       if fvv.size() > 0 {
         let quantization_state = knn_vectors_reader.get_quantization_state(&field_info.name)?;
-        // If we have quantization state, we can utilize that to make merging cheaper
+        // Weight each available state by the number of vectors in its segment.
         quantization_states.push((quantization_state, fvv.size()));
       }
     }
@@ -1072,7 +1070,8 @@ where
   let should_recalculate = match merged_quantiles.as_ref() {
     None => true,
     Some(merged_quantiles) => {
-      // For smaller `bits` values, we should always recalculate the quantiles
+      // Always recompute at four bits.
+      // TODO: Can we safely reuse quantiles at this precision?
       if bits <= 4 {
         true
       } else {
@@ -1103,14 +1102,11 @@ where
   merged_quantiles.ok_or_else(|| LuceneError::illegal_state("missing merged quantiles"))
 }
 
-/// Returns true if the quantiles of the new quantization state are too far from the quantiles of
-/// the existing quantization state. This would imply that floating point values would slightly
-/// shift quantization buckets.
-///
-/// - `existing_quantiles`: The existing quantiles for a segment
-/// - `new_quantiles`: The new quantiles for a segment, could be merged, or fully re-calculated
-///
-/// Returns true if the floating point values should be requantized.
+/// Returns `true` if either endpoint of `existing_quantiles` differs from
+/// the corresponding endpoint of `new_quantiles` by more than one fifth
+/// of the new range divided by 128. Larger shifts can move components to
+/// different quantization bins. The new range may have been computed
+/// from a weighted merge or recalculated from the float vectors.
 fn should_requantize(
   existing_quantiles: &ScalarQuantizer,
   new_quantiles: &ScalarQuantizer,
@@ -1124,7 +1120,9 @@ fn should_requantize(
   (existing_quantiles.get_lower_quantile() - new_quantiles.get_lower_quantile()).abs() > tol
 }
 
-/// Writes the vector values to the output and returns a set of documents that contains vectors.
+/// Writes each quantized vector in document order, optionally packing
+/// pairs of four-bit components, followed by its floating-point score
+/// correction. Returns the set of documents that supplied vectors.
 pub fn write_quantized_vector_data<O, Q>(
   output: &mut O,
   quantized_byte_vector_values: &Q,

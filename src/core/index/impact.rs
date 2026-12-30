@@ -17,18 +17,19 @@
 use std::cmp::Ordering;
 use std::fmt::Display;
 
-/// Per-document scoring factors.
+/// A term frequency and norm used to bound scores. A bound may combine factors
+/// that never occur together in an actual document.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Impact {
-  /// Term frequency of the term in the document.
+  /// Term frequency used for scoring.
   pub freq: i32,
 
-  /// Norm factor of the document.
+  /// Encoded norm, compared as an unsigned value.
   pub norm: i64,
 }
 
 impl Impact {
-  /// Creation method
+  /// Stores the supplied frequency and encoded norm unchanged.
   pub fn new(freq: i32, norm: i64) -> Self {
     Self { freq, norm }
   }
@@ -44,6 +45,8 @@ impl PartialOrd for Impact {
     Some(self.cmp(other))
   }
 }
+/// Order by increasing frequency. For equal frequencies, put the larger
+/// unsigned norm first.
 impl Ord for Impact {
   fn cmp(&self, other: &Self) -> Ordering {
     match self.freq.cmp(&other.freq) {

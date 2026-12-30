@@ -16,12 +16,16 @@
  */
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Implementors can return the IndexInput from which their values are read. For use by vector
-/// quantizers.
+/// Gives vector quantizers access to the bytes backing vector values.
+/// Implementations can delegate both operations to an index input slice
+/// without handing out the input itself. The defaults return an unsupported
+/// operation error for values without a readable slice.
 pub trait HasIndexSlice {
+  /// Positions the input at a byte offset relative to the start of the slice.
   fn seek(&self, _pos: usize) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
+  /// Reads the requested byte count into the destination at the given offset.
   fn read_bytes(&self, _b: &mut [u8], _offset: usize, _len: usize) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }

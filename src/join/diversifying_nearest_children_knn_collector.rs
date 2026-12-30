@@ -116,6 +116,7 @@ impl<B: BitSet, P: Borrow<B>> KnnCollector for DiversifyingNearestChildrenKnnCol
     while self.heap.size() > AbstractKnnCollector::k(self) {
       self.heap.pop_to_drain()?;
     }
+    // The least competitive child comes out first. Fill the results from the end.
     let mut score_docs = vec![ScoreDoc::default(); self.heap.size()];
     for i in 1..=score_docs.len() {
       let index = score_docs.len() - i;
@@ -123,6 +124,7 @@ impl<B: BitSet, P: Borrow<B>> KnnCollector for DiversifyingNearestChildrenKnnCol
       self.heap.pop_to_drain()?;
     }
 
+    // Total hits counts visited vectors. Early termination makes this a lower bound.
     let relation = if AbstractKnnCollector::early_terminated(self) {
       Relation::GreaterThanOrEqualTo
     } else {
@@ -162,9 +164,8 @@ impl<B: BitSet, P: Borrow<B>> fmt::Display for DiversifyingNearestChildrenKnnCol
   }
 }
 
-/// A minimum binary heap inspired by LongHeap. Node IDs and scores are stored
-/// separately. Each parent appears at most once, and updating its score
-/// restores the heap order.
+/// Min-heap of parent, child and score triples. The index maps each parent
+/// to its only entry so a better child can replace the current one in place.
 struct NodeIdCachingHeap {
   max_size: usize,
   heap_nodes: Vec<ParentChildScore>,
@@ -177,7 +178,7 @@ struct NodeIdCachingHeap {
 impl NodeIdCachingHeap {
   fn new(max_size: usize) -> Result<Self> {
     if !(1..ArrayUtil::MAX_ARRAY_LENGTH).contains(&max_size) {
-      // Throw an exception to prevent a confusing out-of-memory error.
+      // Reject invalid capacities before allocating the heap and its index.
       return Err(LuceneError::illegal_argument(format!(
         "maxSize must be > 0 and < {}; got: {max_size}",
         ArrayUtil::MAX_ARRAY_LENGTH - 1
@@ -240,6 +241,7 @@ impl NodeIdCachingHeap {
     if self.closed {
       return Err(LuceneError::illegal_state(""));
     }
+    // For the same parent, keep the first child seen at the highest score.
     if let Some(&previous_node_index) = self.node_id_heap_index.get(&parent_node) {
       if self.heap_nodes[previous_node_index].score < score {
         self.update_element(previous_node_index, node, parent_node, score);
@@ -247,6 +249,7 @@ impl NodeIdCachingHeap {
       }
       return Ok(false);
     }
+    // For different parents, a lower child ID breaks a tie at the cutoff.
     if self.size >= self.max_size {
       if score < self.heap_nodes[1].score
         || (score == self.heap_nodes[1].score && node > self.heap_nodes[1].child)
@@ -261,6 +264,7 @@ impl NodeIdCachingHeap {
   }
 
   fn pop_to_drain(&mut self) -> Result<()> {
+    // Draining disables further inserts, so heap moves can skip index updates.
     self.closed = true;
     if self.size > 0 {
       self.heap_nodes[1] = self.heap_nodes[self.size]; // move last to first

@@ -27,7 +27,7 @@ use crate::core::index::ord_term_state::OrdTermState;
 use crate::core::index::sorted_doc_values::SortedDocValues;
 use crate::core::index::{BytesRef, BytesRefBuilder};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-/// Implements a [`TermsEnum`] wrapping a provided [`SortedDocValues`].
+/// Iterates over the dictionary of a [`SortedDocValues`] cursor in ordinal order.
 pub struct SortedDocValuesTermsEnum<S> {
   values: S,
   current_ord: i32,
@@ -122,8 +122,8 @@ where
       if self.current_ord == self.values.get_value_count()? {
         Ok(SeekStatus::End)
       } else {
-        // TODO: Could lookup_term also return the bytes at the insertion ordinal to avoid this
-        // second lookup?
+        // A miss gives us only the insertion point. Fetch its bytes for the next term.
+        // TODO: Could lookup_term also return these bytes to avoid the second lookup?
         let next_term = self.values.lookup_ord(self.current_ord)?;
         let next_term = next_term.as_bytes_ref();
         self

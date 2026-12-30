@@ -26,7 +26,7 @@ use crate::core::util::number::format_java_float;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-/// Represents a x/y cartesian rectangle
+/// An axis-aligned Cartesian rectangle with finite `f32` bounds.
 #[derive(Debug, Clone)]
 pub struct XYRectangle {
   /// minimum x value
@@ -43,7 +43,8 @@ pub struct XYRectangle {
 }
 
 impl XYRectangle {
-  /// Constructs a bounding box by first validating the provided x and y coordinates
+  /// Checks that each minimum is at most its maximum and all four bounds
+  /// are finite. Either dimension may have zero extent.
   pub fn new(min_x: f32, max_x: f32, min_y: f32, max_y: f32) -> Result<Self> {
     if min_x > max_x {
       return Err(LuceneError::illegal_argument(format!(
@@ -68,7 +69,8 @@ impl XYRectangle {
     })
   }
 
-  /// Compute Bounding Box for a circle in cartesian geometry
+  /// Builds a bounding box around `(x, y)` in Cartesian units. Accepts a
+  /// finite nonnegative radius, including zero, and finite coordinates.
   pub fn from_point_distance(x: f32, y: f32, radius: f32) -> Result<Self> {
     XYEncodingUtils::check_val(x)?;
     XYEncodingUtils::check_val(y)?;
@@ -86,8 +88,8 @@ impl XYRectangle {
       )));
     }
 
-    // LUCENE-9243: We round up the bounding box to avoid
-    // numerical errors.
+    // LUCENE-9243. Expand by the next representable radius to avoid
+    // rounding inward, then clamp the bounds to finite f32 coordinates.
     let distance_box = radius.next_up();
     let min_x = CoreHelper::max_f32(-f32::MAX, x - distance_box);
     let max_x = CoreHelper::min_f32(f32::MAX, x + distance_box);

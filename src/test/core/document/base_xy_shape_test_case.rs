@@ -63,7 +63,7 @@ pub trait BaseXYShapeTestCaseHook {
     self.next_line(random)
   }
 
-  /// Use a random polygon to create a random line.
+  /// Forms a line from a random polygon by dropping its repeated closing vertex.
   fn next_line<R: Rng + ?Sized>(&self, random: &mut R) -> Result<XYLine> {
     ShapeTestUtil::next_line(random)
   }
@@ -106,7 +106,7 @@ impl<H: BaseXYShapeTestCaseHook> BaseSpatialTestCase for BaseXYShapeTestCaseOwne
     self.hook.next_shape(random)
   }
 
-  /// Factory method to create a new bounding box query.
+  /// Converts the bounds to `f32` before building the Cartesian box query.
   fn new_rect_query(
     &self,
     field: &str,
@@ -126,7 +126,7 @@ impl<H: BaseXYShapeTestCaseHook> BaseSpatialTestCase for BaseXYShapeTestCaseOwne
     )
   }
 
-  /// Factory method to create a new line query.
+  /// Builds an `XYShape` query for the supplied lines and relation.
   fn new_line_query(
     &self,
     field: &str,
@@ -136,7 +136,7 @@ impl<H: BaseXYShapeTestCaseHook> BaseSpatialTestCase for BaseXYShapeTestCaseOwne
     XYShape::new_line_query(field, query_relation, lines)
   }
 
-  /// Factory method to create a new polygon query.
+  /// Builds an `XYShape` query for the supplied polygons and relation.
   fn new_polygon_query(
     &self,
     field: &str,
@@ -305,7 +305,8 @@ impl Encoder for XYEncoder {
   }
 }
 
-/// Internal shape type for testing different shape types.
+/// Selects the kind of geometry to generate. `Mixed` draws one of the three
+/// concrete kinds independently for each call.
 #[derive(Clone, Copy)]
 pub enum ShapeType {
   Point,
@@ -327,7 +328,8 @@ impl ShapeType {
         match Tessellator::tessellate_xy(&p, true) {
           Ok(_) => return Ok(p.into()),
           Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {
-            // If we can't tessellate, the random polygon generator created a malformed shape.
+            // Retry with a fresh polygon only when tessellation rejects this input.
+            // Propagate other errors to the test.
           },
           Err(error) => return Err(error),
         }

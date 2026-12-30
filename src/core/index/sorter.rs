@@ -70,16 +70,17 @@ impl Sorter {
     Ok(true)
   }
 
-  /// Returns the identifier of this [`Sorter`].
+  /// Returns the textual representation of the sort as its identifier.
+  /// Sorters with the same criteria and direction share this identifier.
   pub fn get_id(&self) -> String {
     self.sort.to_string()
   }
-  /// Computes the old-to-new permutation over the given comparator.
+  /// Builds both directions of the permutation, or returns `None` if the IDs are already sorted.
   fn sort_impl<F>(max_doc: i32, comparator: F) -> Result<Option<DocMapImpl>>
   where
     F: Fn(usize, usize) -> i32,
   {
-    // check if the index is sorted
+    // An adjacent inversion is enough to show that a permutation is needed.
     let doc_count = max_doc as usize;
     let mut sorted = true;
     for i in 1..doc_count {
@@ -92,13 +93,13 @@ impl Sorter {
       return Ok(None);
     }
 
-    // sort doc IDs
+    // Start with every document ID, including deleted documents.
     let mut docs = smallvec::SmallVec::<i32, 8>::with_capacity(doc_count);
     docs.extend(0..max_doc);
     let mut sorter = DocValueSorter::new(&mut docs, comparator);
-    // It can be common to sort a reader, add docs, sort it again, ... and in
-    // that case timSort can save a lot of time
-    sorter.sort(0, doc_count)?; // docs is now the newToOld mapping
+    // Sorting again after appending documents leaves long ordered runs
+    // that TimSort can reuse.
+    sorter.sort(0, doc_count)?; // Each sorted position holds its original document ID.
 
     // Monotonic packing has little overhead for a random permutation and saves
     // space when most documents are already nearly in order.
@@ -109,11 +110,11 @@ impl Sorter {
     }
     let new_to_old = new_to_old_builder.build()?;
 
-    // invert the docs mapping:
+    // Read the packed new-to-old mapping so we can reuse the scratch array for its inverse.
     for i in 0..max_doc {
       let old = new_to_old.get(i as usize)?;
       docs[old as usize] = i;
-    } // docs is now the oldToNew mapping
+    } // Each original document ID now maps to its sorted position.
 
     let mut old_to_new_builder =
       PackedLongValues::monotonic_long_values_builder_default(PackedInts::COMPACT)?;
@@ -124,15 +125,13 @@ impl Sorter {
 
     Ok(Some(DocMapImpl::new(old_to_new, new_to_old, max_doc)))
   }
-  /// Returns a mapping from the old document ID to its new location in the sorted index.
+  /// Builds both directions of the document permutation for this reader. Returns `None` if
+  /// the reader already has the requested order. Deleted documents participate in the sort
+  /// and remain deleted in the sorted view.
   ///
-  /// Implementations can use [`sort(max_doc, comparator)`] to compute the old-to-new permutation
-  /// given a list of documents and their corresponding values.
-  ///
-  /// A return value of `None` indicates that the reader is already sorted.
-  ///
-  /// **Note:** Deleted documents are expected to appear in the mapping as well; they will
-  /// still be marked as deleted in the sorted view.
+  /// For blocks with a parent field, compare the parent documents and break ties by original
+  /// document ID to preserve block order. Block indexes created with version 10 or later
+  /// must record the parent field.
   pub(crate) fn sort_with_reader<LR>(&self, reader: &LR) -> Result<Option<DocMapImpl>>
   where
     LR: LeafReader,
@@ -185,6 +184,7 @@ impl Sorter {
     Self::sort(reader.max_doc()?, &comparators)
   }
 
+  /// Maps old document IDs to sorted IDs, returning `None` when no reordering is needed.
   pub(crate) fn sort<DC>(max_doc: i32, comparators: &[DC]) -> Result<Option<DocMapImpl>>
   where
     DC: DocComparator,
@@ -201,7 +201,7 @@ impl Sorter {
             return comp;
           }
         }
-        // docid order tiebreak
+        // Use the original ID to preserve order among documents with equal sort keys.
         doc_id1.cmp(&doc_id2).to_int()
       }
     };
@@ -247,8 +247,7 @@ pub trait DocMap {
   /// Given the ordinal of a doc ID, return its doc ID in the original index.
   fn new_to_old(&self, doc_id: i32) -> Result<i32>;
 
-  /// Return the number of documents in this map.
-  /// This must equal the number of documents in the sorted [`LeafReader`].
+  /// Returns the size of the permutation, equal to the reader’s `max_doc` including deletions.
   fn size(&self) -> i32;
 }
 impl<T> DocMap for &T

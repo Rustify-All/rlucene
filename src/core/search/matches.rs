@@ -17,14 +17,10 @@
 use crate::core::search::matches_iterator::MatchesIterator;
 use crate::core::util::error::lucene_error::Result;
 
-/// Reports the positions and optionally offsets of all matching terms
-/// in a query for a single document.
-///
-/// To obtain a
-/// [`MatchesIterator`] for a particular
-/// field, call
-/// [`Matches::get_matches`]. Note that you can call this method multiple
-/// times to retrieve new iterators, but it is not thread-safe.
+/// Describes a single document’s matches. Call [`Self::get_matches`] for a field’s
+/// positions and optional offsets. Repeated requests can return fresh iterators.
+/// Implementations may use interior mutability, so concurrent access requires
+/// an implementation that supports sharing.
 pub trait Matches {
   type Iterator<'a>: MatchesIterator
   where

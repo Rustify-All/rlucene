@@ -70,8 +70,9 @@ pub trait LongValuesSource: Clone + Display {
   /// Returns true if document scores are needed to calculate values.
   fn needs_scores(&self) -> bool;
 
-  /// Specializes this source for the searcher.
+  /// Type of the source specialized for an index searcher.
   type Rewritten: LongValuesSource;
+  /// Returns a source specialized for `searcher`.
   fn rewrite<IRC: IndexReaderContext, SIM: Similarity>(
     &self,
     searcher: &IndexSearcher<IRC, SIM>,
@@ -87,7 +88,7 @@ pub trait LongValuesSource: Clone + Display {
     LongValuesSortField::new(self.clone().into(), reverse).map(Into::into)
   }
 
-  /// Converts this source to a double values source by casting its `i64` values to `f64`.
+  /// Converts `i64` values to `f64` with a numeric cast. Large integers can lose precision.
   fn to_double_values_source(&self) -> DoubleLongValuesSource<Self> {
     DoubleLongValuesSource {
       inner: self.clone(),
@@ -428,7 +429,8 @@ impl SortFiledBase for LongValuesSortField {
       },
       LongValuesSourceEnum::Double(LongDoubleValuesSource { inner })
       | LongValuesSourceEnum::SortableDouble(SortableLongDoubleValuesSource { inner }) => {
-        // Both conversions use to_long_values_source after rewriting.
+        // After rewriting, both the ordinary and sortable adapters use the
+        // numeric cast. Retain rewritten query state for opening leaf comparators.
         match inner.rewrite(searcher)? {
           RewrittenDoubleValuesSource::NoCacheConstant(source) => {
             Self::new(source.to_long_values_source().into(), reverse)?

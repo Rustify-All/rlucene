@@ -32,7 +32,7 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-/// Objects accepted by [`GeoTestUtil::to_svg`] for debugging.
+/// Geometry and grouping variants accepted by [`GeoTestUtil::to_svg`] for debugging.
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 pub enum SvgObject<'a> {
@@ -49,7 +49,7 @@ pub enum SvgObject<'a> {
 /// Generates random coordinates and geometries for spatial tests.
 pub struct GeoTestUtil;
 impl GeoTestUtil {
-  /// returns next pseudorandom latitude (anywhere)
+  /// Samples across the full latitude range, including both poles.
   pub fn next_latitude<R>(random: &mut R) -> f64
   where
     R: Rng + ?Sized,
@@ -57,7 +57,7 @@ impl GeoTestUtil {
     Self::next_double_internal(random, GeoUtils::MIN_LAT_INCL, GeoUtils::MAX_LAT_INCL)
   }
 
-  /// returns next pseudorandom longitude (anywhere)
+  /// Samples across the full longitude range, including both date line endpoints.
   pub fn next_longitude<R>(random: &mut R) -> f64
   where
     R: Rng + ?Sized,
@@ -65,9 +65,10 @@ impl GeoTestUtil {
     Self::next_double_internal(random, GeoUtils::MIN_LON_INCL, GeoUtils::MAX_LON_INCL)
   }
 
-  /// Returns next double within range.
-  ///
-  /// Don't pass huge numbers or infinity or anything like that yet. may have bugs!
+  /// Draws a base value from an ordered interval with finite endpoints in the
+  /// `i32` range. Equal endpoints return that value. For a nonempty span,
+  /// two adjustment cases step from 0 or 1 in `f32` precision, so the final
+  /// result can fall outside the interval.
   pub fn next_double_internal<R>(random: &mut R, low: f64, high: f64) -> f64
   where
     R: Rng + ?Sized,
@@ -110,10 +111,11 @@ impl GeoTestUtil {
     assert!(base_value >= low);
     assert!(base_value <= high);
 
-    // Java selects Math.nextAfter(float, double) for the int adjustMe.
+    // As in the original nextAfter call, the first argument is the random
+    // selector converted to f32. The base value has already been range-checked.
     let adjust_me = random.random_range(0..17);
-    // Usually return the base value. The two exceptions step from 0 or 1 toward the
-    // corresponding bound in f32 precision.
+    // On draws 0 and 1 step from the selector toward the upper and lower
+    // bounds respectively. The other 15 draws keep the base value.
     if adjust_me == 0 {
       f64::from(Self::next_after(adjust_me as f32, high))
     } else if adjust_me == 1 {
@@ -131,7 +133,8 @@ impl GeoTestUtil {
       direction as f32
     }
   }
-  /// Returns a pseudorandom latitude near `other_latitude`.
+  /// Usually samples near `other_latitude`. The unrestricted branch and the
+  /// final floating-point adjustment can produce more distant values.
   pub fn next_latitude_near<R>(random: &mut R, other_latitude: f64, mut delta: f64) -> Result<f64>
   where
     R: Rng + ?Sized,
@@ -157,7 +160,8 @@ impl GeoTestUtil {
       ))
     }
   }
-  /// Returns a pseudorandom longitude near `other_longitude`.
+  /// Usually samples near `other_longitude`. The unrestricted branch and the
+  /// final floating-point adjustment can produce more distant values.
   pub fn next_longitude_near<R>(random: &mut R, other_longitude: f64, mut delta: f64) -> Result<f64>
   where
     R: Rng + ?Sized,
@@ -197,7 +201,7 @@ impl GeoTestUtil {
     GeoUtils::check_latitude(min_latitude)?;
     GeoUtils::check_latitude(max_latitude)?;
     if random.random_range(0..47) == 0 {
-      // Occasionally sample outside the target region altogether.
+      // Occasionally sample the entire latitude range.
       Ok(GeoTestUtil::next_latitude(random))
     } else {
       // Extend both ends by one percent to exercise near misses as well as hits.
@@ -231,7 +235,9 @@ impl GeoTestUtil {
       Ok(GeoTestUtil::next_double_internal(random, lower, upper))
     }
   }
-  /// Returns the next point around a line (more or less)
+  /// Samples a latitude/longitude pair around a line segment. For horizontal
+  /// or vertical lines, vary the fixed coordinate slightly. Otherwise pick a
+  /// longitude and perturb the corresponding latitude on the line.
   pub fn next_point_around_line<R>(
     random: &mut R,
     lat1: f64,
@@ -264,7 +270,8 @@ impl GeoTestUtil {
     } else {
       let x = Self::next_longitude_between(random, min_x, max_x)?;
       let mut y = (y1 - y2) / (x1 - x2) * (x - x1) + y1;
-      // A tiny difference in longitude can underflow or produce a non-finite slope.
+      // If the slope calculation produces a non-finite latitude, use the
+      // pole selected by the sign of the first longitude.
       if !y.is_finite() {
         y = 90.0f64.copysign(x1);
       }
@@ -275,6 +282,7 @@ impl GeoTestUtil {
       Ok([Self::next_latitude_near(random, y, delta)?, x])
     }
   }
+  /// Generates a latitude and longitude near the rectangle, handling both sides of the date line.
   pub fn next_point_near<R>(random: &mut R, rectangle: &Rectangle) -> Result<[f64; 2]>
   where
     R: Rng + ?Sized,
@@ -327,7 +335,7 @@ impl GeoTestUtil {
       // Include unconstrained points as controls.
       Ok([Self::next_latitude(random), Self::next_longitude(random)])
     } else if surprise_me < 5 {
-      // Also sample across the entire bounding box, including areas outside the polygon.
+      // Sample around the full bounding box, which can include points outside the polygon.
       Ok([
         Self::next_latitude_between(random, polygon.min_lat, polygon.max_lat)?,
         Self::next_longitude_between(random, polygon.min_lon, polygon.max_lon)?,
@@ -366,8 +374,8 @@ impl GeoTestUtil {
         container_lons[start_vertex + 1],
       )
     } else {
-      // Include arbitrary diagonals, but favor adjacent vertices to hit the actual edges more
-      // often.
+      // Half the time choose the next vertex. Otherwise choose any non-closing
+      // vertex, including the start itself, so the segment may be a diagonal or a point.
       let start_vertex = random.random_range(0..poly_lats.len() - 1);
       let end_vertex = if random.random_bool(0.5) {
         start_vertex + 1
@@ -383,7 +391,7 @@ impl GeoTestUtil {
       )
     }
   }
-  /// Returns next box for testing near a Polygon
+  /// Generates a non-wrapping rectangle near a polygon or one of its holes.
   pub fn next_box_near<R>(random: &mut R, polygon: &Polygon) -> Result<Rectangle>
   where
     R: Rng + ?Sized,
@@ -426,7 +434,7 @@ impl GeoTestUtil {
     let max_lon = CoreHelper::max_f64(point1[1], point2[1]);
     Rectangle::new(min_lat, max_lat, min_lon, max_lon)
   }
-  /// returns next pseudorandom box: can cross the 180th meridian
+  /// Draws a rectangle whose longitude interval may cross the date line.
   pub fn next_box<R>(random: &mut R) -> Result<Rectangle>
   where
     R: Rng + ?Sized,
@@ -434,7 +442,7 @@ impl GeoTestUtil {
     Self::next_box_internal(random, true)
   }
 
-  /// returns next pseudorandom box: does not cross the 180th meridian
+  /// Draws a rectangle with the longitude endpoints in increasing order.
   pub fn next_box_not_crossing_dateline<R>(random: &mut R) -> Result<Rectangle>
   where
     R: Rng + ?Sized,
@@ -476,8 +484,8 @@ impl GeoTestUtil {
           break;
         }
 
-        // Move inward on overshoot and outward on undershoot. Halve the step each time the
-        // direction changes.
+        // Move inward on overshoot and outward on undershoot. On a reversal,
+        // halve the step for the next adjustment.
         if distance_meters > radius_meters {
           factor -= step;
           if last == 1 {
@@ -537,7 +545,8 @@ impl GeoTestUtil {
     Circle::new(lat, lon, radius_meters)
   }
 
-  /// returns next pseudorandom polygon
+  /// Generates an irregular polygon, a regular polygon, or a box or triangle
+  /// from a rectangle whose longitude interval does not wrap.
   pub fn next_polygon<R>(random: &mut R) -> Result<Polygon>
   where
     R: Rng + ?Sized,
@@ -545,7 +554,8 @@ impl GeoTestUtil {
     if random.random_bool(0.5) {
       return Self::surprise_me_polygon(random);
     } else if random.random_range(0..10) == 1 {
-      // Finding regular vertices is expensive, so use this branch infrequently.
+      // Try the expensive regular polygon in one of ten draws after the
+      // irregular-polygon branch is skipped.
       loop {
         let gons = TestUtil::next_usize(random, 4, 500);
         // Limit the radius to roughly a quarter circumference so the cap covers at most about a
@@ -560,7 +570,7 @@ impl GeoTestUtil {
           gons,
         ) {
           Ok(polygon) => return Ok(polygon),
-          // Retry if a vertex would cross the dateline or a pole.
+          // Retry on invalid input, including a trial vertex beyond a pole or the date line.
           Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {},
           Err(err) => return Err(err),
         }
@@ -633,7 +643,8 @@ impl GeoTestUtil {
   where
     R: Rng + ?Sized,
   {
-    // Discard the entire ring if any vertex would require wrapping a coordinate.
+    // Restart the whole ring if a longitude reaches or passes the date line
+    // or a latitude falls outside the inclusive pole limits.
     'new_poly: loop {
       let center_lat = Self::next_latitude(random);
       let center_lon = Self::next_longitude(random);
@@ -670,11 +681,9 @@ impl GeoTestUtil {
     }
   }
 
-  /// Returns an SVG of polygons for debugging.
-  ///
-  /// Pass any number of polygons, polygon arrays, rectangles and points.
-  /// At least one polygon is required. The viewBox encloses all the polygons
-  /// in the arguments.
+  /// Renders polygons, polygon slices, rectangles and points as SVG for debugging.
+  /// At least one polygon is required. Only the polygons determine the view box,
+  /// so a point or rectangle beyond the padded bounds may be clipped.
   #[allow(dead_code)]
   pub fn to_svg(objects: &[SvgObject<'_>]) -> Result<String> {
     let mut flattened = Vec::with_capacity(objects.len());
@@ -707,10 +716,10 @@ impl GeoTestUtil {
       ));
     }
 
-    // Add some additional padding so we can really see what happens on the edges too.
+    // Pad each side by one sixty-fourth of the corresponding span.
     let xpadding = (max_lon - min_lon) / 64.0;
     let ypadding = (max_lat - min_lat) / 64.0;
-    // Expand points to be this large.
+    // Draw a point as a small box with half-extents equal to one tenth of the padding.
     let point_x = xpadding * 0.1;
     let point_y = ypadding * 0.1;
     let mut sb = String::new();
@@ -723,7 +732,7 @@ impl GeoTestUtil {
       format_java_float(max_lat - min_lat + 2.0 * ypadding)
     )?;
 
-    // Encode each object.
+    // Render the flattened shapes in order.
     for object in flattened {
       let box_polygon;
       let (gon, style, opacity) = match object {
@@ -766,7 +775,7 @@ impl GeoTestUtil {
         SvgObject::Polygons(_) => unreachable!("polygon arrays have already been flattened"),
       };
 
-      // Polygon.
+      // Project longitude onto x and colatitude onto y, then paint any holes separately.
       let poly_lats = gon.get_poly_lats();
       let poly_lons = gon.get_poly_lons();
       write!(sb, "<polygon fill-opacity=\"{opacity}\" points=\"")?;
@@ -804,7 +813,8 @@ impl GeoTestUtil {
     Ok(sb)
   }
 
-  /// Simple slow point in polygon check (for testing)
+  /// Reference point-in-polygon check using the crossing rule, with boundary
+  /// points included. Panics if the polygon contains holes.
   // direct port of PNPOLY C code (https://www.ecse.rpi.edu/~wrf/Research/Short_Notes/pnpoly.html)
   // this allows us to improve the code yet still ensure we have its properties
   // it is under the BSD license
@@ -885,7 +895,8 @@ impl GeoTestUtil {
     c
   }
 
-  /// Reads a shape from a test resource.
+  /// Reads UTF-8 text under `resources/geo`, decompressing `.gz` files and
+  /// removing carriage returns and line feeds.
   pub fn read_shape(name: &str) -> Result<String> {
     Loader::read_shape(name)
   }
@@ -910,7 +921,7 @@ impl Loader {
     } else {
       io::read_to_string(file)?
     };
-    // BufferedReader.lines() discards line terminators before concatenation.
+    // Remove CR and LF from the entire string, matching concatenation of the original lines.
     shape.retain(|c| c != '\n' && c != '\r');
     Ok(shape)
   }

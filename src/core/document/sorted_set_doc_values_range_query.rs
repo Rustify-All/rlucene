@@ -416,6 +416,9 @@ where
       Some(v) => v,
       None => DocValues::get_sorted_set(context.reader(), &query.field)?,
     };
+    // Translate both bounds to inclusive ordinals. A missing term has
+    // lookup result -1 minus its insertion point. Use that point for
+    // the lower bound and its predecessor for the upper bound.
     let min_ord: i64 = match query.lower_value.as_ref() {
       None => 0,
       Some(lv) => {
@@ -444,7 +447,7 @@ where
       },
     };
 
-    // no terms matched
+    // The segment dictionary contains no term in this interval.
     if min_ord > max_ord {
       let v = ConstantScoreScorer::from_disi(self.score, self.score_mode, EmptyDISI::default());
       return Ok(QueryWeightSsScorer::<IRC, SIM>::new(v));
@@ -607,7 +610,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
-    // One comparison against each ordinal bound.
+    // Estimate the cost of checking an ordered interval and its unsigned width.
     2f32
   }
 }
@@ -687,12 +690,12 @@ where
       if ord < self.min_ord {
         continue;
       }
-      // Values are sorted, so the first ord that is >= min_ord is our best
-      // candidate
+      // The first ordinal at or above the lower bound decides the match.
+      // No later ordinal can bring an overshoot back into range.
       return Ok(ord <= self.max_ord);
     }
 
-    Ok(false) // all ords were < minOrd
+    Ok(false) // Every ordinal was below the lower bound.
   }
 
   fn match_cost(&self) -> f32 {

@@ -239,6 +239,8 @@ pub struct FunctionMatchTwoPhaseIterator<V> {
 
 impl<V: DoubleValues> TwoPhaseIterator for FunctionMatchTwoPhaseIterator<V> {
   fn matches(&mut self) -> Result<bool> {
+    // A document without a value cannot match. Only read the value and
+    // apply the predicate after advancing to the exact candidate document.
     Ok(
       self.values.advance_exact(self.approximation.doc_id())?
         && (self.filter)(self.values.double_value(None)?),

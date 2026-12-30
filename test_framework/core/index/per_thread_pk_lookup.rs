@@ -75,7 +75,7 @@ where
       .iter()
       .map(|context| Ok((context.reader().num_docs()?, context)))
       .collect::<Result<Vec<_>>>()?;
-    // Larger segments are more likely to have the id, so sort largest to smallest by numDocs.
+    // Search leaves with more live documents first because they are more likely to contain the ID.
     leaves.sort_by(|(num_docs1, _), (num_docs2, _)| num_docs2.cmp(num_docs1));
 
     let mut terms_enums = Vec::with_capacity(leaves.len());

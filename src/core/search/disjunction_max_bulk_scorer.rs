@@ -30,7 +30,8 @@ use std::fmt::{Display, Formatter};
 
 // Match the window size used by BooleanScorer.
 const WINDOW_SIZE: usize = 4096;
-/// Bulk scorer for DisjunctionMaxQuery when the tie-break multiplier is zero.
+/// Collects the maximum score per document in windows of up to 4096 document IDs.
+/// The disjunction supplier selects this path for `TopScores` with a zero tie breaker.
 pub struct DisjunctionMaxBulkScorer<BS> {
   window_matches: FixedBitSet,
   window_scores: Box<[f32; WINDOW_SIZE]>,
@@ -139,7 +140,7 @@ where
       }
 
       self.window_matches.clear()?;
-      // Reset only the prefix of the score array touched by this window.
+      // Clear all match bits above, but reset scores only through the last hit.
       self.window_scores[..score_end].fill(0.0);
     }
 

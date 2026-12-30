@@ -23,77 +23,35 @@ use crate::core::index::segment_write_state::SegmentWriteState;
 use crate::core::store::directory::Directory;
 use crate::core::store::{IndexInput, IndexOutput};
 use crate::core::util::error::lucene_error::Result;
-/// Lucene 9.0 Score normalization format.
+/// Lucene 9.0 score normalization format.
 ///
-/// Encodes normalization values using the minimum number of bytes needed to
-/// represent the range (which can be zero).
+/// Both the metadata file (`.nvm`) and data file (`.nvd`) start with an
+/// [index header](crate::core::codecs::codec_util::CodecUtil::write_index_header)
+/// and end with a [footer](crate::core::codecs::codec_util::CodecUtil::write_footer).
 ///
-/// # Files
+/// # Metadata
 ///
-/// - `.nvd`: Norms data
-/// - `.nvm`: Norms metadata
+/// Each field record contains the following values in order. A 32-bit field
+/// number of `-1` ends the list immediately before the footer.
 ///
-/// ## `.nvm` - Norms metadata file
+/// 1. Field number (32 bits).
+/// 2. Offset and byte length of the document set in `.nvd` (64 bits each).
+///    Offset `-2` means no document has a norm, and `-1` means every document
+///    does. Both cases have zero length and omit the document set.
+/// 3. Jump-table entry count (16 bits) and dense rank power (8 bits). Both
+///    are `-1` when the document set is omitted.
+/// 4. Number of documents with norms (32 bits) and bytes per norm (8 bits).
+/// 5. A 64-bit slot holding the constant norm when the width is zero, or
+///    the offset of the first value in `.nvd` when the width is nonzero.
+///    Empty fields ignore this slot.
 ///
-/// For each norms field, stores metadata such as the offset into the norms data
-/// (`.nvd`).
+/// # Data
 ///
-/// Format:
-///
-/// ```text
-/// Norms metadata (.nvm) --> Header, <Entry> * NumFields, Footer
-/// ```
-///
-/// - **Header** →
-///   [`IndexHeader`](crate::core::codecs::codec_util::CodecUtil::write_header)
-/// - **Entry** →
-///     - FieldNumber
-///       [`(Int32)`](crate::core::store::data_output::DataOutput::write_int)
-///     - DocsWithFieldAddress
-///       [`(Int64)`](crate::core::store::data_output::DataOutput::write_long)
-///     - DocsWithFieldLength
-///       [`(Int64)`](crate::core::store::data_output::DataOutput::write_long)
-///     - NumDocsWithField
-///       [`(Int32)`](crate::core::store::data_output::DataOutput::write_int)
-///     - BytesPerNorm
-///       [`(byte)`](crate::core::store::data_output::DataOutput::write_byte)
-///     - NormsAddress
-///       [`(Int64)`](crate::core::store::data_output::DataOutput::write_long)
-/// - **Footer** →
-///   [`CodecFooter`](crate::core::codecs::codec_util::CodecUtil::write_footer)
-///
-/// Notes:
-///
-/// - A `FieldNumber` of `-1` indicates the end of metadata.
-/// - `NormsAddress` points to the start of the norm values in `.nvd`, or to the
-///   SINGLETON value if `BytesPerNorm == 0`.   If `BytesPerNorm != 0`, there
-///   are `NumDocsWithField` values to read at that offset.
-/// - `DocsWithFieldAddress` points to the start of the bit set representing
-///   documents with norms:
-///     - `-2`: no documents have a norm
-///     - `-1`: all documents have a norm
-/// - `DocsWithFieldLength` is the byte length used to encode the set of
-///   documents with a norm.
-///
-/// ## `.nvd` - Norms data file
-///
-/// For each norms field, this stores the actual per-document values.
-///
-/// Format:
-///
-/// ```text
-/// Norms data (.nvd) --> Header, <Data> * NumFields, Footer
-/// ```
-///
-/// - **Header** →
-///   [`IndexHeader`](crate::core::codecs::codec_util::CodecUtil::write_header)
-/// - **DocsWithFieldData** → [`BitSet of MaxDoc
-///   documents`](crate::core::codecs::indexed_disi::IndexedDISI)
-/// - **NormsData** →
-///   [`byte`](crate::core::store::data_output::DataOutput::write_byte) *
-///   (`NumDocsWithField` × `BytesPerValue`)
-/// - **Footer** →
-///   [`CodecFooter`](crate::core::codecs::codec_util::CodecUtil::write_footer)
+/// Sparse fields first store the document IDs with [`IndexedDISI`](crate::core::codecs::indexed_disi::IndexedDISI).
+/// For varying norms, the writer then stores one signed value per document
+/// with a norm, in document order. It chooses the smallest width among 1,
+/// 2, 4 and 8 bytes that represents both the minimum and maximum. Constant
+/// and empty fields have zero width and store no individual values.
 pub struct Lucene90NormsFormat;
 impl Lucene90NormsFormat {
   const DATA_CODEC: &'static str = "Lucene90NormsData";

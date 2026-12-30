@@ -37,11 +37,12 @@ impl CharArraySet {
       map: CharArrayMap::new(ignore),
     }
   }
-  /// Creates a set from the keys of the supplied map for internal use.
+  /// Takes ownership of the map and uses its keys as set members,
+  /// preserving its case sensitivity.
   pub fn from_map(map: CharArrayMap<()>) -> CharArraySet {
     CharArraySet { map }
   }
-  /// Returns an empty character set.
+  /// Returns an empty, case-sensitive set.
   pub fn empty_set() -> CharArraySet {
     Self::from_map(empty_map())
   }
@@ -74,12 +75,14 @@ impl CharArraySet {
     self.map.contains_key_any(key)
   }
 
-  /// Adds a character slice. The set owns its copy and lowercases it when
-  /// ignoring case, so the caller cannot mutate the stored characters.
+  /// Copies a character slice into the set, lowercasing the copy when
+  /// case is ignored. Returns `None` for a new member or `Some(())` if it
+  /// was already present.
   pub fn add(&mut self, key: &[char]) -> Option<()> {
     self.map.put(key, ())
   }
-  /// Adds a string to the set.
+  /// Adds a string using the set's case sensitivity. Returns `None` for a
+  /// new member or `Some(())` if it was already present.
   pub fn add_str(&mut self, key: &str) -> Option<()> {
     self.map.put_str(key, ())
   }

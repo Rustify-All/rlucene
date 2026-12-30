@@ -131,7 +131,7 @@ impl BaseLatLonPointTestCaseDefaults {
       writer.force_merge(random, 1)?;
     }
 
-    ///// Search //////
+    // Compare hit counts for the box query and the same rectangle as an Intersects geometry.
     let reader = Arc::new(writer.get_reader(random)?);
     writer.close(random)?;
     let searcher = new_searcher(random, reader.clone())?;
@@ -179,7 +179,7 @@ impl BaseLatLonPointTestCaseDefaults {
       vec![polygon.clone()],
     )?;
     QueryUtils::check_equal(&q1, &q2);
-    // Different field name.
+    // Changing only the field name must make the queries unequal.
     let q3 = BaseSpatialTestCase::new_polygon_query(
       test_case,
       "bar",
@@ -187,7 +187,7 @@ impl BaseLatLonPointTestCaseDefaults {
       vec![polygon.clone()],
     )?;
     QueryUtils::check_unequal(&q1, &q3);
-    // Different query relation.
+    // Draw another relation. The queries remain equal if the draw repeats the original.
     let new_query_relation = query_relations[random.random_range(0..query_relations.len())];
     let q4 = BaseSpatialTestCase::new_polygon_query(
       test_case,
@@ -200,7 +200,7 @@ impl BaseLatLonPointTestCaseDefaults {
     } else {
       QueryUtils::check_unequal(&q1, &q4);
     }
-    // Different shape.
+    // Compare by geometry value, since the generator can return the same shape again.
     let new_polygon = GeoTestUtil::next_polygon(random)?;
     let q5 = BaseSpatialTestCase::new_polygon_query(
       test_case,

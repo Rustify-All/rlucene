@@ -17,18 +17,20 @@
 use crate::core::util::attribute::Attribute;
 use crate::core::util::error::lucene_error::Result;
 
-/// Sets the custom term frequency of a term within one document.
+/// The number of occurrences contributed by the current token to the
+/// term's frequency in this document. The default is one.
 ///
-/// If this attribute is present in the analysis chain for a given field,
-/// that field must be indexed with
+/// A value other than one requires
 /// [`IndexOptions::DocsAndFreqs`](crate::core::index::index_options::IndexOptions::DocsAndFreqs).
-///
-/// See also: [`IndexOptions`](crate::core::index::index_options::IndexOptions)
+/// Postings must store frequencies and omit positions. Term vectors, if
+/// enabled, must omit both positions and offsets. The default value is
+/// compatible with the other index options.
 pub trait TermFrequencyAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
 
-  /// Sets the custom term frequency of the current term within one document.
+  /// Sets the frequency contributed by this token. The packed
+  /// implementation rejects values below one.
   fn set_term_frequency(&mut self, term_frequency: i32) -> Result<()>;
 
   /// Returns the custom term frequency.

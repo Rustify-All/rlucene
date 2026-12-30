@@ -198,7 +198,7 @@ fn test_exactly_at_true_limit() -> Result<()> {
 
   iw.commit()?;
 
-  // first unoptimized, then optimized
+  // Check the hit count and largest document ID before and after merging to one segment.
   for _iter in 0..2 {
     let ir = directory_reader::open(dir.clone())?;
     assert_eq!(max_docs, ir.max_doc()?);
@@ -214,7 +214,7 @@ fn test_exactly_at_true_limit() -> Result<()> {
     let expected_hits = max_docs as usize;
     assert_eq!(expected_hits, hits.total_hits.value);
 
-    // sort by docID reversed
+    // Reverse document order to bring the largest valid ID to the top.
     let sort = Sort::with_fields(vec![SortField::with_reverse::<String>(None, Doc, true)?])?;
     let hits2 =
       searcher.search_with_sort(TermQuery::new(Term::from_text("field", "text")), 10, sort)?;

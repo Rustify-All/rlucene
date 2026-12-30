@@ -35,7 +35,9 @@ use crate::core::util::number::format_java_float;
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 
-/// Intersects double ranges stored in binary doc values.
+/// Tests `f64` ranges for intersection using binary doc values. The shared
+/// query compares encoded bounds. The typed bounds are retained for
+/// equality, hashing and display.
 #[derive(Clone, Debug)]
 pub struct DoubleRangeSlowRangeQuery {
   base: BinaryRangeFieldRangeQuery,

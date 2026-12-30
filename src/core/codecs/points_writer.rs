@@ -30,9 +30,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// Write points
+/// Writes the indexed points of a segment, one field at a time.
 pub trait PointsWriter: Closeable {
-  /// Write all values contained in the provided reader
+  /// Writes the points for `field_info` supplied by the reader.
   fn write_field<PR, D1, D2>(
     &mut self,
     field_info: &Arc<FieldInfo>,
@@ -47,6 +47,10 @@ pub trait PointsWriter: Closeable {
   /// Called once at the end before close
   fn finish(&mut self) -> Result<()>;
 
+  /// Pairs each contributing segment's point values with its document map.
+  /// The sum of the source sizes is an upper bound. The combined reader
+  /// remaps document IDs and drops deleted documents as [`Self::write_field`]
+  /// visits the points.
   fn merge_one_field<D1, D2, CR>(
     &mut self,
     merge_state: &MergeState<D1, CR>,
@@ -99,7 +103,8 @@ pub trait PointsWriter: Closeable {
     )?;
     Ok(())
   }
-  /// Default merge implementation to merge incoming points readers by visiting all their points and adding to this writer
+  /// Checks each available input reader, merges each field with indexed
+  /// points via [`Self::merge_one_field`], then calls [`Self::finish`].
   fn merge<D1, D2, CR>(&mut self, merge_state: &MergeState<D1, CR>, dir: &D2) -> Result<()>
   where
     D2: Directory,
@@ -119,11 +124,11 @@ where
   D2: Directory,
   CR: CodecReader,
 {
-  // check each incoming reader
+  // Check all inputs before writing the first field.
   for reader in merge_state.points_readers.iter().flatten() {
     reader.check_integrity()?;
   }
-  // merge field at a time
+  // Use the merged field metadata to select fields with indexed points.
   for field_info in merge_state.merge_field_infos.iter() {
     if field_info.get_point_dimension_count() != 0 {
       writer.merge_one_field(merge_state, field_info, dir)?;

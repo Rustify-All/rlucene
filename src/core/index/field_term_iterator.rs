@@ -16,20 +16,14 @@
  */
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 
-/// Iterates over terms across multiple fields. The caller must check
-/// [`field()`](FieldTermIterator::field) after each
-/// [`next()`](BytesRefIterator::next) to see if the field changed, but `==` can
-/// be used since the iterator implementation ensures it will use the same
-/// `String` instance for a given field.
+/// Iterates over terms across multiple fields. Check [`Self::field`] after each
+/// successful [`next()`](BytesRefIterator::next). Compare field names by value
+/// with `==`. Iterators may reuse the storage behind the borrowed name.
 pub trait FieldTermIterator: BytesRefIterator {
-  /// Returns the current field. This method should not be called after
-  /// iteration is done. Note that you may use `==` to detect a change in
-  /// field.
+  /// Returns the field of the current term. Only call this while positioned on a term.
   fn field(&self) -> &str;
 
-  /// Returns the del generation of the current term.
-  /// Note: In some cases, this represents the current iterator (e.g., when
-  /// using `MergedPrefixCodedTermsIterator`) to identify which iterator
-  /// is active.
+  /// Returns the deletion generation associated with the current term. When merging
+  /// term streams, the generation can identify the source of the current term.
   fn del_gen(&self) -> i64;
 }

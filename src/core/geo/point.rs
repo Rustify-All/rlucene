@@ -23,14 +23,8 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
-/// Represents a point on the earth's surface. You can construct the point directly
-/// with `f64` coordinates.
-///
-/// NOTES:
-///
-/// 1. latitude/longitude values must be in decimal degrees.
-/// 2. For more advanced GeoSpatial indexing and query operations see the
-///    `spatial-extras` module
+/// A point on the Earth's surface with `f64` coordinates in decimal degrees.
+/// For additional geographic operations, see Lucene's Java `spatial-extras` module.
 #[derive(Clone, Copy, Debug)]
 pub struct Point {
   /// latitude coordinate
@@ -41,19 +35,19 @@ pub struct Point {
 }
 
 impl Point {
-  /// Creates a new Point from the supplied latitude/longitude.
+  /// Creates a point with latitude in `[-90, 90]` and longitude in `[-180, 180]`.
   pub fn new(lat: f64, lon: f64) -> Result<Self> {
     GeoUtils::check_latitude(lat)?;
     GeoUtils::check_longitude(lon)?;
     Ok(Self { lat, lon })
   }
 
-  /// Returns latitude value at given index
+  /// Returns the point's latitude in decimal degrees.
   pub fn get_lat(&self) -> f64 {
     self.lat
   }
 
-  /// Returns longitude value at given index
+  /// Returns the point's longitude in decimal degrees.
   pub fn get_lon(&self) -> f64 {
     self.lon
   }

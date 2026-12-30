@@ -34,17 +34,18 @@ use crate::core::util::fst_impl::fst::Arc;
 use crate::core::util::fst_impl::reverse_random_access_reader::ReverseRandomAccessReader;
 use crate::core::util::{StringHelper, ToInt};
 
-/// Implements efficient [`Terms::intersect`](crate::core::index::terms::Terms::intersect)
-/// for the block tree.
+/// Intersects the block tree with an automaton for
+/// [`Terms::intersect`](crate::core::index::terms::Terms::intersect).
 ///
-/// Note that this enum cannot seek, except for the initial term during
-/// initialization. It only advances by calling `next()` while iterating
-/// through the intersection of the automaton and the terms.
+/// Initialization loads the root block and optionally positions the
+/// iterator so the first match is strictly greater than the start term.
+/// Subsequent calls to `next` move forward only. Arbitrary seeks are
+/// unsupported.
 ///
-/// It does not use the terms index at all: on initialization, it loads the
-/// root block and scans forward until it reaches the initial term. Likewise,
-/// on each call to `next()`, it scans forward until it finds a term that
-/// matches the current automaton transition.
+/// Each frame tracks the automaton state for its prefix. Descending into
+/// a child follows the corresponding FST arcs to recover the floor block
+/// boundaries. The iterator can then skip ranges of suffix labels that
+/// cannot match an outgoing transition.
 pub struct IntersectTermsEnum<I, PR>
 where
   I: IndexInput,
@@ -131,10 +132,10 @@ where
       IntersectTermsEnumFrame::load_from_frame_index_data(&mut ite, code, first_arc_idx)?;
     }
 
-    // only for assert
+    // Keep a copy only in debug builds to check the exclusive lower bound.
     debug_assert!(ite.set_saved_start_term(start_term)?);
 
-    // push initial output
+    // Start accumulating FST output at the empty prefix.
     {
       let arc = &ite.arcs[ite.stack[0].arc];
       if let Some(output) = arc.output.as_ref() {
@@ -198,10 +199,8 @@ where
       IntersectTermsEnumFrame::set_state(&mut self.automaton, f, state)?;
       f.prefix
     };
-    // Walk the arc through the index -- we only
-    // "bother" with this so we can get the floor data
-    // from the index and skip floor blocks when
-    // possible:
+    // The parent already supplied the child pointer. Follow the suffix
+    // through the FST for the floor labels and relative block pointers.
     let mut arc_idx = {
       let current = &self.stack[self.current_frame];
       current.arc
@@ -320,7 +319,7 @@ where
         }
 
         if is_sub_block && StringHelper::starts_with_byte_ref(target, &self.term) {
-          // Recurse
+          // Descend only when the child prefix matches the start term.
           let state = self.get_state()?;
           self.current_frame = self.push_frame(state)?;
           break;
@@ -341,10 +340,8 @@ where
             return Ok(());
           } else {
             {
-              // Fallback to prior entry: the semantics of
-              // this method is that the first call to
-              // next() will return the term after the
-              // requested term
+              // We passed the target. Restore both suffix cursors and the
+              // term ordinal so next() can reconsider this larger entry.
               let f = &mut self.stack[frame_idx];
               f.next_ent = sav_next_ent;
               f.last_sub_fp = save_last_sub_fp;
@@ -365,10 +362,8 @@ where
               self.term.bytes[dst_start..dst_end]
                 .copy_from_slice(&f.suffixes_reader.bytes[src_start..src_end]);
               self.term.length = f.prefix + f.suffix;
-              // If the last entry was a block we don't
-              // need to bother recursing and pushing to
-              // the last term under it because the first
-              // next() will simply skip the frame anyway
+              // If the restored entry is a child, its entire range precedes
+              // the target. The next call advances past it.
             }
             return Ok(());
           }
@@ -421,10 +416,8 @@ where
       let mut last_state: i32;
 
       let suffix = { self.stack[self.current_frame].suffix };
-      // NOTE: suffix == 0 can only happen on the first term in a block, when
-      // there is a term exactly matching a prefix in the index.  If we
-      // could somehow re-org the code so we only checked this case immediately
-      // after pushing a frame...
+      // A term identical to the block prefix sorts first. Its empty suffix
+      // consumes no transition, so test the frame's state directly.
       if suffix != 0 {
         let label = {
           let frame = &self.stack[self.current_frame];
@@ -433,8 +426,8 @@ where
           let label = suffix_bytes[frame.start_byte_pos] as i32;
 
           if label < self.stack[self.current_transition].transition.min {
-            // Common case: we are scanning terms in this block to "catch up" to
-            // current transition in the automaton:
+            // Skip entries below the transition's minimum label. The next
+            // candidate may itself be a child block.
             let min_trans = self.stack[self.current_transition].transition.min;
             while self.stack[self.current_frame].next_ent < self.stack[self.current_frame].ent_count
             {
@@ -500,8 +493,9 @@ where
           let frame = &mut self.stack[self.current_frame];
           if !is_sub_block {
             let term_len = frame.prefix + frame.suffix;
-            // TODO: A known minimum accepted length could rule out additional candidates. A
-            // literal prefix and suffix of three bytes each require at least six bytes.
+            // TODO: A known minimum accepted length could rule out more terms.
+            // A shared prefix and suffix can overlap, so their lengths alone
+            // cannot establish that bound.
             if term_len < common_suffix.length {
               // This term is too short to end with the common suffix.
               is_sub_block = self.pop_push_next()?;

@@ -58,24 +58,12 @@ impl<T> FuzzyTermsEnum<T>
 where
   T: Terms,
 {
-  /// Enumerates all terms from `terms` that share a
-  /// prefix of length `prefix_length` with `term` and have at most `max_edits`
-  /// edits.
+  /// Creates an unpositioned enumeration over `terms`. Call `next` for the first match.
   ///
-  /// After creation, the enumeration already points to the first valid term if
-  /// such a term exists.
-  ///
-  /// # Parameters
-  ///
-  /// - `terms` - Delivers terms.
-  /// - `term` - Pattern term.
-  /// - `max_edits` - Maximum edit distance.
-  /// - `prefix_length` - the length of the required common prefix
-  /// - `transpositions` - whether transpositions should count as a single edit
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level IO error.
+  /// Keep the first `prefix_length` Unicode scalar values of `term` fixed, up to its
+  /// full length, and allow at most `max_edits` edits in the suffix. When enabled,
+  /// `transpositions` counts adjacent swaps as single edits. Invalid edit limits,
+  /// automaton construction failures and dictionary errors are propagated.
   pub fn new_with_max_edits(
     terms: T,
     term: Term,
@@ -89,24 +77,11 @@ where
     })
   }
 
-  /// Enumerates all terms from `terms` that share a
-  /// prefix of length `prefix_length` with `term` and have at most `max_edits`
-  /// edits.
+  /// Creates an unpositioned enumeration with the same matching rules as
+  /// [`Self::new_with_max_edits`]. The first `next` call finds the first match.
   ///
-  /// After creation, the enumeration already points to the first valid term if
-  /// such a term exists.
-  ///
-  /// # Parameters
-  ///
-  /// - `terms` - Delivers terms.
-  /// - `term` - Pattern term.
-  /// - `max_edits` - Maximum edit distance.
-  /// - `prefix_length` - the length of the required common prefix
-  /// - `transpositions` - whether transpositions should count as a single edit
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level IO error.
+  /// If supplied, `rewrite_automata` caches the compiled automata and term length
+  /// for this rewrite. Each leaf opens its own dictionary intersection.
   pub(crate) fn new_with_attrs(
     terms: T,
     term: &Term,
@@ -180,11 +155,9 @@ where
     );
 
     if old_max_edits != self.max_edits {
-      // This is a very powerful optimization: the maximum edit distance has changed.  This happens
-      // because we collect only the top scoring
-      // N (= 50, by default) terms, and if e.g. `max_edits` is 2, and the queue is now full of matching
-      // terms, and we notice that the worst entry
-      // in that queue is ed=1, then we can switch the automata here to ed=1 which is a big speedup.
+      // Only switch automata when the cutoff rules out an edit distance.
+      // For example, once no two-edit term can enter the top terms (50 by
+      // default), resume with the one-edit automaton or a tighter one.
       self.actual_enum =
         Self::get_automaton_enum(&self.terms, &mut self.attrs, self.max_edits, last_term)?;
     }
@@ -229,15 +202,15 @@ where
     let compiled = &mut automata[edit_distance];
 
     let initial_seek_term = match last_term {
-      // This is the first enum we are pulling:
+      // Start the first intersection at the beginning of the dictionary.
       None => None,
-      // We are pulling this enum (e.g., ed=1) after iterating for a while already (e.g., ed=2):
+      // Resume after the accepted floor of the last term in the narrower language.
       Some(last_term) => compiled.floor(last_term, &mut BytesRefBuilder::new())?,
     };
     terms.intersect(compiled, initial_seek_term.as_ref())
   }
 
-  /// returns true if term is within k edits of the query term
+  /// Tests whether the candidate is within `k` edits. For zero edits compare bytes directly.
   fn matches<BS: ByteSource>(
     attrs: &mut FuzzyTermsEnumAttributeSource,
     query_term: &BytesRef<Vec<u8>>,
@@ -329,8 +302,8 @@ where
       }
       // Copy the current term's bytes before the next call can switch automata.
 
-      // Delay `bottom_changed` until the next call to `next` to preserve `doc_freq`,
-      // etc., for the current term:
+      // Defer the switch until next() so statistics and postings still refer to
+      // this term for as long as it remains current.
       let bytes = term_ref.as_bytes();
       self.queued_bottom.bytes.clear();
       self.queued_bottom.bytes.extend_from_slice(bytes);
@@ -479,12 +452,9 @@ impl AttributeSource for FuzzyTermsEnumAttributeSource {
     Ok(())
   }
 }
-/// Used for sharing automata between segments
-///
-/// Levenshtein automata are large and expensive to build; we don't want to build them directly
-/// on the query because this can blow up caches that use queries as keys; we also don't want to
-/// rebuild them for every segment. This attribute allows the [`FuzzyTermsEnum`] to build the automata
-/// once for its first segment and then share them for subsequent segment calls.
+/// Shares expensive Levenshtein automata across leaves of one term-collecting
+/// rewrite. The first leaf initializes the cache. Subsequent leaves can reuse
+/// the compiled tables without retaining them in queries used as cache keys.
 pub trait AutomatonAttribute: Attribute {
   fn get_automata(&self) -> &[CompiledAutomaton];
 

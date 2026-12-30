@@ -21,7 +21,8 @@ use crate::core::util::error::lucene_error::Result;
 #[cfg(any(test, debug_assertions))]
 use std::collections::HashSet;
 
-/// Base trait for attributes.
+/// Base trait for attributes. The default name lookup reports that it is
+/// unimplemented. Implementations that supply names return a borrowed set.
 pub trait Attribute {
   #[cfg(any(test, debug_assertions))]
   fn get_attribute_name(&self) -> Result<&HashSet<String>> {

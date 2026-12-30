@@ -63,6 +63,8 @@ use crate::core::util::ram_usage_estimator::size_of_vec;
 use std::sync::Arc;
 
 /// Writes vector values to index segments.
+///
+/// This experimental API may change in future versions.
 pub struct Lucene99FlatVectorsWriter<O, F> {
   meta: O,
   vector_data: O,
@@ -283,7 +285,7 @@ where
 
     let cardinality = field_data.get_docs_with_field_set().cardinality() as usize;
 
-    // new ord -> old ord
+    // Map each sorted vector ordinal back to the original vector to write.
     ord_map.clear();
     ord_map.reserve_exact(cardinality);
     ord_map.resize(cardinality, 0);
@@ -299,7 +301,7 @@ where
     )?;
     new_docs_with_field.finish();
 
-    // write vector values
+    // Write the vectors in the new document order.
     let vector_data_offset = match vectors {
       VectorSlices::Byte(vectors) => {
         Self::write_sorted_byte_vectors(vector_data, ord_map, vectors)?
@@ -706,7 +708,8 @@ where
         let random_context = segment_write_state
           .context
           .with_read_advice_self(ReadAdvice::Random)?;
-        // Scoring during graph construction requires random access to the temporary vectors.
+        // Graph construction reads temporary vectors in arbitrary ordinal order.
+        // Override the flush or merge context's usual read advice for this input.
         vector_data_input = Some(
           segment_write_state
             .directory
@@ -784,7 +787,7 @@ where
   meta.write_vlong(vector_data_length as i64)?;
   meta.write_vint(field.get_vector_dimension())?;
 
-  // write docIDs
+  // Record the vector count and append a document mapping only for sparse fields.
   let count = docs_with_field.cardinality();
   meta.write_int(count)?;
   OrdToDocDISIReaderConfiguration::write_stored_meta(

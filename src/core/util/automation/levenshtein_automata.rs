@@ -34,9 +34,9 @@ use crate::impl_from_for_enum;
 /// Implements the algorithm described in: Schulz and Mihov: Fast String Correction with
 /// Levenshtein Automata.
 pub struct LevenshteinAutomata {
-  /// Input word.
+  /// Input word as integer labels, one per Unicode scalar for [`Self::new`].
   word: Vec<i32>,
-  /// The automata alphabet.
+  /// Sorted distinct symbols occurring in the word.
   alphabet: smallvec::SmallVec<i32, 8>,
   /// The maximum symbol in the alphabet (e.g. 255 for UTF-8 or 10FFFF for UTF-32).
   #[allow(dead_code)]
@@ -61,8 +61,8 @@ impl LevenshteinAutomata {
     )
   }
 
-  /// Expert: specify a custom maximum possible symbol (`alpha_max`); default is
-  /// `char::MAX`.
+  /// Builds from integer labels with an inclusive upper bound `alpha_max`.
+  /// Rejects a word containing a larger symbol. [`Self::new`] uses `char::MAX`.
   pub fn from_word<W>(word: W, alpha_max: i32, with_transpositions: bool) -> Result<Self>
   where
     W: Into<Vec<i32>>,
@@ -133,25 +133,17 @@ impl LevenshteinAutomata {
     input.chars().map(|ch| ch as i32).collect()
   }
 
-  /// Compute a DFA that accepts all strings within an edit distance of `n`.
-  ///
-  /// All automata have the following properties:
-  ///
-  /// - They are deterministic (DFA).
-  /// - There are no transitions to dead states.
-  /// - They are not minimal (some transitions could be combined).
+  /// Builds a DFA for words within `n` edits of the input. The result has
+  /// no dead states and is not necessarily minimal. Returns `Ok(None)` for
+  /// an unsupported distance.
   pub fn to_automaton(&self, n: usize) -> Result<Option<Automaton>> {
     self.to_automaton_with_prefix(n, "")
   }
 
-  /// Compute a DFA that accepts all strings within an edit distance of `n`, matching the specified
-  /// exact prefix.
-  ///
-  /// All automata have the following properties:
-  ///
-  /// - They are deterministic (DFA).
-  /// - There are no transitions to dead states.
-  /// - They are not minimal (some transitions could be combined).
+  /// Matches `prefix` exactly before allowing up to `n` edits to the input word.
+  /// The DFA has no dead states and is not necessarily minimal. Returns
+  /// `Ok(None)` above the supported distance. At distance zero every word
+  /// label must be a Unicode scalar value.
   pub fn to_automaton_with_prefix(&self, n: usize, prefix: &str) -> Result<Option<Automaton>> {
     if n == 0 {
       if prefix.is_empty()
@@ -256,7 +248,8 @@ impl LevenshteinAutomata {
     Ok(Some(automaton))
   }
 
-  /// Get the characteristic vector `X(x, V)` where V is `substring(pos, end)`.
+  /// Encodes matches with `x` in `word[pos..end]`. The first symbol supplies
+  /// the highest bit of the window and the last supplies the lowest.
   fn get_vector(&self, x: i32, pos: i32, end: i32) -> i32 {
     let mut vector = 0;
     for i in pos..end {
@@ -302,7 +295,8 @@ impl ParametricDescription {
     self.min_errors.len() as i32 * (self.w + 1)
   }
 
-  /// Returns `true` if the `state` in any Levenshtein DFA is an accept state (final state).
+  /// Accepts when the remaining word length plus the minimum error adjustment
+  /// for this parametric state fits the edit budget.
   pub(crate) fn is_accept(&self, abs_state: i32) -> bool {
     // Decode `abs_state` into a state and offset.
     let state = abs_state / (self.w + 1);
@@ -323,8 +317,8 @@ impl ParametricDescription {
   }
 }
 pub(crate) trait ParametricDescriptionBase {
-  /// Returns the state number for a transition from the given `state`, assuming `position` and
-  /// characteristic vector `vector`.
+  /// Returns the absolute destination state for the current position and
+  /// characteristic vector, or `-1` for a missing transition.
   fn transition(&self, state: i32, position: i32, vector: i32, base: &ParametricDescription)
   -> i32;
 }

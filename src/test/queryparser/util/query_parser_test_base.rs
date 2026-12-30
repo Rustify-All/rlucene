@@ -176,6 +176,8 @@ impl QpTestAnalyzer {
 }
 
 impl Analyzer for QpTestAnalyzer {
+  /// Lowercases tokens, skips `stop` and expands `phrase` to `phrase1` and
+  /// `phrase2` with the original token's offsets.
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     let tokenizer = MockTokenizer::with_default_max_token_length(random(), SIMPLE.clone(), true);
     let filter = QpTestFilter::new(tokenizer);
@@ -686,7 +688,8 @@ fn test_leading_wildcard_type() -> Result<()> {
   Ok(())
 }
 
-// Overridden by the classic TestQueryParser.
+// The shared test is empty. The classic parser runs these assertions
+// in its own test_qpa with splitting on whitespace disabled.
 // TODO: Re-enable the shared multi-word synonym checks when the flexible
 // standard parser supports them. With QpTestAnalyzer, "term phrase term"
 // should produce "term phrase1 phrase2 term" under the default OR operator.

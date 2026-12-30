@@ -281,6 +281,8 @@ impl TestLucene90PointsFormat {
     );
 
     let doc_count = points.estimate_doc_count(&one_point_match_visitor)?;
+    // TODO: Simplify the multi-valued estimate here as in the one-dimensional test.
+    // The ratios use integer division before conversion to floating point.
     if multi_values {
       assert_eq!(
         doc_count,

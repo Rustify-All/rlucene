@@ -45,7 +45,8 @@ use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Shared state and operations for queries over binary range doc values.
+/// Shares the packed query bounds and unsigned byte comparator across
+/// binary range queries. This path supports only [`QueryType::Intersects`].
 #[derive(Clone)]
 pub struct BinaryRangeFieldRangeQuery {
   pub(crate) field: Arc<str>,
@@ -224,11 +225,9 @@ where
   }
 }
 
-/// TwoPhaseIterator for BinaryRangeFieldRangeQuery.
-///
-/// Wraps a BinaryRangeDocValues (which itself wraps BinaryDocValues) and
-/// uses the QueryType's matches method to check if each document's packed
-/// value matches the query's packed value.
+/// Uses documents with a binary value as candidate matches. The second
+/// phase compares the candidate's packed bounds to the query bounds with
+/// [`QueryType::matches`] across all dimensions.
 pub struct BinaryRangeFieldRangeTPI<T> {
   values: BinaryRangeDocValues<T>,
   query_packed_value: Arc<[u8]>,

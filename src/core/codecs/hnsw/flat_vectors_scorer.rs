@@ -31,8 +31,9 @@ pub enum FlatVectorValuesEnum<B, F> {
   Float(F),
 }
 
-/// Provides mechanisms to score vectors stored in a flat file. This trait
-/// for providing flexibility to the codec utilizing the vectors
+/// Lets a codec choose how to score flat vector values. A scorer compares
+/// a fixed query with stored vectors by ordinal. A supplier creates scorers
+/// for comparisons between stored vectors during index construction.
 pub trait FlatVectorsScorer: Display {
   /// Supplier for a field whose byte encoding is fixed at construction.
   type ByteScorerSupplier<B, Sim: VectorSimilarity>: BufferedVectorScorerSupplier<Element = u8>
@@ -90,18 +91,10 @@ pub trait FlatVectorsScorer: Display {
   type RandomVectorScorerF32<T, Sim: VectorSimilarity>: RandomVectorScorer
   where
     T: FloatVectorValues;
-  /// Returns a `RandomVectorScorer` for the given set of vectors and target vector.
-  ///
-  /// # Parameters
-  /// - `similarity_function`: the similarity function to use
-  /// - `vector_values`: the vector values to score
-  /// - `target`: the target vector
-  ///
-  /// # Returns
-  /// a `RandomVectorScorer` for the given field and target vector.
-  ///
-  /// # Errors
-  /// Returns an error if an I/O error occurs when reading from the index.
+  /// Creates a scorer that compares `target` with floating-point vectors
+  /// from `vector_values` by ordinal using `similarity_function`. The target
+  /// dimension must match the stored vectors. Implementations may report
+  /// invalid inputs or errors accessing the vectors.
   fn get_random_vector_scorer_f32<K, TV, Sim: VectorSimilarity>(
     &self,
     similarity_function: Sim,
@@ -115,18 +108,10 @@ pub trait FlatVectorsScorer: Display {
   type RandomVectorScorerU8<T, Sim: VectorSimilarity>: RandomVectorScorer
   where
     T: ByteVectorValues;
-  /// Returns a `RandomVectorScorer` for the given set of vectors and target vector.
-  ///
-  /// # Parameters
-  /// - `similarity_function`: the similarity function to use
-  /// - `vector_values`: the vector values to score
-  /// - `target`: the target vector
-  ///
-  /// # Returns
-  /// a `RandomVectorScorer` for the given field and target vector.
-  ///
-  /// # Errors
-  /// Returns an error if an I/O error occurs when reading from the index.
+  /// Creates a scorer that compares `target` with byte vectors
+  /// from `vector_values` by ordinal using `similarity_function`. The target
+  /// dimension must match the stored vectors. Implementations may report
+  /// invalid inputs or errors accessing the vectors.
   fn get_random_vector_scorer_u8<K, TV, Sim: VectorSimilarity>(
     &self,
     similarity_function: Sim,

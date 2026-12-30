@@ -32,12 +32,13 @@ use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// Encapsulates multiple producers when there are docvalues updates as one producer
+/// Routes DocValues requests by field number to the original producer or the
+/// producer for that field’s latest update generation.
 pub struct SegmentDocValuesProducer<I>
 where
   I: IndexInput,
 {
-  // Own each producer Arc once in this Vec and store its stable index in the field map.
+  // Store one Arc per distinct producer and keep its stable slot in the field map.
   dv_producers_by_field: HashMap<i32, usize>,
   dv_producers: smallvec::SmallVec<Arc<CodecDocValuesProducer<I>>, 2>,
   pub(crate) dv_gens: smallvec::SmallVec<i64, 2>,
@@ -46,10 +47,9 @@ impl<I> SegmentDocValuesProducer<I>
 where
   I: IndexInput,
 {
-  /// Opens a producer for the segment commit `si`, including updated fields.
-  /// Use `core_infos` for the original fields and `all_infos` for the latest
-  /// generations. Resolve the producers through `seg_doc_values` using `dir`
-  /// when supplied.
+  /// Opens the producers needed for `si`. Consult `all_infos` to select each field’s
+  /// generation. The base producer uses `core_infos` and can use `dir`. Updates always
+  /// come from the segment directory. Release acquired generations if setup fails.
   pub(crate) fn new<D, D1>(
     si: &SegmentCommitInfo<D>,
     dir: Option<&D1>,
@@ -93,7 +93,7 @@ where
           let producer_index = if let Some(producer_index) = base_producer_index {
             producer_index
           } else {
-            // the base producer gets the original fieldinfos it wrote
+            // Unchanged fields share a producer opened with the original FieldInfos.
             let producer = seg_doc_values.get_doc_values_producer(
               doc_values_gen,
               si,
@@ -109,7 +109,7 @@ where
           dv_producers_by_field.insert(fi.number, producer_index);
         } else {
           debug_assert!(!dv_gens.contains(&doc_values_gen));
-          // otherwise, producer sees only the one fieldinfo it wrote
+          // An update generation was written with just this field’s metadata.
           let field_infos = FieldInfos::new(vec![fi.clone()])?;
           let dvp = seg_doc_values.get_doc_values_producer(doc_values_gen, si, dir, field_infos)?;
           dv_gens.push(doc_values_gen);
@@ -195,7 +195,7 @@ where
   I: IndexInput,
 {
   fn close(&self) -> Result<()> {
-    // The lifetime of each producer is tracked separately by DocValues generation.
+    // Direct close is unsupported. Release each acquired generation through SegmentDocValues.
     Err(LuceneError::unsupported_operation(""))
   }
 }

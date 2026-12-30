@@ -70,7 +70,7 @@ impl LatLonShapeQuery {
     if query_relation == QueryRelation::Within {
       for geometry in &geometries {
         if matches!(geometry, LatLonGeometryEnum::Line(_)) {
-          // TODO: line queries do not support within relations
+          // TODO: Support the Within relation for line geometries.
           return Err(LuceneError::illegal_argument(
             "LatLonShapeQuery does not support WITHIN queries with line geometries",
           ));
@@ -120,7 +120,7 @@ where
       3 * ShapeField::BYTES,
     ));
 
-    // Check the internal node against the query.
+    // Compare the cell extent using longitude as x and latitude as y.
     self.component2d.relate(min_lon, max_lon, min_lat, max_lat)
   }
 

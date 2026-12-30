@@ -16,13 +16,17 @@
  */
 use crc32fast::Hasher;
 
+/// Incremental checksum over a sequence of bytes.
 pub trait Checksum {
   fn update(&mut self, b: u8);
+  /// Incorporates `len` bytes starting at `offset`, in slice order.
   fn update_bytes(&mut self, bytes: &[u8], offset: usize, len: usize);
   fn get_value(&mut self) -> i64;
   fn reset(&mut self);
 }
 
+/// CRC-32 checksum that preserves the initial state of the supplied hasher.
+/// Reading the checksum finalizes a copy, so more bytes can still be added.
 pub struct HasherChecksum {
   hasher: Hasher,
   initial_state: Hasher,
@@ -50,6 +54,7 @@ impl Checksum for HasherChecksum {
     self.hasher.clone().finalize() as i64
   }
 
+  /// Restores the state supplied at construction, including any bytes already hashed.
   fn reset(&mut self) {
     self.hasher = self.initial_state.clone();
   }

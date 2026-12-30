@@ -49,8 +49,10 @@ struct MappedFile {
   consecutive_prefetch_hit_count: AtomicI32,
 }
 
-/// An immutable native-float view retaining its indexed-file mapping.
-/// Used by owning scorers and merge readers; ordinary buffered reads are unchanged.
+/// Immutable native-float view for scorers and merge readers. On little-endian
+/// targets the input must contain exactly the requested nonempty array in one
+/// mapping with suitable alignment. The view retains the mapped file, so a
+/// reader can use it independently of the input cursor.
 pub struct MappedFloatVectors {
   file: Arc<MappedFile>,
   segment: usize,
@@ -115,13 +117,15 @@ impl SegmentState {
   }
 }
 
-/// A mapped input that retains its backing independently of other views.
-/// Files are split into power-of-two segments so offsets can be resolved by
-/// shifting and masking. A single visible segment permits direct reads. Slices
-/// spanning more than one segment also track their offset in the first one.
+/// An input retaining the file’s immutable mappings through shared ownership.
+/// A power-of-two chunk size allows addressing by shift and mask. Single-segment
+/// views cache just their visible bytes. Multi-segment views account for the
+/// initial offset in their cursor. A view ending exactly on a chunk boundary
+/// can have a final logical segment of length zero.
 ///
-/// `close()` is a compatibility no-op. Clones and slices remain readable after
-/// another view is dropped; the mappings are released with their last owner.
+/// `close()` is a compatibility no-op. Clones and slices have independent
+/// cursors and remain readable when another view is dropped. The last owner,
+/// including a retained float view, releases the mappings.
 // Keep frequently accessed cursor fields together instead of allowing the
 // default field reordering to spread them across the struct.
 #[repr(C)]
@@ -141,12 +145,13 @@ pub struct MemorySegmentIndexInput {
   resource_desc_suffix: ResourceDescriptionSuffix,
   #[cfg(unix)]
   native_access: PosixNativeAccess,
-  // Cross-segment results borrow this input's reusable destination buffer.
+  // Sequential get_bytes can return a borrowed scratch slice when it has
+  // to copy bytes from multiple mappings.
   scratch: Vec<u8>,
 }
 
-/// A random slice owns an independent input, including the private cursor that
-/// Lucene's multi-segment absolute scalar fallback updates.
+/// An absolute-read slice with a private input. Crossing a mapping boundary
+/// can update its fallback cursor without affecting the parent input.
 pub struct MemorySegmentRandomAccessInput {
   input: MemorySegmentIndexInput,
 }
@@ -205,8 +210,8 @@ impl MemorySegmentIndexInput {
   fn read_single_scalar_eof(&mut self) -> Eof {
     let state = self.state.get_mut();
     let position = self.position.get_mut();
-    // Consume the visible tail before the failed directory advance, exactly
-    // as the byte-wise scalar fallback does for a partial Single element.
+    // Consume the remaining bytes before incrementing the segment index,
+    // matching byte-wise reads of a partial scalar in a single segment.
     if *position < state.current.len() {
       *position = state.current.len();
     }
@@ -218,7 +223,8 @@ impl MemorySegmentIndexInput {
     Eof::new("read past EOF")
   }
   fn advance_segment(state: &mut SegmentState) {
-    // Failed advances still retain the old data and position.
+    // The index advances even on a later EOF. Only a successful load can
+    // replace the cached bytes and reset the position in the new segment.
     state.index += 1;
   }
 
@@ -262,8 +268,10 @@ impl MemorySegmentIndexInput {
     LuceneError::eof("read past EOF")
   }
 
-  /// Returns the physical mapping and its visible byte range. An empty trailing
-  /// segment has no mapping, so empty files need no OS mapping or dummy buffer.
+  /// Returns the mapping, starting offset and length used for page operations.
+  /// A single-segment view starts at the slice offset. A multi-segment view uses
+  /// the full first mapping and clips the final segment. A trailing empty segment
+  /// at physical EOF needs no mapping, including for an empty file.
   #[cfg(unix)]
   fn mapped_segment(&self, index: usize) -> Result<Option<(&Mmap, usize, usize)>> {
     let mask = (1usize << self.power) - 1;
@@ -424,8 +432,9 @@ impl MemorySegmentIndexInput {
   #[cold]
   fn grow_scratch_for_crossing(&mut self, len: usize) -> Result<bool> {
     if len / 2 >= self.scratch.capacity() {
-      // Avoid zeroing a replacement that will be overwritten in full. Short
-      // requests and requests spanning many mappings keep the original path.
+      // For a request of at least 4096 bytes that fits in one chunk’s capacity,
+      // fill a substantially larger replacement by appending the bytes directly.
+      // Smaller and wider requests use the ordinary scratch-buffer path.
       if len >= 4096 && len <= (1usize << self.power) {
         self.scratch = Vec::with_capacity(len);
         let mut remaining = len;
@@ -526,9 +535,10 @@ impl MemorySegmentIndexInput {
     })
   }
 
-  /// Maps `path` in chunks of `1 << chunk_size_power` bytes. `resource_desc`
-  /// identifies the input in diagnostics. `preload` requests that each mapping
-  /// be touched immediately. Otherwise, on Unix, `read_advice` guides paging.
+  /// Maps `path` in chunks of `1 << chunk_size_power` bytes and uses `resource_desc`
+  /// in diagnostics. With `preload`, read one byte every 4096 bytes in each
+  /// mapping. Otherwise apply non-default paging advice on Unix. Empty files
+  /// require no mapping.
   pub fn new<S>(
     resource_desc: S,
     path: &Path,
@@ -663,9 +673,9 @@ impl MemorySegmentIndexInput {
       scratch: Vec::new(),
     }
   }
-  // Primitive arrays use byte copies on little-endian targets; this helper
-  // itself preserves bytes on every target. Small copies and 256-byte
-  // blocks use constant widths to avoid a library call.
+  // Copy raw bytes without changing their order. Little-endian array reads can
+  // use this helper directly. Fixed widths for small ranges and 256-byte copies
+  // allow the compiler to inline them.
   #[inline]
   fn copy_bytes(src: &[u8], dst: &mut [u8]) {
     let len = src.len();
@@ -769,8 +779,8 @@ impl MemorySegmentIndexInput {
         {
           let target = wide::bytemuck::cast_slice_mut::<T, u8>(&mut dst[..count]);
           if (65..=128).contains(&bytes.len()) {
-            // This range also covers a short long-array tail without a memcpy
-            // call. Both 64-byte copies stay within the complete elements.
+            // Copy the first and last 64 bytes. They can overlap, but both
+            // stay within the complete elements, including a short i64 tail.
             let tail = bytes.len() - 64;
             target[..64].copy_from_slice(&bytes[..64]);
             target[tail..bytes.len()].copy_from_slice(&bytes[tail..]);
@@ -817,7 +827,8 @@ impl MemorySegmentIndexInput {
         .segment(index + 1)
         .and_then(|bytes| bytes.first_chunk::<4>())
     {
-      // Both integers fit in their own mapping. No shared cursor is needed.
+      // For a random-access slice, an i64 split evenly across two mappings
+      // can be assembled from two four-byte reads without locking the cursor.
       let mut bytes = [0; N];
       bytes[..4].copy_from_slice(first);
       bytes[4..].copy_from_slice(second);
@@ -830,8 +841,9 @@ impl MemorySegmentIndexInput {
     }
     self.read_absolute_multi(index, offset)
   }
-  // Absolute reads use this fallback for a value that straddles a mapping
-  // boundary or runs past EOF.
+  // Fallback for a multi-byte absolute read spanning a boundary or extending
+  // past EOF. An initial index outside the directory fails before locking.
+  // Otherwise the fallback updates this input’s cursor as it reads.
   #[cold]
   fn read_absolute_multi<const N: usize>(
     &self,
@@ -848,7 +860,8 @@ impl MemorySegmentIndexInput {
       state.index = index;
       Self::read_scalar(&self.file, range, &mut state, &mut position)
     });
-    // Preserve the cursor even when the read reached EOF partway through.
+    // Publish the resulting position even on partial EOF. Do not restore the
+    // position that preceded the absolute read.
     self.position.store(position, Ordering::Relaxed);
     result
   }
@@ -858,7 +871,8 @@ impl MemorySegmentIndexInput {
     F: FnOnce(&Mmap, usize, usize) -> std::io::Result<()>,
   {
     CoreHelper::check_from_index_size(pos, length, self.length)?;
-    // Advice uses segment-directory coordinates, even on a multi slice.
+    // Compute the advice range in segment-directory coordinates. Unlike
+    // multi-segment scalar reads, this calculation adds no first-block offset.
     let index = pos >> self.power;
     let offset = pos & ((1usize << self.power) - 1);
     let Some((map, start, visible)) = self.mapped_segment(index)? else {
@@ -911,8 +925,8 @@ impl MemorySegmentIndexInput {
     #[cfg(unix)]
     {
       CoreHelper::check_from_index_size(pos, len, self.length)?;
-      // Whole-file clones share one mapping and one history. Each slice has its
-      // own visible range and keeps a local history.
+      // Whole-file clones share the file’s prefetch counter. Each slice and
+      // each clone of a slice starts with its own counter.
       let hit_count = if matches!(
         self.resource_desc_suffix,
         ResourceDescriptionSuffix::Inline { len: 0, .. }
@@ -922,8 +936,8 @@ impl MemorySegmentIndexInput {
         &self.consecutive_prefetch_hit_count
       };
       let hits = hit_count.fetch_add(1, Ordering::Relaxed);
-      // After consecutive hits much of the input is likely to be resident.
-      // Check again at powers of two to avoid a system call on every request.
+      // Check when the previous count is zero or a power of two. A miss
+      // resets the count. Long runs of hits need fewer residency probes.
       if !BitUtil::is_zero_or_power_of_two(hits) {
         return Ok(());
       }
@@ -1295,8 +1309,8 @@ impl IndexInput for MemorySegmentIndexInput {
     let num_bytes: usize = num_bytes.try_convert()?;
     let state = self.state.get_mut();
     let position = self.position.get_mut();
-    // Every input uses the current segment's checked range here. At its end,
-    // seek handles a partial EOF or advances to the next segment as required.
+    // Advance within the current segment when the target is strictly inside
+    // it. Let seeking handle the exact end, a segment change or a target past EOF.
     if let Some(target) = position.checked_add(num_bytes)
       && target < state.current.len()
     {
@@ -1356,9 +1370,9 @@ impl IndexInput for MemorySegmentIndexInput {
     let slice = self.slice(description, offset, length)?;
     #[cfg(unix)]
     {
-      // Normal advice is the OS default. For slices shorter than one page,
-      // the syscall can cost more than it saves and affect neighboring files
-      // that share the same page in a compound file.
+      // On Unix, apply non-normal advice only to the first segment of a slice
+      // at least one native page long. For smaller slices the syscall can cost
+      // more than it saves and affect other entries sharing a compound-file page.
       if advice != &ReadAdvice::Normal
         && length >= self.native_access.get_page_size()
         && let Some(advice) = self.native_access.map_read_advice(advice)

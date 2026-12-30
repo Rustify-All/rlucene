@@ -39,19 +39,13 @@ pub trait NormsFormat {
     D1: Directory;
 
   type NormsProducer<T: IndexInput>: NormsProducer;
-  /// Returns a [`NormsProducer`] to read norms from the index.
+  /// Opens a [`NormsProducer`] for the segment's norms.
   ///
-  /// # Notes
-  /// - By the time this call returns, it **must hold open** any files it will
-  ///   need to use. Otherwise, those files may be deleted by the time they
-  ///   are accessed.
-  ///
-  /// - Additionally, required files might be deleted **during the execution**
-  ///   of this call, before there's a chance to open them. In such cases,
-  ///   implementations **must return an error**.
-  ///
-  /// - I/O errors are expected and will automatically trigger a retry of
-  ///   segment opening logic using the newly revised segments.
+  /// Keep all required files open on return. If a file disappears before it
+  /// can be opened, propagate the I/O error. When opening the latest commit,
+  /// segment discovery retries the open only if it finds a newer segments
+  /// generation. Otherwise it returns the original I/O error. Opening a
+  /// specific commit does not follow newer generations.
   fn norms_producer<D1, D2>(
     &self,
     state: &SegmentReadState<D1>,

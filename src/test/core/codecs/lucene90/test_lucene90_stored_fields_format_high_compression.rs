@@ -51,7 +51,9 @@ impl BaseIndexFileFormatTestCase for TestLucene90StoredFieldsFormatHighCompressi
 impl BaseStoredFieldsFormatTestCase for TestLucene90StoredFieldsFormatHighCompression {}
 
 impl TestLucene90StoredFieldsFormatHighCompression {
-  /// Change compression params (leaving it the same for old segments) and tests that nothing breaks.
+  /// Reopens the writer for each document and checks both stored fields after
+  /// ten commits and occasional forced merges. The intent is to vary compression
+  /// for new segments while leaving existing segments readable.
   fn test_mixed_compressions<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -64,6 +66,8 @@ impl TestLucene90StoredFieldsFormatHighCompression {
       } else {
         Mode::BestCompression
       })?);
+      // The writer receives a fresh configuration, so the mode selected on
+      // `iwc` above does not determine the compression used for this segment.
       let writer = IndexWriter::new(dir.clone(), new_index_writer_config(random)?)?;
       let mut doc = Document::new();
       doc.add(StoredField::from_string("field1", "value1")?);

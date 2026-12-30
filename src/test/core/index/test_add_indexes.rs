@@ -1940,8 +1940,7 @@ fn test_add_index_missing_codec() -> Result<()> {
   let mut random = random();
   let mut field_types = HashMap::new();
   let to_add = MockDirectoryWrapper::new(&mut random, ByteBuffersDirectory::new());
-  // Disable checkIndex, else we get an error because
-  // of the unregistered codec:
+  // Skip index validation on close because it cannot reopen this unregistered codec.
   to_add.set_check_index_on_close(false);
   let to_add = DirEnum::for_test(to_add);
   {

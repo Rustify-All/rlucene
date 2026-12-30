@@ -431,11 +431,8 @@ fn test_co_linear() -> Result<()> {
 #[test]
 #[allow(clippy::assertions_on_constants)]
 fn test_failure_1() -> Result<()> {
-  /*
-  GeoStandardPath: {planetmodel=PlanetModel.WGS84, width=1.117010721276371(64.0), points={[
-  [lat=2.18531083006635E-12, lon=-3.141592653589793([X=-1.0011188539924791, Y=-1.226017000107956E-16, Z=2.187755873813378E-12])],
-  [lat=0.0, lon=-3.141592653589793([X=-1.0011188539924791, Y=-1.226017000107956E-16, Z=0.0])]]}}
-   */
+  // The two points at longitude −π differ only in latitude. At a half-width
+  // of 64 degrees their nearly coincident endpoints cannot form this path.
   let points = vec![
     GeoPoint::new(&WGS84, 2.18531083006635E-12, -PI)?,
     GeoPoint::new(&WGS84, 0.0, -PI)?,
@@ -623,11 +620,9 @@ fn test_lucene_8696() -> Result<()> {
   let check = GeoPoint::from_xyz(0.02071783020158524, 0.9523290535474472, 0.30699177256064203);
   // Project onto the surface to remove that source of uncertainty.
   let surface_check = WGS84.create_surface_point(&check);
-  /*
-  [junit4]   1>   cycle: cell=12502 parentCellID=12500 x: -1658490249 TO 2147483041, y: 2042111310 TO 2147483041, z: -2140282940 TO 2140277970, splits: 1 queue.size()=1
-  [junit4]   1>     minx=-0.7731590077686981 maxx=1.0011188539924791 miny=0.9519964046486451 maxy=1.0011188539924791 minz=-0.9977622932859775 maxz=0.9977599768255027
-  [junit4]   1>     GeoArea.CONTAINS: now addAll
-   */
+  // The original traversal split parent cell 12500 and classified cell
+  // 12502 as contained, accepting the entire cell. Recreate its decoded
+  // Cartesian bounds below and check that decision against the projected point.
   let solid = XYZSolidFactory::make_xyz_solid(
     Arc::clone(&WGS84),
     -0.7731590077686981,

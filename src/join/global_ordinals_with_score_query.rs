@@ -58,13 +58,14 @@ pub struct GlobalOrdinalsWithScoreQuery {
   // the target field or something more specific.
   to_query: Box<Query>,
 
-  // Just for hashCode and equals.
+  // These settings identify the source aggregation and its inclusive count limits.
   score_mode: ScoreMode,
   from_query: Box<Query>,
   min: i32,
   max: i32,
-  // Keep only the context ID so the query does not retain index readers.
+  // Reject a different reader in create_weight without retaining the original reader.
   index_reader_context_id: Identity,
+  // Cache the memory estimate computed when the query is built.
   ram_bytes_used: i64,
   id: Identity,
 }
@@ -133,7 +134,8 @@ impl QueryBase for GlobalOrdinalsWithScoreQuery {
     }
     let do_no_min_max = self.min <= 1 && self.max == i32::MAX;
     if !score_mode.needs_scores() && do_no_min_max {
-      // We don't need scores, so switch to the unscored query.
+      // A collected ordinal already implies at least one source hit. With no
+      // tighter bounds or score requirement, the bit set alone suffices.
       let global_ordinals_query = GlobalOrdinalsQuery::new(
         Arc::clone(&self.collector.collected_ords),
         &self.join_field,
@@ -411,7 +413,7 @@ impl<const AVG: bool, const NO_SCORE: bool> GlobalOrdinalMatcher
   }
 
   fn match_cost(&self) -> f32 {
-    100.0 // TODO: use cost of values.getOrd() and collector.score()
+    100.0 // TODO: Estimate ordinal lookup, global mapping, matching and scoring.
   }
 }
 
@@ -434,6 +436,6 @@ impl<const AVG: bool, const NO_SCORE: bool> GlobalOrdinalMatcher
   }
 
   fn match_cost(&self) -> f32 {
-    100.0 // TODO: use cost.getOrd() of values and collector.score()
+    100.0 // TODO: Estimate local ordinal lookup, matching and scoring.
   }
 }

@@ -87,7 +87,8 @@ where
     segment_info: &SegmentInfo<D1>,
     seg_updates: Option<&mut BufferedUpdates>,
   ) -> Result<()> {
-    // Resolve pending term deletions against the segment being flushed.
+    // Visit delete terms in order, using the original document IDs before any sort.
+    // Only clear live bits below each exclusive limit and count each deletion once.
     if let Some(seg_updates) = seg_updates {
       let seg_deletes = &mut seg_updates.delete_terms;
 
@@ -172,13 +173,13 @@ where
     if !state.field_infos.has_postings() {
       return Ok(());
     }
-    // Gather all fields that saw any postings:
+    // Sort the terms of each supplied field before exposing them to the codec.
     let mut all_fields = fields_to_flush;
     for per_field in &mut all_fields {
       per_field.base.sort_terms(&byte_pool)?;
       debug_assert!(per_field.base.index_options != IndexOptions::None);
     }
-    // Sort by field name
+    // Order fields by name for iteration and lookup.
     CollectionUtil::intro_sort(&mut all_fields)?;
     let fields = FreqProxFields::new(all_fields, int_pool, byte_pool);
     self.apply_deletes(state, &fields, info, seg_updates)?;
@@ -284,7 +285,7 @@ where
   }
 }
 
-// SortingTerms
+// Wraps both ordinary and intersecting term iterators with the same document map.
 pub struct SortingTerms<T, DM> {
   in_: T,
   index_options: IndexOptions,
@@ -374,7 +375,7 @@ where
   }
 }
 
-// SortingTermsEnum
+// Preserves term order while remapping and sorting the postings for each term.
 pub struct SortingTermsEnum<T, DM> {
   in_: T,
   index_options: IndexOptions,
@@ -487,10 +488,10 @@ where
       let in_reuse = wrap_reuse.postings_enum.take();
 
       let in_docs_and_positions = self.in_.postings_with_flags(in_reuse, flags)?;
-      // we ignore the fact that positions/offsets may be stored but not asked for,
-      // since this code is expected to be used during addIndexes which will
-      // ask for everything. if that assumption changes in the future, we can
-      // factor in whether 'flags' says offsets are not required.
+      // Once frequencies are requested, buffer positions and offsets according to
+      // the index options. This assumes the input exposes all indexed features,
+      // as when importing codec readers. If requests become more selective, consult
+      // flags before reading the optional streams.
       let store_positions = self
         .index_options
         .cmp(&IndexOptions::DocsAndFreqsAndPositions)
@@ -634,7 +635,7 @@ where
   }
 }
 
-// SortingDocsEnum
+// Maps document IDs and sorts them without buffering frequencies or positions.
 pub struct SortingDocsEnum<P> {
   sorter: LSBRadixSorter,
   postings_enum: Option<P>,
@@ -675,8 +676,8 @@ impl<P> SortingDocsEnum<P> {
 
     let max_doc = doc_map.size();
     let num_bits = PackedInts::bits_required(std::cmp::max(0, (max_doc - 1) as i64))? as usize;
-    // Even though LSBRadixSorter cannot take advantage of partial ordering like
-    // TimSorter it is often still faster for nearly-sorted inputs.
+    // Radix sort processes the significant bits of the remapped IDs. It does not
+    // exploit existing runs as TimSort does, but can still be fast on nearly sorted IDs.
     self.sorter.sort(num_bits, &mut self.docs, self.upto)?;
     self.doc_it = None;
     self.postings_enum = Some(postings_enum);
@@ -714,7 +715,7 @@ where
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
-    // Only CheckIndex needs advance here. Flushes read sequentially, so a linear scan suffices.
+    // Index checking needs advance. A linear scan suffices for the sequential flush path.
     self.slow_advance(target)
   }
 
@@ -944,14 +945,14 @@ impl<P> SortingPostingsEnum<P> {
       for _ in 0..freq {
         let pos = postings.next_position()?;
         let payload_opt = postings.get_payload()?;
-        // The low-order bit of token is set only if there is a payload, the
-        // previous bits are the delta-encoded position.
+        // The upper bits store the position delta. A set low bit signals a payload.
         let token = ((pos - previous_position) << 1) | if payload_opt.is_some() { 1 } else { 0 };
         self.buffer.write_vint(token)?;
         previous_position = pos;
 
         if self.store_offsets {
-          // don't encode offsets if they are not stored
+          // Only when offsets are stored, encode the gap from the previous end
+          // and the length of this occurrence before writing any payload.
           let start_offset = postings.start_offset()?;
           let end_offset = postings.end_offset()?;
           self.buffer.write_vint(start_offset - previous_end_offset)?;
@@ -1018,8 +1019,8 @@ where
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
-    // need to support it for checkIndex, but in practice it won't be called, so
-    // don't bother to implement efficiently for now.
+    // Index checking needs this operation. A linear scan suffices
+    // because normal indexing consumes these postings sequentially.
     self.slow_advance(target)
   }
 

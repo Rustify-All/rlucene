@@ -106,14 +106,13 @@ impl BooleanQuery {
   pub fn get_clauses_idx(&self, occur: Occur) -> &[usize] {
     &self.clause_sets[occur as usize]
   }
-  /// Whether this query is a pure disjunction, ie. it only has SHOULD clauses and it is enough for
-  /// a single clause to match for this boolean query to match.
+  /// Returns whether every clause is optional and the configured minimum is at most one.
   pub(crate) fn is_pure_disjunction(&self) -> bool {
     self.clauses.len() == self.get_clauses_idx(Occur::Should).len()
       && self.minimum_number_should_match <= 1
   }
 
-  /// Whether this query is a two clause disjunction with two term query clauses.
+  /// Checks for a pure disjunction of exactly two term queries.
   pub(crate) fn is_two_clause_pure_disjunction_with_terms(&self) -> bool {
     self.clauses.len() == 2
       && self.is_pure_disjunction()
@@ -129,9 +128,9 @@ impl BooleanQuery {
 
     for (index, clause) in self.clauses().iter().enumerate() {
       let query = &clause.query;
-      // NOTE: rewrite_no_scoring() should not call rewrite(), otherwise this
-      // method could run in exponential time with the depth of the query as
-      // every new level would rewrite 2x more than its parent level.
+      // Strip scoring wrappers and recurse only through rewrite_no_scoring. Calling the
+      // full rewrite as well at each level could double the work per level, making the
+      // cost exponential in query depth.
       let mut rewritten = query;
       if let Query::Boost(boost_query) = rewritten {
         rewritten = boost_query.get_query();
@@ -146,7 +145,8 @@ impl BooleanQuery {
       };
       let occur = clause.occur;
       if occur == Occur::Should && !keep_should {
-        // A purely optional clause cannot affect membership when scores are discarded.
+        // A required clause already supplies the candidate set and no optional match is
+        // required, so this clause can only affect scoring.
         changes.push((index, None));
         continue;
       }
@@ -232,7 +232,8 @@ impl BooleanQuery {
       score_mode: *score_mode,
     })
   }
-  /// Rewrite a single two clause disjunction query with terms to two term queries and a conjunction query using the inclusion–exclusion principle.
+  /// Prepares the two term queries and their conjunction for inclusion–exclusion counting.
+  /// The union count is the sum of the two counts minus the intersection count.
   pub(crate) fn rewrite_two_clause_disjunction_with_terms_for_count<IRC, SIM>(
     &mut self,
     index_searcher: &IndexSearcher<IRC, SIM>,
@@ -260,7 +261,8 @@ impl BooleanQuery {
 
       if term_query.get_term_states().is_none() {
         let term_states = build(index_searcher, term_query.get_term(), false)?;
-        // Keep the resolved states available if count falls back to this disjunction.
+        // Keep the lazy term states on the original clause too, so a fallback to the
+        // disjunction can reuse any leaf lookups completed while counting.
         *term_query =
           TermQuery::with_term_state(term_query.get_term(), Some(Arc::new(term_states)));
       }
@@ -285,7 +287,8 @@ impl Hash for BooleanQuery {
     H: Hasher,
   {
     self.minimum_number_should_match.hash(state);
-    // FILTER and MUST_NOT clauses may have been deduplicated in clause_sets.
+    // Hash only the indexed occurrences. Summing the clause hashes makes order irrelevant
+    // while retaining multiplicity for scoring clauses.
     let mut clause_count = 0;
     let mut clauses_hash = 0_u64;
     for occur in [Occur::Must, Occur::Filter, Occur::Should, Occur::MustNot] {
@@ -420,7 +423,8 @@ impl QueryBase for BooleanQuery {
       ))));
     }
 
-    // optimize 1-clause queries
+    // Unwrap a single positive clause when the minimum permits it. Preserve the zero
+    // score of a lone filter.
     if self.clauses.len() == 1 {
       let clause = &self.clauses[0];
 
@@ -447,9 +451,9 @@ impl QueryBase for BooleanQuery {
         }
       }
     }
-    // recursively rewrite
+    // Rewrite the children before applying the structural rules below.
     {
-      // Record replacements while leaving unchanged clauses in the original list.
+      // Record replacements and omissions by index. Rebuild only when a child changed.
       let mut changes = Vec::new();
       let mut actually_rewritten = false;
       let mut kept = 0;
@@ -458,7 +462,8 @@ impl QueryBase for BooleanQuery {
         let occur = clause.occur;
         let rewritten = match occur {
           Occur::Filter | Occur::MustNot if !matches!(query, Query::Term(_)) => {
-            // Clauses that are not involved in scoring can get some extra simplifications.
+            // Apply the extra constant-score simplifications to nonscoring clauses other than
+            // terms. Unwrap any remaining constant-score wrapper before storing the clause.
             let rewritten = ConstantScoreQuery::rewrite_inner(query, query.rewrite(searcher))?;
             match rewritten {
               Some(Query::ConstantScore(constant_score_query)) => {
@@ -526,8 +531,8 @@ impl QueryBase for BooleanQuery {
         }
 
         if clause_count != self.clauses.len() {
-          // since clause_sets implicitly deduplicates FILTER and MUST_NOT clauses,
-          // this means there were duplicates
+          // Only filters and exclusions are deduplicated in clause_sets. A smaller total
+          // means we can rebuild the query with one copy of each.
           let mut rewritten = Builder::new();
           rewritten.set_minimum_number_should_match(self.minimum_number_should_match);
 
@@ -570,7 +575,7 @@ impl QueryBase for BooleanQuery {
         }
       }
 
-      // remove FILTER clauses that are also MUST clauses or that match all documents
+      // Remove redundant filters while keeping a required positive clause.
       let filter_idx = self.get_clauses_idx(Occur::Filter);
 
       if !filter_idx.is_empty() {
@@ -579,7 +584,8 @@ impl QueryBase for BooleanQuery {
         let mut new_filter_ixd = SmallVec::<usize, 8>::from(filter_idx);
         let mut modified = false;
 
-        // remove MatchAllDocsQuery if needed
+        // A match-all filter is redundant only if another required clause remains. Without
+        // it a purely optional disjunction could start requiring a match.
         if new_filter_ixd.len() > 1 || !must_indices.is_empty() {
           let before = new_filter_ixd.len();
           new_filter_ixd.retain(|&idx| !matches!(self.clauses[idx].query, Query::MatchAllDocs(_)));
@@ -616,12 +622,12 @@ impl QueryBase for BooleanQuery {
         }
       }
 
-      // convert FILTER clauses that are also SHOULD clauses to MUST clauses
+      // A query used as both a filter and a scoring alternative must match and score.
       let should_indices = self.get_clauses_idx(Occur::Should);
       let filter_indices = self.get_clauses_idx(Occur::Filter);
 
       if !should_indices.is_empty() && !filter_indices.is_empty() {
-        // compute intersection by Query equality (not identity)
+        // Compare query values so separately constructed equal queries are recognized.
         let intersection: SmallVec<usize, 8> = filter_indices
           .iter()
           .cloned()
@@ -641,7 +647,9 @@ impl QueryBase for BooleanQuery {
               .iter()
               .any(|&idx| self.clauses[idx].query == clause.query);
 
-            // TODO IMPORTANT avoid query copy here
+            // Promote each matching SHOULD occurrence, drop the redundant filter and reduce
+            // the optional minimum once per promoted occurrence.
+            // TODO: Avoid cloning the promoted query when rebuilding.
             if in_intersection {
               if clause.occur == Occur::Should {
                 builder.add(clause.query.clone(), Occur::Must)?;
@@ -657,7 +665,8 @@ impl QueryBase for BooleanQuery {
         }
       }
 
-      // Deduplicate SHOULD clauses by summing up their boosts
+      // When at most one optional match is required, multiply nested boosts and sum the
+      // products for equal SHOULD queries. Higher minima need the original multiplicities.
       let should_indices = self.get_clauses_idx(Occur::Should);
 
       if !should_indices.is_empty() && self.minimum_number_should_match <= 1 {
@@ -700,7 +709,8 @@ impl QueryBase for BooleanQuery {
         }
       }
 
-      // Deduplicate MUST clauses by summing up their boosts
+      // Combine equal MUST clauses by summing their effective boosts. The same documents
+      // remain required and each repeated score contribution is retained.
       let must_indices = self.get_clauses_idx(Occur::Must);
 
       if !must_indices.is_empty() {
@@ -743,8 +753,8 @@ impl QueryBase for BooleanQuery {
         }
       }
 
-      // Rewrite queries whose single scoring clause is a MUST clause on a
-      // MatchAllDocsQuery to a ConstantScoreQuery
+      // With exactly one MUST clause matching all documents and at least one filter,
+      // move its constant score onto the filtered set. Optional scoring clauses can remain.
       {
         let must_indices = self.get_clauses_idx(Occur::Must);
         let filter_indices = self.get_clauses_idx(Occur::Filter);
@@ -759,8 +769,7 @@ impl QueryBase for BooleanQuery {
           }
 
           if matches!(must, Query::MatchAllDocs(_)) {
-            // our single scoring clause matches everything: rewrite to a CSQ on the filter
-            // ignore SHOULD clause for now
+            // Build the filtered set from FILTER and MUST_NOT clauses alone.
             let mut builder = Builder::new();
             for clause in &self.clauses {
               match clause.occur {
@@ -769,7 +778,7 @@ impl QueryBase for BooleanQuery {
                   builder.add_clause(v)?;
                 },
                 Occur::Must | Occur::Should => {
-                  // The match-all MUST is implicit. Restore SHOULD clauses after applying the boost.
+                  // The constant-score wrapper replaces the match-all MUST. Preserve its boost.
                 },
               }
             }
@@ -781,7 +790,7 @@ impl QueryBase for BooleanQuery {
               rewritten = Query::Boost(BoostQuery::new(rewritten, boost)?);
             }
 
-            // now add back the SHOULD clauses
+            // Restore the optional clauses and their original minimum outside the constant score.
             let mut builder = Builder::new();
             builder.set_minimum_number_should_match(self.get_minimum_number_should_match());
             builder.add(rewritten, Occur::Must)?;
@@ -798,7 +807,8 @@ impl QueryBase for BooleanQuery {
         }
       }
 
-      // Flatten nested disjunctions, this is important for block-max WAND to perform well
+      // Expose nested pure disjunctions to block-max WAND when the outer minimum is at
+      // most one. With a higher minimum, flattening could let one group count several times.
       if self.minimum_number_should_match <= 1 {
         let mut clauses: SmallVec<(&Query, Occur), 4> = SmallVec::with_capacity(self.clauses.len());
         let mut add_clause = |query, occur| {
@@ -840,8 +850,8 @@ impl QueryBase for BooleanQuery {
         }
       }
 
-      // Inline required / prohibited clauses. This helps run filtered conjunctive queries more
-      // efficiently by providing all clauses to the block-max AND scorer.
+      // Inline required Boolean children with no optional clauses or minimum. The block-max
+      // conjunction scorer can then consider all required clauses together.
       {
         let mut clauses: SmallVec<(&Query, Occur), 4> = SmallVec::with_capacity(self.clauses.len());
         let mut add_clause = |query, occur| {
@@ -856,9 +866,9 @@ impl QueryBase for BooleanQuery {
         for outer_clause in &self.clauses {
           if outer_clause.is_required() {
             if let Query::Boolean(inner_query) = &outer_clause.query {
-              // Inlining prohibited clauses is not legal if the query is a pure negation, since pure
-              // negations have no matches. It works because the inner BooleanQuery would have first
-              // rewritten to a MatchNoDocsQuery if it only had prohibited clauses.
+              // An inner pure negation matches nothing. Inlining its exclusions alone would
+              // change that meaning. Recursive rewriting should already have replaced it with
+              // a no-match query.
               debug_assert!(
                 inner_query.get_clauses_idx(Occur::MustNot).len() != inner_query.clauses.len()
               );
@@ -879,7 +889,7 @@ impl QueryBase for BooleanQuery {
                   } else {
                     debug_assert!(outer_clause.occur == Occur::Filter);
                     debug_assert!(inner_occur == Occur::Must);
-                    // In this case we need to change the occur of the inner query from MUST to FILTER.
+                    // A MUST inside an outer FILTER remains required but must not contribute a score.
                     add_clause(&inner_clause.query, Occur::Filter)?;
                   }
                 }
@@ -904,8 +914,8 @@ impl QueryBase for BooleanQuery {
           ));
         }
       }
-      // SHOULD clause count less than or equal to minimum_number_should_match
-      // Important(this can only be processed after nested clauses have been flattened)
+      // Check the optional minimum after flattening. Too few alternatives make a match
+      // impossible. If exactly the required number remain, promote all of them to MUST.
       {
         let should_indices = self.get_clauses_idx(Occur::Should);
         let should_len = should_indices.len() as i64;
@@ -932,7 +942,8 @@ impl QueryBase for BooleanQuery {
           return Ok(Some(builder.build().into()));
         }
       }
-      // Inline SHOULD clauses from the only MUST clause
+      // If the only MUST is a disjunction and the outer query has no SHOULD clauses,
+      // inline its alternatives. Require at least one even if the inner minimum was zero.
       {
         let should_indices = self.get_clauses_idx(Occur::Should);
         let must_indices = self.get_clauses_idx(Occur::Must);
@@ -993,7 +1004,7 @@ impl QueryBase for BooleanQuery {
   }
 }
 
-/// A builder for boolean queries
+/// Builds a Boolean query from clauses and an optional-match minimum.
 #[derive(Clone)]
 pub struct Builder {
   minimum_number_should_match: i32,
@@ -1013,52 +1024,37 @@ impl Builder {
       clauses: Vec::new(),
     }
   }
-  /// Specifies a minimum number of the optional [`BooleanClause`]s which must be satisfied.
+  /// Sets the minimum number of matching [`Occur::Should`] clauses. Required and prohibited
+  /// clauses are evaluated independently and do not count toward this minimum.
   ///
-  /// By default, no optional clauses are necessary for a match (unless there are no required
-  /// clauses). If this method is used, then the specified number of clauses is required.
-  ///
-  /// Use of this method is totally independent of specifying that any specific clauses are
-  /// required (or prohibited). This number will only be compared against the number of matching
-  /// optional clauses.
-  /// # Parameters
-  ///
-  /// * `min` – the number of optional clauses that must match
+  /// The default is zero. Without a required clause, at least one optional clause must
+  /// match even when the configured minimum is zero.
   pub fn set_minimum_number_should_match(&mut self, min: i32) -> &mut Self {
     self.minimum_number_should_match = min;
     self
   }
 
-  /// Add a new clause to this [`Builder`]. Note that the order in which clauses are added does
-  /// not have any impact on matching documents or query performance.
+  /// Appends a clause in caller order. The order is preserved for display and iteration
+  /// and does not affect which documents match.
   ///
   /// # Errors
-  ///
-  /// Returns [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses) if the new number of clauses exceeds the maximum
-  /// clause count.
+  /// Returns [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses)
+  /// before appending if this would exceed the configured limit.
   pub fn add_clause(&mut self, clause: BooleanClause) -> Result<&mut Self> {
-    // We do the final deep check for max clauses count limit during
-    // `IndexSearcher::rewrite` but do this check to short circuit in case
-    // a single query exceeds `get_max_clause_count()`.
-    //
-    // Check before adding a clause so runaway query rewrites cannot
-    // exhaust memory by building excessively large Boolean queries.
+    // IndexSearcher::rewrite checks the full query tree. Check this builder’s local limit
+    // before pushing so a runaway rewrite cannot keep growing one Boolean query.
     if self.clauses.len() >= get_max_clause_count() {
       return Err(LuceneError::too_many_clauses(""));
     }
     self.clauses.push(clause);
     Ok(self)
   }
-  /// Add a collection of [`BooleanClause`]s to this [`Builder`]. Note that the order in which
-  /// clauses are added does not have any impact on matching documents or query performance.
-  ///
-  /// Accepts arrays, vectors, or iterators. The complete batch is checked against
-  /// the clause limit before any clauses are added to the builder.
+  /// Collects an array, vector or iterator of clauses and appends them in iteration order.
+  /// The whole batch is checked before the builder changes.
   ///
   /// # Errors
-  ///
-  /// Returns [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses) if the new number of clauses exceeds
-  /// the maximum clause count.
+  /// Returns [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses)
+  /// if the combined count would exceed the configured limit.
   pub fn add_all<I>(&mut self, collection: I) -> Result<&mut Self>
   where
     I: IntoIterator<Item = BooleanClause>,
@@ -1072,13 +1068,10 @@ impl Builder {
     self.clauses.extend(collection);
     Ok(self)
   }
-  /// Add a new clause to this [`Builder`]. Note that the order in which clauses are added does
-  /// not have any impact on matching documents or query performance.
+  /// Converts `query` to a clause with the given occurrence and appends it in caller order.
   ///
   /// # Errors
-  ///
-  /// Returns [`LuceneErrorKind::TooManyClauses`](crate::core::util::error::lucene_error::LuceneErrorKind::TooManyClauses) if the new number of clauses exceeds
-  /// the maximum clause count.
+  /// Propagates the clause-limit error from [`Self::add_clause`].
   pub fn add<Q>(&mut self, query: Q, occur: Occur) -> Result<&mut Self>
   where
     Q: IntoQuery,
@@ -1086,7 +1079,7 @@ impl Builder {
     self.add_clause(BooleanClause::new(query, occur))
   }
 
-  /// Create a new [`BooleanQuery`] based on the parameters that have been set on this builder.
+  /// Consumes the builder to create a [`BooleanQuery`].
   pub fn build(self) -> BooleanQuery {
     BooleanQuery::new(self.minimum_number_should_match, self.clauses)
   }

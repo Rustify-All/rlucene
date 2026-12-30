@@ -22,7 +22,7 @@ use crate::core::index::leaf_reader_context::{LeafReaderContext, TopParentMeta};
 use crate::core::util::TryIntoInt;
 use crate::core::util::error::lucene_error::Result;
 
-/// [`IndexReaderContext`] for CompositeReader instance.
+/// Top-level [`IndexReaderContext`] for a composite reader and its leaves in document order.
 pub struct CompositeReaderContext<CR>
 where
   CR: CompositeReader,
@@ -47,7 +47,8 @@ where
   };
   let leaves_num = ctx.leaves.len();
   ctx.leaves.iter_mut().for_each(|leaf| {
-    // add_leaf already retained this context's identity for every leaf.
+    // Each leaf already carries the parent identity. Fill in the totals now that the
+    // traversal has established the leaf count and combined max_doc.
     leaf.top_parent.leaves_num = leaves_num;
     leaf.top_parent.max_doc = max_doc;
   });

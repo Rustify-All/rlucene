@@ -34,14 +34,14 @@ use crate::core::util::number::Number;
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 
-/// A field that contains a single byte numeric vector (or none) for each document. Vectors are dense
-/// that is, every dimension of a vector contains an explicit value, stored packed into an array
-/// (as a byte slice) whose length is the vector dimension. Values can be retrieved using
-/// [`ByteVectorValues`](crate::core::index::byte_vector_values::ByteVectorValues), which is a forward-only docID-based iterator and also offers random-access by
-/// dense ordinal (not docId). [`VectorSimilarityFunction`] may be used to compare vectors at
-/// query time (for example as part of result ranking). A [`KnnByteVectorField`] may be associated with a
-/// search similarity function defining the metric used for nearest-neighbor search among vectors of
-/// that field.
+/// Stores at most one dense byte vector per document for this field.
+/// Each dimension has an explicit value in the `Vec<u8>`. All vectors for
+/// the field share a dimension and a [`VectorSimilarityFunction`] used to
+/// rank nearest neighbors.
+///
+/// [`ByteVectorValues`](crate::core::index::byte_vector_values::ByteVectorValues)
+/// provides forward iteration by document ID and random access by dense
+/// vector ordinal. Documents without a vector have no ordinal.
 pub struct KnnByteVectorField {
   name: String,
   field_type: FieldType,
@@ -49,14 +49,8 @@ pub struct KnnByteVectorField {
 }
 
 impl KnnByteVectorField {
-  /// A field that contains a single byte numeric vector (or none) for each document. Vectors are dense
-  /// that is, every dimension of a vector contains an explicit value, stored packed into an array
-  /// (as a byte slice) whose length is the vector dimension. Values can be retrieved using
-  /// [`ByteVectorValues`](crate::core::index::byte_vector_values::ByteVectorValues), which
-  /// supports forward iteration by document ID and random access by dense ordinal. [`VectorSimilarityFunction`] may be used to compare vectors at
-  /// query time (for example as part of result ranking). A [`KnnByteVectorField`] may be associated with a
-  /// search similarity function defining the metric used for nearest-neighbor search among vectors of
-  /// that field.
+  /// Builds a frozen byte vector type with one dimension per element
+  /// of `v`. An empty slice is invalid. Only the length is used here.
   fn create_type(v: &[u8], similarity_function: VectorSimilarityFunction) -> Result<FieldType> {
     if v.is_empty() {
       return Err(LuceneError::illegal_argument(
@@ -75,16 +69,9 @@ impl KnnByteVectorField {
     Ok(field_type)
   }
 
-  /// A convenience method for creating a vector field type.
-  ///
-  /// # Arguments
-  ///
-  /// * `dimension` - dimension of vectors
-  /// * `similarity_function` - a function defining vector proximity.
-  ///
-  /// # Errors
-  ///
-  /// returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if has dimension > 1024.
+  /// Builds a frozen byte vector type with the given dimension and
+  /// similarity function. The dimension must be positive. The indexing
+  /// chain checks the codec's dimension limit for the field when indexing.
   pub fn create_field_type(
     dimension: i32,
     similarity_function: VectorSimilarityFunction,
@@ -98,22 +85,13 @@ impl KnnByteVectorField {
     Ok(field_type)
   }
 
-  /// Creates a numeric vector field. Fields are single-valued: each document has either one value or
-  /// no value. Vectors of a single field share the same dimension and similarity function. Note that
-  /// some vector similarities (like [`VectorSimilarityFunction::DotProduct`]) require values to
-  /// be constant-length.
-  ///
-  /// # Arguments
-  ///
-  /// * `name` - field name
-  /// * `vector` - Values from a vector, array or slice. Owned vectors are moved; borrowed slices
-  ///   are copied.
-  /// * `similarity_function` - a function defining vector proximity.
+  /// Creates a single-valued byte vector field using `similarity_function`.
+  /// The field takes ownership of a vector and copies a borrowed slice. For
+  /// [`VectorSimilarityFunction::DotProduct`], supply vectors of equal norm.
   ///
   /// # Errors
   ///
-  /// returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if the vector is empty or has
-  /// dimension > 1024.
+  /// Returns an illegal argument error if the vector is empty.
   pub fn with_similarity_function<N, V>(
     name: N,
     vector: V,
@@ -133,20 +111,13 @@ impl KnnByteVectorField {
     })
   }
 
-  /// Creates a numeric vector field with the default EUCLIDEAN_HNSW (L2) similarity. Fields are
-  /// single-valued: each document has either one value or no value. Vectors of a single field share
-  /// the same dimension and similarity function.
-  ///
-  /// # Arguments
-  ///
-  /// * `name` - field name
-  /// * `vector` - Values from a vector, array or slice. Owned vectors are moved; borrowed slices
-  ///   are copied.
+  /// Creates a single-valued byte vector field using
+  /// [`VectorSimilarityFunction::Euclidean`] (L2). The field takes ownership
+  /// of a vector and copies a borrowed slice.
   ///
   /// # Errors
   ///
-  /// returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if the vector is empty or has
-  /// dimension > 1024.
+  /// Returns an illegal argument error if the vector is empty.
   pub fn new<N, V>(name: N, vector: V) -> Result<Self>
   where
     N: Into<String>,
@@ -155,20 +126,13 @@ impl KnnByteVectorField {
     Self::with_similarity_function(name, vector, VectorSimilarityFunction::Euclidean)
   }
 
-  /// Creates a numeric vector field. Fields are single-valued: each document has either one value or
-  /// no value. Vectors of a single field share the same dimension and similarity function.
-  ///
-  /// # Arguments
-  ///
-  /// * `name` - field name
-  /// * `vector` - Values from a vector, array or slice. Owned vectors are moved; borrowed slices
-  ///   are copied.
-  /// * `field_type` - field type
+  /// Creates a field using the supplied vector type and similarity function.
+  /// The field takes ownership of a vector and copies a borrowed slice.
   ///
   /// # Errors
   ///
-  /// returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if the vector is empty or has
-  /// dimension > 1024.
+  /// The field type must specify byte encoding and its dimension must
+  /// match the length of `vector`.
   pub fn with_type<N, V>(name: N, vector: V, field_type: FieldType) -> Result<Self>
   where
     N: Into<String>,
@@ -202,15 +166,9 @@ impl KnnByteVectorField {
     &self.vector
   }
 
-  /// Set the vector value of this field
-  ///
-  /// # Arguments
-  ///
-  /// * `value` - value to set; its length must match the field type.
-  ///
-  /// # Errors
-  ///
-  /// returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if value is invalid
+  /// Replaces the vector without changing the field type. A dimension
+  /// mismatch returns an illegal argument error and leaves the old value
+  /// in place.
   pub fn set_vector_value<V>(&mut self, value: V) -> Result<()>
   where
     V: Into<Vec<u8>>,

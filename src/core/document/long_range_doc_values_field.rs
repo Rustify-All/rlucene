@@ -34,8 +34,9 @@ use crate::core::util::number::Number;
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 
-/// DocValues field for LongRange. This is a single valued field per document due to wrapping a
-/// BinaryDocValuesField.
+/// Stores a single multidimensional `i64` range per document as binary
+/// doc values. The encoding uses 8 sortable bytes per bound, with all lower
+/// bounds before the upper bounds.
 pub struct LongRangeDocValuesField {
   pub(crate) base: BinaryDocValuesField,
   pub(crate) min: [i64; 4],
@@ -44,8 +45,9 @@ pub struct LongRangeDocValuesField {
 }
 
 impl LongRangeDocValuesField {
-  /// Creates a new instance. Lower and upper bounds may independently use
-  /// arrays, vectors, or slices.
+  /// Creates a range with one to four dimensions. Supply equally many lower
+  /// and upper bounds as arrays, vectors or slices. Each lower bound must
+  /// be at most its corresponding upper bound.
   pub fn new<T, L, U>(field: T, min: L, max: U) -> Result<Self>
   where
     T: Into<String>,
@@ -74,13 +76,15 @@ impl LongRangeDocValuesField {
     })
   }
 
-  /// Get the minimum value for the given dimension.
+  /// Returns the original lower bound at a zero-based dimension, or an error
+  /// if the index is outside the range supplied at construction.
   pub fn get_min(&self, dimension: usize) -> Result<i64> {
     CoreHelper::check_index(dimension, self.num_dims)?;
     Ok(self.min[dimension])
   }
 
-  /// Get the maximum value for the given dimension.
+  /// Returns the original upper bound at a zero-based dimension, or an error
+  /// if the index is outside the range supplied at construction.
   pub fn get_max(&self, dimension: usize) -> Result<i64> {
     CoreHelper::check_index(dimension, self.num_dims)?;
     Ok(self.max[dimension])
@@ -103,9 +107,10 @@ impl LongRangeDocValuesField {
     LongRangeSlowRangeQuery::new(field.into(), min, max, query_type)
   }
 
-  /// Create a new range query that finds all ranges that intersect using doc values. NOTE: This
-  /// doesn't leverage indexing and may be slow.
-  /// Lower and upper bounds may independently use arrays, vectors, or slices.
+  /// Matches ranges that intersect the query in every dimension, including
+  /// touching boundaries. Supply the lower and upper bounds as arrays,
+  /// vectors or slices. This checks packed binary doc values for candidate
+  /// documents and can be slower than a point index query.
   pub fn new_slow_intersects_query<T, L, U>(
     field: T,
     min: L,
@@ -119,7 +124,8 @@ impl LongRangeDocValuesField {
     Self::new_slow_range_query(field, min, max, QueryType::Intersects)
   }
 
-  /// Validate the arguments.
+  /// Checks for nonempty, equally sized inputs and rejects any lower bound
+  /// greater than its upper bound.
   fn check_args(min: &[i64], max: &[i64]) -> Result<()> {
     if min.is_empty() || max.is_empty() {
       return Err(LuceneError::illegal_argument(

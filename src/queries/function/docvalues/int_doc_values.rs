@@ -79,7 +79,8 @@ impl IntRange {
     include_lower: bool,
     include_upper: bool,
   ) -> Self {
-    // Adjust the endpoints so all ranges use the same comparisons.
+    // Use inclusive comparisons below. Move exclusive bounds inward by one
+    // and saturate at the integer limits to avoid wrapping to the other end.
     let lower = match lower {
       None => i32::MIN,
       Some(n) if !include_lower => n.saturating_add(1),

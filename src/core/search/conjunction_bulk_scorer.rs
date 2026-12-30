@@ -23,13 +23,13 @@ use crate::core::search::scorer::Scorer;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use smallvec::SmallVec;
-/// BulkScorer implementation of [`ConjunctionScorer`](crate::core::search::conjunction_scorer::ConjunctionScorer).
-///
-/// For simplicity, it focuses on scorers that produce regular
-/// [`DocIdSetIterator`]s rather than [`TwoPhaseIterator`](crate::core::search::two_phase_iterator::TwoPhaseIterator)s.
+/// Bulk scorer for a conjunction of at least two single-phase scorers. It intersects their
+/// [`DocIdSetIterator`]s directly. For clauses that require
+/// [`TwoPhaseIterator`](crate::core::search::two_phase_iterator::TwoPhaseIterator) checks,
+/// use [`ConjunctionScorer`](crate::core::search::conjunction_scorer::ConjunctionScorer).
 pub struct ConjunctionBulkScorer<S> {
-  // lead1: all_scores[0]
-  // lead2: all_scores[1]
+  // The first two scorers in cost order drive the intersection. The input-to-sorted
+  // index map preserves the original order for scoring and child access.
   all_scores: Box<[S]>,
   required_scoring_len: usize,
   all_scores_input_idx: Box<[usize]>,
@@ -109,9 +109,9 @@ where
     collector.set_scorer(&mut ScorableImpl::new(self))?;
     let has_competitive_iterator = collector.competitive_iterator()?.is_some();
 
-    // In the main loop, we rely on the invariant that `DocIdSetIterator::doc_id(&lead1)` is greater than
-    // lead2.doc(). However it's possible that these two are equal on the first document in a
-    // scoring window. So we treat this case separately here.
+    // The main loop needs lead1 strictly ahead of lead2 so it can advance lead2 directly.
+    // At a window boundary the leads may already agree. Test that document separately
+    // and move lead1 forward before entering the loop.
     if lead1_doc_id == lead2_doc_id {
       let doc = lead1_doc_id;
       if accepts(doc)? {
@@ -182,8 +182,7 @@ where
           doc = lead1.next_doc()?;
           continue;
         }
-        // We maintain `DocIdSetIterator::doc_id(&lead2) < DocIdSetIterator::doc_id(&lead1)` so that we do not need to check
-        // if lead2 is already on the same doc as lead1 here.
+        // The second lead is strictly behind doc, so advance without a position check.
         let next2 = lead2.advance(doc)?;
         if next2 != doc {
           doc = lead1.advance(next2)?;
@@ -279,7 +278,8 @@ where
 
   fn score(&mut self) -> Result<f32> {
     let mut score = 0f64;
-    // Scoring clauses occupy the original input prefix, before all filter clauses.
+    // Read the scoring prefix in original input order through the index map. Filters
+    // participate in matching but do not contribute to the sum.
     let all_scores = self.base.all_scores.as_mut();
     for scorer in &self.base.all_scores_input_idx[..self.base.required_scoring_len] {
       score += all_scores[*scorer].score()? as f64;

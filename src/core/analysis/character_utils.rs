@@ -31,8 +31,9 @@ impl CharacterUtils {
     }
     Ok(CharacterBuffer::new(vec!['\0'; buffer_size], 0, 0))
   }
-  /// Lowercases each Unicode code point in `buffer[offset..limit]` in place,
-  /// keeping one output character per input character.
+  /// Lowercases `buffer[offset..limit]` in place, keeping the first scalar
+  /// of each lowercase mapping. Each input character still occupies one
+  /// slot, even when its full Unicode mapping would expand.
   pub fn convert_to_lower_case(buffer: &mut [char], offset: usize, limit: usize) {
     debug_assert!(buffer.len() >= limit);
     debug_assert!(offset <= buffer.len());
@@ -63,8 +64,8 @@ impl CharacterUtils {
       }
     }
   }
-  /// Uppercases each Unicode code point in `buffer[offset..limit]` in place,
-  /// keeping one output character per input character.
+  /// Uppercases `buffer[offset..limit]` in place. Only the first scalar of
+  /// each uppercase mapping is stored, so the slice length stays fixed.
   pub fn get_upper_case(buffer: &mut [char], offset: usize, limit: usize) {
     debug_assert!(buffer.len() >= limit);
     debug_assert!(offset <= buffer.len());
@@ -181,6 +182,8 @@ impl CharacterUtils {
       units_left -= 2;
     }
     while units_left > 0 {
+      // Each scalar takes at most two units. Only the last single-unit
+      // request can read a scalar that needs to be saved for the next fill.
       let to_read = (units_left / 2).max(1);
       let count = reader.read_range(&mut buffer.buffer, length, to_read)?;
       // The reader is exhausted. Keep all complete characters in the partial fill.
@@ -264,7 +267,8 @@ impl CharacterBuffer {
     self.length
   }
 
-  /// Resets the CharacterBuffer. All internals are reset to its default values.
+  /// Clears the offset, valid length and saved trailing character for
+  /// reuse. The allocated buffer and its old contents are retained.
   pub fn reset(&mut self) {
     self.offset = 0;
     self.length = 0;

@@ -47,6 +47,7 @@ impl<'a> DiversifyingNearestChildrenKnnCollectorManager<'a> {
     SIM: Similarity,
     IndexSearcher<IRC, SIM>: Sync,
   {
+    // Share competitive scores across leaves only when the search spans multiple leaves.
     let global_score_queue = if index_searcher.get_leaf_contexts()?.len() > 1 {
       Some(BlockingFloatHeap::new(k))
     } else {
@@ -60,7 +61,8 @@ impl<'a> DiversifyingNearestChildrenKnnCollectorManager<'a> {
   }
 
   /// Visits a new collector with a limit of `visited_limit` nodes for this leaf.
-  /// Returns `None` if the parent filter produced no bit set.
+  /// A missing filter is an error. If the filter finds no parents in this leaf,
+  /// returns `Ok(None)` without invoking the visitor.
   pub fn new_collector<IRC, SIM, V>(
     &self,
     visited_limit: usize,

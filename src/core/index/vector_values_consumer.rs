@@ -31,8 +31,9 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::info_stream::InfoStreamMT;
 use std::sync::Arc;
-/// Streams vector values for indexing to the given codec's vectors writer.
-/// The codec's vectors writer is responsible for buffering and processing vectors
+/// Creates the codec’s vector writer lazily on the first vector field. The writer buffers
+/// and processes the vectors. Flush passes through the optional document remapping, then
+/// finishes the writer and attempts to close it even if flushing or finishing fails.
 pub(crate) struct VectorValuesConsumer<D>
 where
   D: Directory,

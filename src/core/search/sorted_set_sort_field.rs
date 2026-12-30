@@ -38,19 +38,14 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::Display;
 use std::hash::{Hash, Hasher};
 
-/// SortField for [`SortedSetDocValues`](crate::core::index::sorted_set_doc_values::SortedSetDocValues).
+/// Sorts by a representative term from each document’s
+/// [`SortedSetDocValues`](crate::core::index::sorted_set_doc_values::SortedSetDocValues).
+/// [`SortedSetSelector`] uses the minimum by default. Other selectors may
+/// read several ordinals to reach the requested term. The segment dictionary
+/// must have fewer than `i32::MAX` distinct terms.
 ///
-/// A SortedSetDocValues contains multiple values for a field, so sorting with this technique
-/// "selects" a value as the representative sort value for the document.
-///
-/// By default, the minimum value in the set is selected as the sort value, but this can be
-/// customized. Selectors other than the default do have some limitations to ensure that all
-/// selections happen in constant-time for performance.
-///
-/// Like sorting by string, this also supports sorting missing values as first or last, via
-/// [`SortFiledBase::set_missing_value`].
-///
-/// See also: [`SortedSetSelector`]
+/// [`SortFiledBase::set_missing_value`] controls whether documents with no
+/// values sort first or last in natural order.
 #[derive(Clone)]
 pub struct SortedSetSortField {
   selector: SortedSetSelectorType,
@@ -71,19 +66,9 @@ impl SortedSetSortField {
     Self::with_selector(field, reverse, SortedSetSelectorType::Min)
   }
 
-  /// Creates a sort, possibly in reverse, specifying how the sort value from
-  /// the document's set is selected.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Name of the field to sort by.
-  /// * `reverse` - `true` if natural order should be reversed.
-  /// * `selector` - Custom selector type for choosing the sort value from the
-  ///   set.
-  /// # Note
-  /// selectors other than
-  /// [`SortedSetSelectorType::Min`] requires
-  /// optional codec support.
+  /// Chooses a term with `selector` before applying `reverse` to the sort order.
+  /// On a multi-valued cursor, selecting the maximum reads all of a document’s
+  /// ordinals. Selecting either middle term reads through that term.
   pub fn with_selector<T>(field: T, reverse: bool, selector: SortedSetSelectorType) -> Result<Self>
   where
     T: Into<String>,

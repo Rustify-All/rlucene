@@ -14,8 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/// Document and byte estimates, source and segment limit for a merge `IOContext`.
-/// The estimates can differ from the size of the finished merge.
+/// Merge context carrying the total source `max_doc`, estimated bytes, external
+/// source flag and target segment limit. The finished merge can have a different
+/// size and document count.
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub struct MergeInfo {
   total_max_doc: i32,

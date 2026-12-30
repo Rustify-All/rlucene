@@ -60,7 +60,8 @@ pub struct FieldExistsQuery {
   field: String,
 }
 impl FieldExistsQuery {
-  /// Create a query that will match that have a value for the given `field`.
+  /// Matches documents with a value for `field`, as indicated by norms, vectors
+  /// or doc values.
   pub fn new<T>(field: T) -> Self
   where
     T: Into<String>,
@@ -167,7 +168,7 @@ impl QueryBase for FieldExistsQuery {
       };
 
       if field_info.has_norms() {
-        // The field indexes norms.
+        // The norms check uses the document count across the entire reader.
         if reader.get_doc_count(&self.field)? != reader.max_doc()? {
           return Ok(None);
         }
@@ -327,7 +328,7 @@ where
       return Ok(None);
     };
     let disi_opt = if fi.has_norms() {
-      // the field indexes norms
+      // Prefer norms when available, even if the field also has doc values.
       reader.get_norm_values(field)?.map(DocIdSetIteratorEnum4::C)
     } else if fi.get_vector_dimension() != 0 {
       // Select the vector iterator for the field's encoding.
@@ -348,7 +349,8 @@ where
         )),
       }
     } else if *fi.get_doc_values_type() != DocValuesType::None {
-      // Use the doc values iterator corresponding to the field's type.
+      // Select the iterator by doc-values type. Outside TopScores the sorted
+      // numeric and sorted-set paths can use a plain cursor directly.
       match *fi.get_doc_values_type() {
         DocValuesType::Numeric => reader
           .get_numeric_doc_values(field)?
@@ -435,7 +437,7 @@ where
     }
 
     if fi.has_vector_values() {
-      // the field indexes vectors
+      // A vector count includes deleted documents, so use it only without deletions.
       if !reader.has_deletions()? {
         return query
           .get_vector_values_size(fi.as_ref(), reader)?
@@ -445,7 +447,8 @@ where
     }
 
     if *fi.get_doc_values_type() != DocValuesType::None {
-      // the field indexes doc values
+      // With no deletions, point or term statistics can supply the count for
+      // a field that also has doc values. Otherwise fall back to default_count.
       if !reader.has_deletions()? {
         // For a field that also indexes points, use their document count.
         if fi.get_point_dimension_count() > 0 {
@@ -480,8 +483,8 @@ where
   }
 }
 
-/// Returns a DocIdSetIterator from the given field or None if the field doesn't
-/// exist in the reader or if the reader has no doc values for the field.
+/// Opens the field’s doc-values iterator. Returns `None` if this reader lacks
+/// the field or its doc values, even when norms or vectors are available.
 pub fn get_doc_values_doc_id_set_iterator<LR>(
   field: &str,
   reader: &LR,

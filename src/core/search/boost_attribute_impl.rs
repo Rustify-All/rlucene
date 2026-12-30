@@ -20,7 +20,8 @@ use crate::core::util::attribute_impl::AttributeImpl;
 use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::Result;
-/// Implementation of [`BoostAttribute`].
+/// Stores the current term’s [`BoostAttribute`]. Construction and clearing set the boost
+/// to `1.0`. Cloning or copying preserves its current value.
 pub struct BoostAttributeImpl {
   boost: f32,
 }

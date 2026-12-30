@@ -34,13 +34,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::sync::Arc;
 
-/// A [`MatchesIterator`] that combines matches from a set of sub-iterators.
-///
-/// Matches are sorted by their start positions, and then by their end positions,
-/// so that prefixes sort first.
-///
-/// Matches may overlap, or be duplicated if they appear in more than one of the
-/// sub-iterators.
+/// Merges [`MatchesIterator`]s by start position and then end position, so a shorter
+/// prefix sorts first. When neither match has positions, compare start and end offsets
+/// instead. The stream retains overlapping matches and duplicates from different inputs.
 pub struct DisjunctionMatchesIterator<M> {
   queue: PriorityQueue<M, DisjunctionMatchesIteratorPQCmp>,
   started: bool,
@@ -180,8 +176,8 @@ where
     )
   }
 }
-// MatchesIterator over a set of terms that only loads the first matching term at construction,
-// waiting until the iterator is actually used before it loads all other matching terms.
+// Construction stops at the first term matching this document. The first next() call
+// loads the remaining matching terms and decides whether a heap is necessary.
 pub struct TermsEnumDisjunctionMatchesIterator<TE, BRI>
 where
   TE: TermsEnum,
@@ -228,7 +224,8 @@ where
       if self.te.seek_exact(&term.as_bytes_ref())? {
         let mut postings = self.te.postings_with_flags(reuse, OFFSETS as i32)?;
         if postings.advance(self.doc)? == self.doc {
-          // Only real disjunctions use the heap. Keep their postings stable as it reorders.
+          // Only a second matching term requires a heap. Box the iterators so their postings
+          // stay in place while the heap reorders the handles.
           if let Some(first) = first.take() {
             matches.push(Box::new(first));
           }

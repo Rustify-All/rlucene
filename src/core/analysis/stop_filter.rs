@@ -25,7 +25,8 @@ use std::sync::Arc;
 
 /// Removes stop words from a token stream.
 pub struct StopFilter {
-  // None is the immutable empty set used by StandardAnalyzer.
+  // StandardAnalyzer passes None for an empty stop set. Its predicate
+  // can accept the token without a set lookup.
   stop_words: Option<Arc<CharArraySet>>,
 }
 impl StopFilter {

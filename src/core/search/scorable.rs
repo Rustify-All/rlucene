@@ -27,20 +27,14 @@ pub trait Scorable: FixedScore {
   /// Returns an error if an I/O error occurs.
   fn score(&mut self) -> Result<f32>;
 
-  /// Returns the smoothing score of the current document matching the query.
+  /// Returns the smoothing contribution for `doc_id` when a clause or term is
+  /// absent. The default returns zero. A probabilistic scorer can supply a
+  /// nonzero background contribution so a missing term does not force a product
+  /// of probabilities to zero.
   ///
-  /// This score is used when the query/term does not appear in the document,
-  /// and behaves like an IDF (inverse document frequency). The smoothing
-  /// score is particularly important when the scorer returns a product of
-  /// probabilities, so that the document score does not go to zero when
-  /// one probability is zero. This can return `0` or a smoothing score.
-  ///
-  /// # Note
-  /// Smoothing scores are described in many papers, including:
-  /// - Metzler, D. and Croft, W. B., "Combining the Language Model and
-  ///   Inference Network Approaches to Retrieval," *Information Processing
-  ///   and Management Special Issue on Bayesian Networks and Information
-  ///   Retrieval*, 40(5), pp. 735-750.
+  /// For background see Metzler and Croft, “Combining the Language Model and
+  /// Inference Network Approaches to Retrieval,” *Information Processing and
+  /// Management* 40(5), pp. 735–750.
   fn smoothing_score(&mut self, _doc_id: i32) -> Result<f32> {
     Ok(0.0)
   }
@@ -57,16 +51,17 @@ pub trait Scorable: FixedScore {
     Ok(())
   }
 
-  /// Returns child sub-scorers positioned on the current document.
-  ///
-  /// Children borrow their existing scorers. This may advance child iterators
-  /// to resolve all matches before returning them.
+  /// Returns child scorers for the current document, or an empty vector by default.
+  /// Implementations can advance child iterators to resolve matches before returning
+  /// views borrowed from the parent.
   fn get_children(&mut self) -> Result<Vec<ChildScorable<Self::Child<'_>>>> {
     Ok(vec![])
   }
 
-  /// Implementations that also implement [`Scorer`](crate::core::search::scorer::Scorer) should delegate this method
-  /// to [`Scorer::default_cost`](crate::core::search::scorer::Scorer::default_cost) for consistent cost reporting.
+  /// Estimates iteration cost when available. The default returns an unsupported-
+  /// operation error. A [`Scorer`](crate::core::search::scorer::Scorer) can use its
+  /// [iterator cost](crate::core::search::doc_id_set_iterator::DocIdSetIterator::cost)
+  /// to keep the two estimates consistent.
   fn cost(&self) -> Result<i64> {
     Err(LuceneError::unsupported_operation(""))
   }

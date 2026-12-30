@@ -17,20 +17,16 @@
 use crate::core::index::query_timeout::QueryTimeout;
 use std::time::{Duration, Instant};
 
-/// A deadline-based implementation of [`QueryTimeout`].
-/// Query timeout used to stop rewriting queries that take too long.
+/// A [`QueryTimeout`] that requests a stop when a check observes an expired
+/// monotonic deadline.
 pub struct QueryTimeoutImpl {
-  /// The local variable to store the time beyond which, the processing should exit.
+  /// The deadline, or `None` when timeouts are disabled.
   timeout_at: Option<Instant>,
 }
 
 impl QueryTimeoutImpl {
-  /// Sets the time at which to time out by adding the given `time_allowed` to the current time.
-  ///
-  /// # Arguments
-  ///
-  /// * `time_allowed` — Number of milliseconds after which to time out.
-  ///   Use `i64::MAX` to effectively never time out.
+  /// Sets a deadline `time_allowed` milliseconds from now. Negative values and
+  /// `i64::MAX` disable the timeout. Zero sets the deadline to the current instant.
   pub fn new(mut time_allowed: i64) -> Self {
     if time_allowed < 0 {
       time_allowed = i64::MAX;
@@ -46,13 +42,12 @@ impl QueryTimeoutImpl {
     Self { timeout_at }
   }
 
-  /// Returns time at which to time out, in [`Instant`].
-  /// Can be compared directly with `Instant::now()`.
+  /// Returns the deadline for comparison with `Instant::now()`, or `None` if disabled.
   pub fn get_timeout_at(&self) -> Option<Instant> {
     self.timeout_at
   }
 
-  /// Reset the timeout value.
+  /// Clears the deadline so subsequent checks no longer request a stop.
   pub fn reset(&mut self) {
     self.timeout_at = None;
   }
@@ -70,8 +65,8 @@ impl std::fmt::Display for QueryTimeoutImpl {
 }
 
 impl QueryTimeout for QueryTimeoutImpl {
-  /// Return `true` if [`reset`](Self::reset) has not been called and
-  /// the elapsed time has exceeded the time allowed.
+  /// Returns `true` only when a deadline is set and the current instant is strictly
+  /// later than that deadline.
   fn should_exit(&self) -> bool {
     if let Some(timeout_at) = self.timeout_at {
       Instant::now() > timeout_at

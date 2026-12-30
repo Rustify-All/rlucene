@@ -50,7 +50,8 @@ use crate::core::util::error::lucene_error::Result;
 /// Automaton provider for [`RegExp`](crate::core::util::automation::reg_exp::RegExp)
 /// used by [`RegExp::to_automaton`](crate::core::util::automation::reg_exp::RegExp::to_automaton).
 pub trait AutomatonProvider {
-  /// Returns the automaton associated with the given name.
+  /// Looks up `name`. Returns `Ok(None)` for an unknown name and propagates
+  /// errors encountered while loading the automaton.
   fn get_automaton(&self, name: &str) -> Result<Option<Automaton>>;
 }
 #[derive(Default)]

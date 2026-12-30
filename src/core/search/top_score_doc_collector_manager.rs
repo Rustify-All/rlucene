@@ -24,15 +24,13 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Create a [`TopScoreDocCollectorManager`] which uses:
-/// - a shared hit counter to maintain the number of hits, and
-/// - a shared `MaxScoreAccumulator` to propagate the minimum score across segments.
+/// Creates top-score collectors for one search. Each collector has its own
+/// queue and hit count. A shared `MaxScoreAccumulator` propagates competitive
+/// scores when pruning is enabled. Reduction combines the counts and ranked
+/// hits. Create a new manager for each search.
 ///
-///
-/// # Notes
-/// A new collector manager should be created for each search due to its internal states.
-/// [`new`](Self::new) returns a first-page collector without per-document cursor checks.
-/// [`with_after`](Self::with_after) retains optional-cursor support.
+/// [`Self::new`] omits per-document cursor checks for the first page.
+/// [`Self::with_after`] supports an optional cursor.
 pub struct TopScoreDocCollectorManager<const CHECK_AFTER: bool = true> {
   num_hits: usize,
   after: Option<ScoreDoc>,
@@ -40,29 +38,15 @@ pub struct TopScoreDocCollectorManager<const CHECK_AFTER: bool = true> {
   min_score_acc: Option<Arc<MaxScoreAccumulator>>,
 }
 impl TopScoreDocCollectorManager {
-  /// Creates a new [`TopScoreDocCollectorManager`] given the number of hits to collect
-  /// and the number of hits to count accurately, with thread-safe internal states.
+  /// Collects up to `num_hits` hits following the optional `after` cursor. Each
+  /// collector starts with `num_hits` sentinel hits. Matching documents before
+  /// or at the cursor count toward the total but cannot enter the page.
   ///
-  ///
-  /// **NOTE:**
-  /// - If the total hit count of the top docs is less than or exactly `total_hits_threshold`
-  ///   then this value is accurate.
-  /// - On the other hand, if the [`TopDocs::total_hits`](TopDocs) value is greater than `total_hits_threshold`
-  ///   then its value is a lower bound of the hit count.
-  /// - A value of `i32::MAX` will make the hit count accurate, but will also likely make query
-  ///   processing slower.
-  ///
-  /// Each collector preallocates a queue of `num_hits` entries and fills
-  /// it with sentinel hits.
-  ///
-  /// # Parameters
-  /// - `num_hits`: the number of results to collect.
-  /// - `after`: the previous doc after which matching docs will be collected.
-  /// - `total_hits_threshold`: the number of docs to count accurately. If the query matches more
-  ///   than `total_hits_threshold` hits then its hit count will be a lower bound. On the other hand
-  ///   if the query matches less than or exactly `total_hits_threshold` hits then the hit count
-  ///   of the result will be accurate. `i32::MAX` may be used to make the hit count accurate,
-  ///   but this will also make query processing slower.
+  /// Both sizes must fit in `i32`. The manager raises `total_hits_threshold` to at
+  /// least `num_hits`. Each collector can start pruning after exceeding this count
+  /// or receiving a competitive threshold from another collector. Check the
+  /// returned hit-count relation to distinguish an exact count from a lower bound.
+  /// Use `i32::MAX as usize` to count exhaustively at a potential performance cost.
   pub fn with_after(
     num_hits: usize,
     after: Option<ScoreDoc>,
@@ -97,30 +81,10 @@ impl TopScoreDocCollectorManager {
       min_score_acc,
     })
   }
-  /// Creates a new [`TopScoreDocCollectorManager`] given the number of hits to collect
-  /// and the number of hits to count accurately, with thread-safe internal states.
-  ///
-  ///
-  /// **NOTE:**
-  /// - If the total hit count of the top docs is less than or exactly `total_hits_threshold`,
-  ///   then this value is accurate.
-  /// - If the [`TopDocs::total_hits`](TopDocs) value is greater than `total_hits_threshold`,
-  ///   then its value is a lower bound of the hit count.
-  /// - A value of `i32::MAX` will make the hit count accurate,
-  ///   but will also likely make query processing slower.
-  ///
-  /// Each collector preallocates a queue of `num_hits` entries and fills
-  /// it with sentinel hits.
-  ///
-  /// # Parameters
-  /// - `num_hits`: the number of results to collect.
-  /// - `total_hits_threshold`: the number of docs to count accurately.
-  ///   - If the query matches more than `total_hits_threshold` hits then its hit count
-  ///     will be a lower bound.
-  ///   - If the query matches less than or exactly `total_hits_threshold` hits then
-  ///     the hit count of the result will be accurate.
-  ///   - `i32::MAX` may be used to make the hit count accurate,
-  ///     but this will also make query processing slower.
+  /// Creates a first-page manager without a pagination cursor. Each collector
+  /// prefills a queue of `num_hits` entries. The size limits and hit-count rules
+  /// of [`Self::with_after`] apply, including the option to request exhaustive
+  /// counting with `i32::MAX as usize`.
   pub fn new(
     num_hits: usize,
     total_hits_threshold: usize,

@@ -89,7 +89,8 @@ fn test_multiple_writer_reader() -> Result<()> {
       writer.write_int(values.next_value(), &mut sliced_int_block_pool)?;
       values.end = writer.get_current_offset();
       if random.random_range(0..5) == 0 {
-        // Pick one and read the ints.
+        // Pick any saved sequence, including one other than the one just
+        // extended, and verify it from its own start to its saved end.
         assert_reader(
           &mut reader,
           &holders[random.random_range(0..holders.len())],

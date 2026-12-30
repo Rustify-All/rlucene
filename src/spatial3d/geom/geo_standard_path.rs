@@ -1293,7 +1293,7 @@ impl PathComponentRef<'_, BaseSegmentEndpoint> {
   }
 }
 
-// Forward the methods inherited unchanged by all four endpoint types.
+// Share the same distance calculations across all four endpoint types.
 macro_rules! endpoint_distances {
   () => {
     fn get_starting_distance<D: DistanceStyle>(&self, distance_style: &D) -> f64 {
@@ -1508,6 +1508,7 @@ impl fmt::Display for PathComponentRef<'_, BaseSegmentEndpoint> {
 #[derive(Debug)]
 struct CircleSegmentEndpoint {
   base: BaseSegmentEndpoint,
+  /// Bounds the circular cap around the endpoint.
   circle_plane: SidedPlane,
 }
 impl CircleSegmentEndpoint {
@@ -1689,6 +1690,7 @@ impl fmt::Display for PathComponentRef<'_, CircleSegmentEndpoint> {
 #[derive(Debug)]
 struct CutoffSingleCircleSegmentEndpoint {
   circle: CircleSegmentEndpoint,
+  /// Upper and lower corners shared with the adjoining segment.
   notable_points: [Arc<GeoPoint>; 2],
   cutoff_plane: SidedPlane,
 }
@@ -1854,10 +1856,13 @@ impl fmt::Display for PathComponentRef<'_, CutoffSingleCircleSegmentEndpoint> {
 #[derive(Debug)]
 struct CutoffDualCircleSegmentEndpoint {
   base: BaseSegmentEndpoint,
+  /// Circle through the previous segment corners and any outlying current corner.
   circle_plane1: SidedPlane,
+  /// Circle through the current segment corners and any outlying previous corner.
   circle_plane2: SidedPlane,
   // Share the two or three notable points with the adjoining segments.
   notable_points1: SmallVec<Arc<GeoPoint>, 3>,
+  /// Points on the second circle shared with the adjacent segments.
   notable_points2: SmallVec<Arc<GeoPoint>, 3>,
   boundary_plane1: SidedPlane,
   boundary_plane2: SidedPlane,
@@ -2189,16 +2194,21 @@ struct PathSegment {
   start_distance_cache: RwLock<HashMap<Identity, f64>>,
   /// Normalized plane through both endpoints and the planet's center.
   normalized_connecting_plane: Plane,
-  /// Two planes parallel to the center line delimit the sides.
+  /// Upper boundary parallel to the plane through the center line.
   upper_connecting_plane: SidedPlane,
+  /// Lower boundary parallel to the plane through the center line.
   lower_connecting_plane: SidedPlane,
-  /// Planes through the planet's center and the respective endpoints.
+  /// Plane through the planet's center and the start point, facing the end point.
   start_cutoff_plane: SidedPlane,
+  /// Plane through the planet's center and the end point, facing the start point.
   end_cutoff_plane: SidedPlane,
-  /// Right and left corners, shared with the endpoints' notable points.
+  /// Upper right corner where the upper boundary meets the end cutoff.
   urhc: Arc<GeoPoint>,
+  /// Lower right corner at the end cutoff.
   lrhc: Arc<GeoPoint>,
+  /// Upper left corner at the start cutoff.
   ulhc: Arc<GeoPoint>,
+  /// Lower left corner at the start cutoff.
   llhc: Arc<GeoPoint>,
 }
 
@@ -2329,10 +2339,12 @@ impl PathSegment {
 }
 
 impl PathComponentRef<'_, PathSegment> {
+  /// Borrows the starting vertex from the original path.
   fn start(&self) -> &GeoPoint {
     &self.points[self.start_index]
   }
 
+  /// Borrows the next vertex in path order as the end of this segment.
   fn end(&self) -> &GeoPoint {
     &self.points[self.start_index + 1]
   }

@@ -20,6 +20,7 @@ use crate::core::util::error::lucene_error::Result;
 
 /// Completes a prepared seek on its original cursor and target.
 pub trait IOBooleanSupplier<T: ?Sized, BS: ByteSource> {
+  /// Completes the seek and returns whether the target term was found.
   fn get(&self, cursor: &mut T, target: &BytesRef<BS>) -> Result<bool>;
 }
 

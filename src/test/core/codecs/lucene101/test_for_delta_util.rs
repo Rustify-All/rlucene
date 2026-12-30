@@ -47,7 +47,7 @@ fn test_encode_decode() -> Result<()> {
   let d = ByteBuffersDirectory::new();
   let end_pointer;
 
-  // encode
+  // Encode each block of deltas and record the end of the stream.
   {
     let mut out = d.create_output(
       "test.bin",
@@ -65,7 +65,7 @@ fn test_encode_decode() -> Result<()> {
     end_pointer = out.get_file_pointer()?;
   }
 
-  // decode
+  // Decode with base zero and compare each block against wrapping prefix sums.
   {
     let input = d.open_input("test.bin", &IOContext::read_once_io_context()?)?;
     let mut pdu = DEFAULT_VECTORIZATION_PROVIDER.new_posting_decoding_util(input);

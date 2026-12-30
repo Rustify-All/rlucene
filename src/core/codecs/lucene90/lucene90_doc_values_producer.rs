@@ -234,11 +234,8 @@ where
           "Format versions mismatch: meta={version}, data={version2} (resource={data_ref})"
         )));
       }
-      // NOTE: data file is too costly to verify checksum against all the
-      // bytes on open, but for now we at least verify proper
-      // structure of the checksum footer: which looks
-      // for FOOTER_MAGIC + algorithmID. This is cheap and can detect some
-      // forms of corruption such as file truncation.
+      // Validate the footer and retrieve the stored checksum on open.
+      // Reading every byte of .dvd is deferred to check_integrity.
       CodecUtil::retrieve_checksum(data_ref)?;
 
       let data = Arc::new(
@@ -453,7 +450,7 @@ where
 
     if min_length < max_length {
       addresses_offset = meta.read_long()? as usize;
-      // Old count of uncompressed addresses
+      // One initial zero plus an end address for each document with a value.
       let num_addresses = num_docs_with_field as i64 + 1;
       let block_shift = meta.read_vint()?;
       addresses_meta = Some(Box::new(load_meta(meta, num_addresses, block_shift)?));
@@ -779,8 +776,8 @@ where
   fn get_sorted(&self, entry: &SortedEntry) -> Result<BaseSortedDocValues<I>> {
     let ords_entry = &entry.ords_entry;
 
-    // Specialize a single packed block with more than one possible ordinal. A constant ordinal
-    // would need zero bits.
+    // Read ordinals directly when the entire stream has one positive
+    // bit width. Constant ordinals use the zero-bit numeric path.
     if ords_entry.block_shift < 0 && ords_entry.bits_per_value > 0 {
       if ords_entry.gcd != 1 || ords_entry.min_value != 0 || ords_entry.table.is_some() {
         return Err(LuceneError::illegal_state(
@@ -1042,8 +1039,8 @@ where
       let singleton = DocValues::singleton_sorted(self.get_sorted(single_value_entry)?)?;
       return Ok(Lucene90SortedSetDocValuesEnum::Single(singleton));
     }
-    // Specialize the common case for ordinals: single block of
-    // packed integers.
+    // Use a direct packed reader when the ordinal list has a single
+    // positive bit width and no table, scale or offset.
     let Some(ref ords_entry) = entry.ords_entry else {
       return Err(LuceneError::illegal_state("ords_entry is None"))?;
     };
@@ -1144,7 +1141,8 @@ where
   where
     Self: Sized,
   {
-    // Clone the metadata for the merge reader and give it a separate view of the data input.
+    // Share immutable field entries through Arc and clone the data
+    // input so the merge reader has its own cursor.
     Ok(Some(Lucene90DocValuesProducer::with_merging(
       self.entries.clone(),
       self.data.as_ref(),
@@ -1560,17 +1558,12 @@ where
   }
 }
 
-/// Reader for longs split into blocks of different bits per value.
-/// The longs are requested by index and must be accessed in monotonically
-/// increasing order.
-///
-/// Note: The order requirement could be removed as the jump tables allow for
-/// backwards iteration.
-///
-/// Note 2: The `rank_slice` is only used if an advance of more than one block
-/// is called. Its construction could be lazy.
+/// Reads numeric blocks with independent minima and bit widths. Sequential
+/// access reuses the current block or starts at its end. With a jump table,
+/// other block requests, including backward jumps, use the stored absolute
+/// offset. Without one the reader can only scan headers forward.
 struct VaryingBPVReader<R> {
-  // 2 slices to avoid cache thrashing when using rank
+  // Keep packed values and block offsets in separate random-access views.
   slice: R,
   rank_slice: Option<R>,
   values_offset: usize,
@@ -1762,8 +1755,8 @@ where
 
         let mut valid = true;
 
-        // check if current interval is competitive or we can jump to
-        // the next position
+        // Test the largest interval first. Its maximum document ID
+        // determines whether the lower levels need to be read.
         for level in (0..self.levels).rev() {
           let max_doc = self.input.read_int()?;
           self.max_doc_id[level] = max_doc;
@@ -1781,7 +1774,7 @@ where
         }
 
         if valid {
-          // adjust levels
+          // Retain earlier higher-level summaries that still cover the target.
           while self.levels < Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL
             && self.max_doc_id[self.levels] >= target
           {
@@ -3109,8 +3102,8 @@ where
       data.random_access_slice(entry.terms_index_offset, entry.terms_index_length)?;
 
     let term = BytesRef::with_capacity(entry.max_term_length as usize)?;
-    // add the max term length for the dictionary
-    // add 7 padding bytes can help decompression run faster.
+    // Reserve space for the uncompressed first term, the largest
+    // decoded tail and seven padding bytes for the LZ4 decoder.
     let buffer_size =
       (entry.max_block_length + entry.max_term_length + Self::LZ4_DECOMPRESSOR_PADDING) as usize;
 
@@ -3265,8 +3258,9 @@ where
     );
     // read the block only if term dict is not empty
     debug_assert!(self.entry.terms_dict_size > 0);
-    // reset ord and bytes to the ceiling block even if
-    // text is before the first term (block_hi == -1)
+    // Select the last block whose first term is at most the target.
+    // Before the first term, position at block zero but return -1 so
+    // seek_ceil can report a miss with the first term already loaded.
     let block = std::cmp::max(block_hi, 0);
     let block_address = self.block_addresses.get_mut(block as usize)?;
     self.ord = block << Lucene90DocValuesFormat::TERMS_DICT_BLOCK_LZ4_SHIFT;
@@ -3276,8 +3270,8 @@ where
     Ok(block_hi)
   }
   fn decompress_block(&mut self) -> Result<()> {
-    // The first term is kept uncompressed, so no need to decompress block
-    // if only look up the first term when doing seek block.
+    // The binary search probes only uncompressed first terms. Now
+    // read the selected first term and prepare its tail for iteration.
     self.term.length = self.bytes.read_vint()? as usize;
     self.term.bytes.access_mut(|bytes| {
       self.bytes.read_bytes(bytes, 0, self.term.length)?;
@@ -3293,8 +3287,8 @@ where
 
         self.block_buffer_offset = block_buffer_offset;
         self.block_buffer_length = block_buffer_len as usize;
-        // Decompress the remaining of current block, using the first
-        // term as a dictionary
+        // Copy the first term into the buffer as the LZ4 dictionary
+        // and decompress the remaining entries immediately after it.
         if self.block_input.bytes.is_empty() {
           self.block_input.bytes.resize(self.block_buffer_capacity, 0);
         }
@@ -3326,7 +3320,7 @@ where
           })?)?;
       }
 
-      // Reset buffer reader
+      // Start the suffix reader past the first term, which is already in self.term.
       self
         .block_input
         .reset_meta(self.block_buffer_offset, self.block_buffer_length);

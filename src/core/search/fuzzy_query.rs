@@ -49,24 +49,24 @@ use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
-/// Implements the fuzzy search query. The similarity measurement is based on the
-/// Damerau-Levenshtein (optimal string alignment) algorithm, though you can explicitly choose
-/// classic Levenshtein by passing `false` to the `transpositions` parameter.
+/// Searches for terms within a bounded edit distance. By default, swapping
+/// two adjacent characters counts as one edit (optimal string alignment).
+/// Disable `transpositions` to use classic Levenshtein distance.
 ///
-/// This query uses [`TopTermsBlendedFreqScoringRewrite`] as default. So terms will be collected and
-/// scored according to their edit distance. Only the top terms are used for building the
-/// [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery). It is not recommended to change the rewrite mode for fuzzy queries.
+/// The default [`TopTermsBlendedFreqScoringRewrite`] ranks candidates by their
+/// boost, blends term statistics and rewrites the selected terms as a
+/// [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery). Changing
+/// the rewrite method can change which candidates contribute and how they score.
 ///
-/// At most, this query will match terms up to
-/// [`LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE`](crate::core::util::automation::levenshtein_automata::LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE) edits. Higher distances (especially with
-/// transpositions enabled), are generally not useful and will match a significant amount of the term
-/// dictionary. If you really want this, consider using an n-gram indexing technique instead.
+/// An exact term gets boost 1. Other candidates get `1 - edits / shorter_length`,
+/// using the shorter term’s Unicode scalar count. With two edits, `"abcd"` versus
+/// `"ab"` gives zero and `"a"` versus `"abc"` gives a negative boost. Both can pass
+/// the edit-distance test. The default rewrite clamps negative boosts to zero
+/// when adding retained terms, so neither example contributes a positive score.
 ///
-/// NOTE: terms of length 1 or 2 will sometimes not match because of how the scaled distance between
-/// two terms is computed. For a term to match, the edit distance between the terms must be less than
-/// the minimum length term (either the input term, or the candidate term). For example, [`FuzzyQuery`]
-/// on term `"abcd"` with `max_edits = 2` will not match an indexed term `"ab"`, and [`FuzzyQuery`] on
-/// term `"a"` with `max_edits = 2` will not match an indexed term `"abc"`.
+/// [`LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE`](crate::core::util::automation::levenshtein_automata::LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE)
+/// limits the edit distance. Larger distances could match much of the dictionary,
+/// especially with transpositions enabled. Consider indexing n-grams for a broader search.
 #[derive(Clone)]
 pub struct FuzzyQuery {
   max_edits: i32,
@@ -107,8 +107,9 @@ impl FuzzyQuery {
     Self::with_max_edits_and_prefix(term, max_edits, Self::DEFAULT_PREFIX_LENGTH)
   }
 
-  /// Requires a common prefix of `prefix_length` characters. Uses
-  /// [`Self::DEFAULT_MAX_EXPANSIONS`] and [`Self::DEFAULT_TRANSPOSITIONS`].
+  /// Requires an exact prefix of up to `prefix_length` Unicode scalar values,
+  /// capped at the query term’s length. Uses [`Self::DEFAULT_MAX_EXPANSIONS`]
+  /// and [`Self::DEFAULT_TRANSPOSITIONS`].
   pub fn with_max_edits_and_prefix<TermInput>(
     term: TermInput,
     max_edits: i32,
@@ -149,20 +150,17 @@ impl FuzzyQuery {
       Self::default_rewrite_method(max_expansions),
     )
   }
-  /// Create a new [`FuzzyQuery`] that will match terms with an edit distance of at most `max_edits` to
-  /// `term`. If a `prefix_length` > 0 is specified, a common prefix of that length is also required.
+  /// Creates a fuzzy query for `term` with a caller-supplied `rewrite_method`.
   ///
-  /// # Parameters
-  ///
-  /// - `term`: the term to search for.
-  /// - `max_edits`: must be `>= 0` and `<=` [`LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE`](crate::core::util::automation::levenshtein_automata::LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE).
-  /// - `prefix_length`: length of common (non-fuzzy) prefix.
-  /// - `max_expansions`: the maximum number of terms to match. If this number is greater than
-  ///   [`index_searcher::get_max_clause_count`](crate::core::search::index_searcher::get_max_clause_count) when the query is rewritten, then the
-  ///   `max_clause_count` will be used instead.
-  /// - `transpositions`: `true` if transpositions should be treated as a primitive edit operation.
-  ///   If this is `false`, comparisons will implement the classic Levenshtein algorithm.
-  /// - `rewrite_method`: the rewrite method to use to build the final query.
+  /// - `max_edits` must be between zero and
+  ///   [`LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE`](crate::core::util::automation::levenshtein_automata::LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE), inclusive.
+  /// - `prefix_length` fixes that many initial Unicode scalar values, or the
+  ///   whole query term if it is shorter.
+  /// - `max_expansions` must be positive. The default rewrite uses it as the
+  ///   term limit, capped by [`get_max_clause_count`](crate::core::search::index_searcher::get_max_clause_count).
+  ///   A supplied rewrite method controls its own term selection.
+  /// - `transpositions` counts an adjacent swap as one edit when enabled.
+  ///   Disabling it selects classic Levenshtein distance.
   pub fn with_rewrite<R, TermInput>(
     term: TermInput,
     max_edits: i32,
@@ -202,8 +200,8 @@ impl FuzzyQuery {
   pub fn get_max_edits(&self) -> i32 {
     self.max_edits
   }
-  /// Returns the non-fuzzy prefix length.
-  /// This is the number of characters at the start of a term that must be identical (not fuzzy) to the query term if the query is to match that term.
+  /// Returns the requested exact prefix length. The automaton builder caps it
+  /// at the number of Unicode scalar values in the query term.
   pub fn get_prefix_length(&self) -> usize {
     self.prefix_length
   }
@@ -212,7 +210,7 @@ impl FuzzyQuery {
   pub fn get_transpositions(&self) -> bool {
     self.transpositions
   }
-  /// Returns the compiled automata used to match terms
+  /// Builds one automaton for this query’s maximum edit distance.
   pub fn get_automata(&self) -> Result<CompiledAutomaton> {
     let text = self.term.text()?;
     FuzzyAutomatonBuilder::from_term(
@@ -223,20 +221,10 @@ impl FuzzyQuery {
     )?
     .build_max_edit_automaton()
   }
-  /// Returns the [`CompiledAutomaton`] internally used by [`FuzzyQuery`] to match terms. This is a
-  /// very low-level method and may no longer exist in case the implementation of fuzzy-matching
-  /// changes in the future.
-  ///
-  /// # Parameters
-  ///
-  /// - `term`: the term to search for.
-  /// - `max_edits`: must be `>= 0` and `<=`
-  ///   [`LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE`](crate::core::util::automation::levenshtein_automata::LevenshteinAutomata::MAXIMUM_SUPPORTED_DISTANCE).
-  /// - `prefix_length`: length of common (non-fuzzy) prefix.
-  /// - `transpositions`: `true` if transpositions should be treated as a primitive edit operation.
-  ///   If this is `false`, comparisons will implement the classic Levenshtein algorithm.
-  ///
-  /// Returns a [`CompiledAutomaton`] that matches terms that satisfy input parameters.
+  /// Builds a single [`CompiledAutomaton`] for `term` and the supported distance
+  /// `max_edits`. Keep the first `prefix_length` Unicode scalar values fixed, up to
+  /// the entire term. Enable `transpositions` to count an adjacent swap as one edit
+  /// or disable it for classic Levenshtein distance. This low-level API may change.
   pub fn get_fuzzy_automaton<T>(
     term: T,
     max_edits: i32,
@@ -283,10 +271,11 @@ impl FuzzyQuery {
     rewrite_method.rewrite(searcher, &query)
   }
 
-  /// Converts a minimum similarity to a maximum edit distance. `term_len`
-  /// counts Unicode code points. Zero means an exact match. Values of at
-  /// least one specify the edit distance directly, capped at the maximum
-  /// supported by the automaton.
+  /// Converts a minimum similarity to a supported edit limit. Zero requires an exact
+  /// match. For a similarity strictly between zero and one, truncate the product
+  /// of `1 - minimum_similarity` and `term_len` in Unicode scalar values. Values of
+  /// at least one specify the edit count directly. Both paths cap the result at
+  /// the maximum supported distance.
   pub fn float_to_edits(minimum_similarity: f32, term_len: usize) -> i32 {
     if minimum_similarity >= 1.0 {
       CoreHelper::min_f32(

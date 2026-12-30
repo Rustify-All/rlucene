@@ -64,8 +64,9 @@ impl ByteBuffersDataInputBlock for Arc<Vec<u8>> {
   }
 }
 
-/// A [`DataInput`] over contiguous byte blocks that also supports [`RandomAccessInput`].
-/// and reading data from a list of [`Cursor<Vec<u8>>`](Cursor).
+/// A [`DataInput`] and [`RandomAccessInput`] over a logical sequence of bytes
+/// stored in one or more blocks. Sequential reads use a shared position within
+/// the input. Absolute reads leave that position unchanged.
 pub struct ByteBuffersDataInput<B> {
   pub(crate) blocks: InputBlocks<B>,
   block_mask: usize,
@@ -103,9 +104,10 @@ impl<B> Deref for InputBlocks<B> {
 }
 
 impl<B: ByteBuffersDataInputBlock> ByteBuffersDataInput<B> {
-  /// Reads `length` bytes from `blocks`, starting at the first cursor's position.
-  /// With multiple blocks, use a common power-of-two block size except for the
-  /// last block, which may have an arbitrary remaining length.
+  /// Exposes `length` bytes starting at the first cursor’s position. The caller
+  /// supplies the block layout. With multiple blocks, use one power-of-two size
+  /// for all but the last block, which can be shorter. Only the first cursor’s
+  /// position contributes to the starting offset.
   pub fn new<I>(blocks: I, length: usize) -> Result<Self>
   where
     I: IntoIterator<Item = Cursor<B>>,
@@ -120,7 +122,7 @@ impl<B: ByteBuffersDataInputBlock> ByteBuffersDataInput<B> {
 
   fn from_blocks(blocks: InputBlocks<B>, length: usize) -> Result<Self> {
     let (block_bits, block_mask) = if blocks.len() <= 1 {
-      // A single block needs neither a power-of-two length nor a page mask.
+      // A single block can have an arbitrary size. Preserve all offset bits.
       (32, !0)
     } else {
       // The first block sets the page size for all intermediate blocks.
@@ -128,8 +130,7 @@ impl<B: ByteBuffersDataInputBlock> ByteBuffersDataInput<B> {
       let block_bits = block_bytes.trailing_zeros() as usize;
       (block_bits, (1 << block_bits) - 1)
     };
-    // The initial "position" of this stream is shifted by the position of
-    // the first block.
+    // The internal position includes the first block’s initial offset.
     let offset = blocks
       .first()
       .map_or(0, |block| block.position())
@@ -468,7 +469,8 @@ where
     }
     let pos = self.pos;
     if len > (self.length + self.offset).saturating_sub(pos) {
-      // Failed borrowed reads retain the ordinary read's cursor progress.
+      // For a request past the logical end, advance to EOF just as a copying
+      // read would after consuming the available prefix.
       self.pos = self.length + self.offset;
       return Err(LuceneError::eof(format!("{}", self.pos)));
     }
@@ -529,8 +531,9 @@ where
     Ok(std::borrow::Cow::Borrowed(&self.scratch[..len]))
   }
 
-  /// Reads exactly `len` bytes into `b` starting at `offset`, which must leave
-  /// enough room for the entire request. Returns an EOF error for short input.
+  /// Copies `len` bytes into `b` starting at `offset`. The destination must have
+  /// room for the whole request. A read past the logical end copies the
+  /// available prefix and advances to EOF before returning an error.
   fn read_bytes(&mut self, b: &mut [u8], offset: usize, len: usize) -> Result<()> {
     let output = &mut b[offset..(offset + len)];
     if len == 1 {
@@ -817,8 +820,9 @@ where
   }
 }
 
-// Estimate the size of allocated blocks and scratch space. Borrowed slices
-// contribute their descriptors without charging for the underlying byte storage.
+// Estimate block and scratch storage. The borrowed-slice implementation
+// counts only descriptors and scratch space. The shared-owner variants count
+// the referenced vectors for each block.
 impl Accountable for ByteBuffersDataInput<Vec<u8>> {
   fn ram_bytes_used(&self) -> Result<i64> {
     let mut size = size_of_slice(&self.blocks).saturating_add(size_of_vec(&self.scratch));

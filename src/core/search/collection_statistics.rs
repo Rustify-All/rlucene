@@ -17,41 +17,22 @@
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{self, Display};
-/// Contains statistics for a collection (field).
+/// Scoring statistics for one field across the collection. Counts are positive `i64` values
+/// and can include deleted documents until a merge reclaims them. Convert to `f64` before
+/// computing fractional averages.
 ///
-/// This struct holds statistics across all documents for scoring purposes:
-///
-/// - `max_doc()`: number of documents.
-/// - `doc_count()`: number of documents that contain this field.
-/// - `sum_doc_freq()`: number of postings-list entries.
-/// - `sum_total_term_freq()`: number of tokens.
-///
-/// # Conditions
-///
-/// - All statistics are positive integers: never zero or negative.  
-/// - `doc_count` ≤ `max_doc`  
-/// - `doc_count` ≤ `sum_doc_freq` ≤ `sum_total_term_freq`  
-///
-/// Values may include statistics on deleted documents that have not yet been merged away.
-///
-/// Be careful when performing calculations on these values because they are represented as 64-bit
-/// integer values; you may need to cast to `f64` for your use.
-///
-/// # Arguments
-///
-/// - `field`: Field’s name. This value is never `None`.  
-/// - `max_doc`: Total number of documents in the range `[1 .. i64::MAX]`, regardless of whether they all contain values for this field.  
-///   This value is always positive. See [`IndexReader::max_doc`](crate::core::index::index_reader::IndexReader::max_doc).
-/// - `doc_count`: Total number of documents that have at least one term for this field, in the range `[1 .. max_doc()]`.
-///   This value is always positive and never exceeds `max_doc()`. See [`Terms::get_doc_count`](crate::core::index::terms::Terms::get_doc_count).
-/// - `sum_total_term_freq`: Total number of tokens for this field, in the range `[sum_doc_freq() .. i64::MAX]`.  
-///   This is the “word count” for this field across all documents—the sum of [`TermStatistics::get_total_term_freq`](crate::core::search::term_statistics::TermStatistics::get_total_term_freq) across all terms,
-///   and also the sum of each document’s field length. Always positive and at least `sum_doc_freq()`.  
-///   See [`Terms::get_sum_total_term_freq`](crate::core::index::terms::Terms::get_sum_total_term_freq).
-/// - `sum_doc_freq`: Total number of posting-list entries for this field, in the range `[doc_count() .. sum_total_term_freq()]`.
-///   This is the sum of term-document pairs—the sum of [`TermStatistics::get_doc_freq`](crate::core::search::term_statistics::TermStatistics::get_doc_freq) across all terms,
-///   and also the sum of each document’s unique term count. Always positive, at least `doc_count()`,  
-///   and never exceeds `sum_total_term_freq()`. See [`Terms::get_sum_doc_freq`](crate::core::index::terms::Terms::get_sum_doc_freq).
+/// - [`Self::get_field`] names the field.
+/// - [`Self::get_max_doc`] counts all document slots, including those without this field.
+///   See [`IndexReader::max_doc`](crate::core::index::index_reader::IndexReader::max_doc).
+/// - [`Self::get_doc_count`] counts documents with at least one indexed term in the field.
+///   See [`Terms::get_doc_count`](crate::core::index::terms::Terms::get_doc_count).
+/// - [`Self::get_sum_doc_freq`] counts term-document pairs. Summing each term’s
+///   [document frequency](crate::core::search::term_statistics::TermStatistics::get_doc_freq)
+///   is equivalent to summing distinct term counts per document.
+/// - [`Self::get_sum_total_term_freq`] sums the
+///   [total term frequencies](crate::core::search::term_statistics::TermStatistics::get_total_term_freq)
+///   for this field. With frequencies stored, this counts token occurrences. With document
+///   IDs alone, each term contributes once per matching document.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct CollectionStatistics {
   field: String,
@@ -62,7 +43,8 @@ pub struct CollectionStatistics {
 }
 
 impl CollectionStatistics {
-  /// Creates statistics instance for a collection (field).
+  /// Creates statistics for `field`. Returns an error unless `0 < doc_count <= max_doc`
+  /// and `doc_count <= sum_doc_freq <= sum_total_term_freq`.
   pub fn new<T>(
     field: T,
     max_doc: i64,

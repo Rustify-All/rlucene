@@ -114,11 +114,8 @@ impl TextField {
       has_stored_value,
     })
   }
-  /// Creates a new un-stored [`TextField`] with a [`TokenStreamEnum`](crate::core::analysis::token_stream::TokenStreamEnum) value.
-  ///
-  /// # Parameters
-  /// - `name`: Field name.
-  /// - `stream`: [`TokenStream`](crate::core::analysis::token_stream::TokenStream) value.
+  /// Indexes the supplied stream without storing a field value. The stream
+  /// must convert to `FieldTokenStreamEnum` and supplies the tokens directly.
   pub fn from_token_stream<T, V>(name: T, stream: V) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,

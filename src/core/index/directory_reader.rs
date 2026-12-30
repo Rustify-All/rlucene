@@ -50,92 +50,52 @@ pub trait DirectoryReader:
   type DirectoryReader: DirectoryReader;
   type Directory: Directory;
   // A reopened reader may still need the original directory after the original reader closes.
-  /// The index directory
+  /// Borrows the base that holds a shared handle to the index directory.
   fn directory(&self) -> &DirectoryReaderBase<Self::Directory>;
-  /// If this reader does not support reopen, return `None` so that client code behaves correctly.
-  /// This should be consistent with [`is_current`](Self::is_current),
-  /// which should always return `true` if reopen is not supported.
-  ///
-  /// # Returns
-  ///
-  /// - `Ok(None)` if there are no changes.
-  /// - `Ok(Some(new_reader))` if a new [`DirectoryReader`] instance should be created.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if a low-level I/O failure occurs.
+  /// Reopens this reader if its view has changed. Returns `Ok(Some(reader))` with
+  /// the new reader or `Ok(None)` if the current view can be reused. Readers that
+  /// cannot reopen should return `Ok(None)` and report [`Self::is_current`] as true.
+  /// I/O failures are propagated.
   fn do_open_if_changed(&self) -> Result<Option<Self::DirectoryReader>>;
-  /// If this reader does not support reopening from a specific [`IndexCommit`], return an
+  /// Reopens at the requested [`IndexCommit`], or checks for changes normally when
+  /// `commit` is `None`. Returns the new reader or `Ok(None)` when no replacement is
+  /// needed. Implementations that cannot open a specific commit should return an
   /// [`unsupported_operation`](crate::core::util::error::lucene_error::LuceneError::unsupported_operation)
-  /// error.
-  ///
-  /// # Returns
-  ///
-  /// - `Ok(None)` if there are no changes.
-  /// - `Ok(Some(new_reader))` if a new [`DirectoryReader`] instance should be created.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if a low-level I/O failure occurs.
+  /// error. I/O failures are propagated.
   fn do_open_if_changed_with_commit<IC>(
     &self,
     commit: Option<&IC>,
   ) -> Result<Option<Self::DirectoryReader>>
   where
     IC: IndexCommit<Directory = Arc<Self::Directory>>;
-  /// If this reader does not support reopen from an [`IndexWriter`],
-  /// this method should return an [`unsupported_operation`](crate::core::util::error::lucene_error::LuceneError::unsupported_operation) error.
-  ///
-  /// # Returns
-  ///
-  /// - `Ok(None)` if there are no changes.
-  /// - `Ok(Some(new_reader))` if a new [`DirectoryReader`] instance should be created.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if a low-level I/O failure occurs.
+  /// Requests a near-real-time view of `writer` with the given delete policy.
+  /// Returns a new reader or `Ok(None)` when no replacement is needed. Implementations
+  /// that cannot reopen from a writer should return an
+  /// [`unsupported_operation`](crate::core::util::error::lucene_error::LuceneError::unsupported_operation)
+  /// error. I/O failures are propagated.
   fn do_open_if_changed_with_deletes(
     &self,
     writer: &Arc<IndexWriter<Self::Directory>>,
     apply_deletes: bool,
   ) -> Result<Option<Self::DirectoryReader>>;
-  /// Version number when this [`IndexReader`](crate::core::index::index_reader::IndexReader) was opened.
-  ///
-  /// This method returns the version recorded in the commit that the reader opened.
-  /// The version number is advanced every time a change is made using an [`IndexWriter`].
+  /// Returns the segment metadata version captured when this reader opened.
+  /// A near-real-time view can include changes that have not been committed.
   fn get_version(&self) -> Result<i64>;
-  /// Check whether any new changes have occurred to the index since this reader was opened.
+  /// Checks whether this reader still reflects the current index. The standard reader
+  /// compares its version with the latest commit when opened from a directory or when
+  /// its writer has closed. With an open writer it also checks for pending documents,
+  /// buffered updates and doc values changes. A merge alone can make a reader stale.
   ///
-  /// If this reader was created by calling [`open`], then this method checks if any
-  /// further commits (see [`TwoPhaseCommit::commit`](crate::core::index::two_phase_commit::TwoPhaseCommit::commit)) have occurred in the directory.
-  ///
-  /// If instead this reader is a near real-time reader (ie, obtained by a call to
-  /// [`open_from_writer`], or by calling [`open_if_changed`] on a near real-time reader), then this method checks
-  /// if either a new commit has occurred, or any new uncommitted changes have taken place via the
-  /// writer. Note that even if the writer has only performed merging, this method will still return
-  /// false.
-  ///
-  /// In any event, if this returns false, you should call [`open_if_changed`]
-  /// to get a new reader that sees the changes.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level I/O error.
+  /// Use [`open_if_changed`] to request a new view. Reading the latest commit may
+  /// fail if its files are unreadable.
   fn is_current(&self) -> Result<bool>;
   type IndexCommit: IndexCommit;
-  /// Expert: return the IndexCommit that this reader has opened.
+  /// Returns the [`IndexCommit`] associated with this reader's segment metadata.
   fn get_index_commit(&self) -> Result<Self::IndexCommit>;
 }
 
-/// Returns an [`IndexReader`](crate::core::index::index_reader::IndexReader) reading the index in the given [`Directory`].
-///
-/// # Parameters
-///
-/// * `directory` – the index directory.
-///
-/// # Errors
-///
-/// Returns an error if there is a low-level I/O error.
+/// Opens the latest committed index in `directory`. Propagates failures to locate
+/// or read the commit or its segments.
 pub fn open<D>(directory: Arc<D>) -> Result<StandardDirectoryReader<D>>
 where
   D: Directory + 'static,
@@ -143,21 +103,11 @@ where
   StandardDirectoryReader::open::<DummyIndexCommit<D>>(directory, None, None)
 }
 
-/// Returns an [`IndexReader`](crate::core::index::index_reader::IndexReader) for the index in the given [`Directory`].
-///
-/// # Parameters
-///
-/// * `directory` – the index directory.
-/// * `leaf_sorter` – a comparator for sorting leaf readers.
-///   Providing `leaf_sorter` is useful for indices expected to run many queries with particular sort
-///   criteria (e.g., for time-based indices this is usually a descending sort on timestamp).
-///   In this case, `leaf_sorter` should sort leaves according to this sort criteria.
-///   Providing `leaf_sorter` allows speeding up this particular type of sort queries by early
-///   termination while iterating through segments and their documents.
-///
-/// # Errors
-///
-/// Returns an error if there is a low-level I/O error.
+/// Opens the latest commit with an optional comparator for ordering leaves. The
+/// comparator determines the order in which document ID ranges are assigned to
+/// segments. For frequently used sorts such as descending timestamp, visiting the
+/// most promising leaves first can help collectors terminate early. Opening can
+/// fail on I/O or comparison errors.
 pub fn open_with_sorter<D>(
   directory: Arc<D>,
   leaf_sorter: Option<LeafSorter<D>>,
@@ -167,20 +117,9 @@ where
 {
   StandardDirectoryReader::open::<DummyIndexCommit<D>>(directory, None, leaf_sorter)
 }
-/// Opens a near real-time [`IndexReader`](crate::core::index::index_reader::IndexReader) from the given [`IndexWriter`].
-///
-/// # Arguments
-///
-/// * `writer` - The [`IndexWriter`] to open from.
-///
-/// # Returns
-///
-/// The newly created [`IndexReader`](crate::core::index::index_reader::IndexReader).
-///
-/// # Errors
-///
-/// * [`CorruptIndex`](crate::core::util::error::lucene_error::LuceneError::corrupt_index) – If the index is corrupt.
-/// * [`Io`](crate::core::util::error::lucene_error::LuceneError::io) – If a low-level I/O error occurs.
+/// Opens a near-real-time reader on `writer`, applying buffered deletes without
+/// requiring them all to be written to disk. Propagates errors such as index
+/// corruption or I/O failures. See [`open_with_writer_deletes`] for other policies.
 pub fn open_from_writer<D>(writer: &Arc<IndexWriter<D>>) -> Result<StandardDirectoryReader<D>>
 where
   D: Directory + 'static,
@@ -188,27 +127,15 @@ where
   open_with_writer_deletes(writer, true, false)
 }
 
-/// Expert: Opens a near real-time [`IndexReader`](crate::core::index::index_reader::IndexReader) from the given [`IndexWriter`],
-/// controlling whether past deletions should be applied.
+/// Opens a near-real-time view of [`IndexWriter`] with explicit delete handling.
 ///
-/// # Arguments
+/// Set `apply_all_deletes` to apply all buffered deletes before returning the reader.
+/// Leaving it false can save work when the application tolerates seeing documents
+/// whose deletes are still pending. Set `write_all_deletes` to write deletions to
+/// index files instead of carrying them in memory. Writing all deletes requires
+/// `apply_all_deletes` to be true, otherwise the writer returns an argument error.
 ///
-/// * `writer` - The [`IndexWriter`] to open from.
-/// * `apply_all_deletes` - If `true`, all buffered deletes will be applied (made visible)
-///   in the returned reader.
-///   If `false`, the deletes remain buffered in the [`IndexWriter`] and will be applied later.
-///   Applying deletes can be costly, so if your application can tolerate deleted documents
-///   being returned, you may gain some performance by passing `false`.
-/// * `write_all_deletes` - If `true`, new deletes will be written down to index files instead of
-///   being carried over directly in heap from writer to reader.
-///
-/// # See also
-///
-/// [`open`](open_from_writer)
-///
-/// # Lucene
-///
-/// This API is marked as **experimental** in Lucene.
+/// This API is experimental. See [`open_from_writer`] for the default policy.
 pub fn open_with_writer_deletes<D>(
   writer: &Arc<IndexWriter<D>>,
   apply_all_deletes: bool,
@@ -220,15 +147,7 @@ where
   writer.get_reader(apply_all_deletes, write_all_deletes)
 }
 
-/// Expert: returns an [`IndexReader`](crate::core::index::index_reader::IndexReader) reading the index in the given [`IndexCommit`].
-///
-/// # Parameters
-///
-/// * `commit` – the commit point to open.
-///
-/// # Errors
-///
-/// Returns an error if there is a low-level I/O error.
+/// Opens the specified [`IndexCommit`] in its own directory. I/O failures are propagated.
 pub fn open_from_commit<D, IC>(commit: &IC) -> Result<StandardDirectoryReader<D>>
 where
   D: Directory + 'static,
@@ -237,29 +156,17 @@ where
   StandardDirectoryReader::open(commit.get_directory(), Some(commit), None)
 }
 
-/// Expert: returns an [`IndexReader`](crate::core::index::index_reader::IndexReader) reading the index on the given [`IndexCommit`].
+/// Opens `commit` using the requested minimum major version for index creation.
+/// The minimum must be between zero and the current major version, inclusive.
+/// A lower minimum can admit indexes older than the preceding major release,
+/// but the commit format must still be readable and every codec must be available.
+/// This reader accepts segments file format versions `VERSION_74` through
+/// `VERSION_CURRENT`. Semantic compatibility with older indexes is best effort.
 ///
-/// This method allows opening indices that were created with a Lucene version older than N-1,
-/// provided that this build can resolve every codec used by the index and the segment file
-/// format used was created with Lucene 7 or newer.
-/// Users of this API must be aware that Lucene does not guarantee semantic compatibility for
-/// indices created with versions older than N-1. All backwards compatibility aside from the file
-/// format is optional and applied on a best-effort basis.
-///
-/// # Parameters
-///
-/// * `commit` – the commit point to open
-/// * `min_supported_major_version` – the minimum supported major index version
-/// * `leaf_sorter` – a comparator for sorting leaf readers.
-///   Providing `leaf_sorter` is useful for indices expected to run many queries with particular sort
-///   criteria (e.g., for time-based indices, this is usually a descending sort on timestamp).
-///   In this case, `leaf_sorter` should sort leaves according to this sort criteria.
-///   Providing `leaf_sorter` allows speeding up this type of sort queries by early termination
-///   while iterating through segments and their documents.
-///
-/// # Errors
-///
-/// Returns an error if there is a low-level I/O error.
+/// The optional `leaf_sorter` orders the leaf readers as in [`open_with_sorter`].
+/// For example, ordering leaves by descending timestamp may enable earlier
+/// termination for queries sorted that way. Version, format and I/O errors are
+/// propagated.
 pub fn open_with_version<D, IC>(
   commit: &IC,
   min_supported_major_version: i32,
@@ -277,24 +184,12 @@ where
   )
 }
 
-/// If the index has changed since the provided reader was opened, open and return a new reader;
-/// otherwise, return `None`. The new reader, if any, will be the same type of reader as the
-/// previous one, i.e. an NRT reader will open a new NRT reader.
+/// Returns a new reader when the index view has changed, or `Ok(None)` if the current
+/// view can be reused. The new reader can share unchanged leaves and other resources
+/// with `old_reader`. A near-real-time reader checks its writer for a new view.
 ///
-/// This method is typically far less costly than opening a fully new [`DirectoryReader`] as it
-/// shares resources, for example sub-readers, with the provided reader when possible.
-///
-/// The provided reader is not closed; callers are responsible for closing it. If a new reader is
-/// returned, callers must eventually close it too.
-///
-/// # Returns
-///
-/// `None` if there are no changes; otherwise, a new reader instance which must eventually be
-/// closed.
-///
-/// # Errors
-///
-/// Returns an error if the index is corrupt or if there is a low-level I/O error.
+/// This call leaves `old_reader` open. The caller must eventually close both the
+/// original and any returned reader. Corruption and I/O failures are propagated.
 pub fn open_if_changed<DR>(old_reader: &DR) -> Result<Option<DR::DirectoryReader>>
 where
   DR: DirectoryReader,
@@ -302,12 +197,9 @@ where
   old_reader.do_open_if_changed()
 }
 
-/// If the [`IndexCommit`] differs from what the provided reader is searching, open and return a new
-/// reader; otherwise, return `None`.
-///
-/// # Errors
-///
-/// Returns an error if there is a low-level I/O error.
+/// Requests a view at `commit`, or a normal refresh when `commit` is `None`. A standard
+/// reader opened on the same commit can return `Ok(None)`. A writer-backed reader
+/// opens an explicit commit as a separate view. Directory and I/O errors propagate.
 pub fn open_if_changed_with_commit<DR, IC>(
   old_reader: &DR,
   commit: Option<&IC>,
@@ -319,32 +211,16 @@ where
   old_reader.do_open_if_changed_with_commit(commit)
 }
 
-/// Expert: If there are committed or uncommitted changes in the [`IndexWriter`] versus what the
-/// provided reader is searching, open and return a new reader searching both committed and
-/// uncommitted changes from the writer; otherwise, return `None`.
+/// Requests a near-real-time view of [`IndexWriter`], including uncommitted changes
+/// and applying buffered deletes. Returns `Ok(None)` when the old view can be reused.
+/// There is no need to commit or close the writer first.
 ///
-/// This provides near real-time searching: changes made during an [`IndexWriter`] session can be
-/// quickly made available for searching without closing the writer or calling commit.
+/// Opening a writer view enables reader pooling for operations such as merges and
+/// deletes. This can consume additional memory, file descriptors and CPU time.
+/// Existing readers remain usable after the writer closes, but reopening through
+/// that writer can fail with an already-closed error. I/O failures propagate.
 ///
-/// The first time this method is called, this writer instance will make every effort to pool the
-/// readers it opens for merges, applying deletes, and related work. This means additional resources
-/// such as RAM, file descriptors, and CPU time may be consumed.
-///
-/// Once the writer is closed, outstanding readers may continue to be used. However, attempting to
-/// reopen any of those readers will hit an already-closed error.
-///
-/// # Returns
-///
-/// A reader that covers the entire index plus all changes made so far by this writer, or `None` if
-/// there are no new changes.
-///
-/// # Errors
-///
-/// Returns an error if there is a low-level I/O error.
-///
-/// # Lucene
-///
-/// This API is marked as experimental in Lucene.
+/// This API is experimental.
 pub fn open_if_changed_with_writer<DR>(
   old_reader: &DR,
   writer: &Arc<IndexWriter<DR::Directory>>,
@@ -355,24 +231,16 @@ where
   open_if_changed_with_writer_deletes(old_reader, writer, true)
 }
 
-/// Expert: Opens a new reader, if there are any changes, controlling whether past deletions should
-/// be applied.
+/// Requests a near-real-time view with the given delete policy. Applying all deletes
+/// can be costly. Passing `false` allows some deleted documents to remain visible
+/// until their buffered deletes are applied.
 ///
-/// # Arguments
+/// A standard reader can return `Ok(None)` for the same writer and delete policy.
+/// Changing either requests a new view, even if the index version has not changed.
+/// The reader keeps its write-all-deletes setting, which requires `apply_all_deletes`
+/// to be true when enabled. Writer and I/O errors are propagated.
 ///
-/// * `writer` - The [`IndexWriter`] to open from.
-/// * `apply_all_deletes` - If `true`, all buffered deletes will be applied and made visible in the
-///   returned reader. If `false`, deletes are not applied but remain buffered in the writer so that
-///   they will be applied in the future. Applying deletes can be costly, so applications that can
-///   tolerate deleted documents being returned may gain performance by passing `false`.
-///
-/// # Errors
-///
-/// Returns an error if there is a low-level I/O error.
-///
-/// # Lucene
-///
-/// This API is marked as experimental in Lucene.
+/// This API is experimental.
 pub fn open_if_changed_with_writer_deletes<DR>(
   old_reader: &DR,
   writer: &Arc<IndexWriter<DR::Directory>>,
@@ -384,16 +252,13 @@ where
   old_reader.do_open_if_changed_with_deletes(writer, apply_all_deletes)
 }
 
-/// Returns all commit points that exist in the [`Directory`]. Normally, because the default is
-/// [`KeepOnlyLastCommitDeletionPolicy`](crate::core::index::keep_only_last_commit_deletion_policy::KeepOnlyLastCommitDeletionPolicy), there would be only one commit point. But if you're using a
-/// custom [`IndexDeletionPolicy`](crate::core::index::index_deletion_policy::IndexDeletionPolicy) then there could be many commits. Once you have a given commit, you
-/// can open a reader on it by calling [`directory_reader::open`](crate::core::index::directory_reader::open). There must be at least one commit in
-/// the [`Directory`], else this method returns [`IndexNotFound`](crate::core::util::error::IndexNotFound). Note that if a commit is in progress
-/// while this method is running, that commit may or may not be returned.
+/// Lists commit points from oldest to newest. The default
+/// [`KeepOnlyLastCommitDeletionPolicy`](crate::core::index::keep_only_last_commit_deletion_policy::KeepOnlyLastCommitDeletionPolicy)
+/// normally leaves one commit. A custom [`IndexDeletionPolicy`](crate::core::index::index_deletion_policy::IndexDeletionPolicy)
+/// can retain more. Use [`open_from_commit`] to open a particular result.
 ///
-/// # Returns
-///
-/// A sorted list of [`IndexCommit`]s, from oldest to latest.
+/// At least one commit is required or the reader reports an index-not-found error.
+/// A concurrent commit may or may not appear in the returned list.
 pub fn list_commits<D>(dir: Arc<D>) -> Result<Vec<ReaderCommit<D>>>
 where
   D: Directory,
@@ -443,33 +308,18 @@ where
 
   Ok(commits)
 }
-/// Returns `true` if an index likely exists at the specified directory. Note that if a
-/// corrupt index exists, or if an index in the process of committing
-///
-/// # Parameters
-///
-/// - `directory`: the directory to check for an index
-///
-/// # Returns
-///
-/// `true` if an index exists; `false` otherwise
+/// Returns `Ok(true)` if the directory listing contains a name beginning with
+/// `segments_`. This conservative test does not open or validate the commit.
+/// An incomplete or corrupt index can therefore give a positive result. Returns
+/// `Ok(false)` if there is no matching name and propagates directory listing errors.
 pub fn index_exists<D>(directory: &D) -> Result<bool>
 where
   D: Directory,
 {
-  // LUCENE-2812, LUCENE-2727, LUCENE-4738: this logic will
-  // return true in cases that should arguably be false,
-  // such as only `IndexWriter::prepare_commit` having been called, or a
-  // corrupt first commit, but it's too deadly to make
-  // this logic "smarter" and risk accidentally returning
-  // false due to various cases like file description
-  // exhaustion, access denied, etc., because in that
-  // case IndexWriter may delete the entire index.  It's
-  // safer to err towards "index exists" than try to be
-  // smart about detecting not-yet-fully-committed or
-  // corrupt indices.  This means that IndexWriter will
-  // return an error on such indices and the app must
-  // resolve the situation manually:
+  // Err on the side of preserving a possible index (LUCENE-2812, LUCENE-2727,
+  // LUCENE-4738). Probing readability could mistake an access failure or exhausted
+  // file descriptors for an absent index, putting existing data at risk when a
+  // writer opens it. Leave validation of matching files to the reader or writer.
   let files = directory.list_all()?; // returns Vec<String>
 
   for file in files {

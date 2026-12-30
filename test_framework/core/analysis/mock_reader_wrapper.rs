@@ -22,8 +22,9 @@ use std::io;
 
 const EVIL_EXCEPTION: &str = "fake exception now!";
 
-/// Wraps a string reader to inject failures at a fixed or randomly chosen
-/// position and to supply shorter reads than the consumer requested.
+/// Wraps a string reader and randomizes the size of each nonempty read
+/// up to the requested length. The caller can also choose a failure point,
+/// for example by drawing a random position before constructing the stream.
 #[derive(Clone, Debug)]
 pub struct MockReaderWrapper {
   input: StringReader,
@@ -42,7 +43,9 @@ impl MockReaderWrapper {
     }
   }
 
-  /// Injects a failure after reading this many Unicode scalars.
+  /// Limits successful reads to `char_upto` Unicode scalars in total. The
+  /// next read fails, even if it would otherwise report end of input. Set
+  /// the limit before reading and within the length of the source.
   pub(crate) fn throw_exc_after_char(&mut self, char_upto: usize) {
     // Configure the failure only during initialization, before the first read.
     assert_eq!(self.read_so_far, 0);

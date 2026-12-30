@@ -28,10 +28,13 @@ use crate::core::util::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use std::hash::{Hash, Hasher};
 
-/// This is a [`PhraseQuery`] which is optimized for n-gram phrase query. For example, when you
-/// query "ABCD" on a 2-gram field, you may want to use NGramPhraseQuery rather than
-/// [`PhraseQuery`], because NGramPhraseQuery will [`Query::rewrite`] the query to
-/// "AB/0 CD/2", while [`PhraseQuery`] will query "AB/0 BC/1 CD/2" (where term/position).
+/// Optimizes an exact [`PhraseQuery`] on overlapping n-grams. For `n >= 2` and
+/// at least three terms at consecutive positions, keep every nth term starting
+/// with the first and always keep the last. Rebase positions at zero.
+///
+/// For example, the bigrams of `"ABCD"` give `AB/0 BC/1 CD/2`. Rewriting keeps
+/// `AB/0 CD/2` because their positions imply the intervening bigram. For other
+/// inputs the wrapper defers to the original phrase and its rewrite.
 #[derive(Debug, Clone)]
 pub struct NGramPhraseQuery {
   id: Identity,
@@ -126,8 +129,8 @@ impl QueryBase for NGramPhraseQuery {
     let terms = self.phrase_query.get_terms();
     let positions = self.phrase_query.get_positions();
 
-    // Skipping intermediate terms requires overlapping n-grams and at least one intermediate
-    // position.
+    // Omitting overlapping n-grams is valid here only for a gapless exact
+    // phrase with an intermediate term to remove.
     let is_optimizable = self.phrase_query.get_slop() == 0
       && self.n >= 2
       && terms.len() >= 3

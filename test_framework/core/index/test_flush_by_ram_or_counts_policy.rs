@@ -25,6 +25,9 @@ use parking_lot::MutexGuard;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
+/// Checks the RAM and document-count flush policy against a snapshot
+/// of the per-thread writers. Record the peak usage observed when the
+/// policy leaves every additional writer unmarked.
 #[allow(dead_code)]
 pub struct MockDefaultFlushPolicy {
   pub peak_bytes_without_flush: AtomicI64,
@@ -72,6 +75,9 @@ impl FlushPolicy for MockDefaultFlushPolicy {
 
     let flush_current = dwpt.is_flush_pending();
     let active_bytes = control.active_bytes(Some(inner));
+    // Predict the selection before the policy changes the pending flags.
+    // The document limit applies to this writer. The RAM limit applies
+    // across writers and selects the largest one still eligible.
     let to_flush = if flush_current {
       find_dwpt(&pending, &dwpt.state.id)
     } else if self.base.flush_on_doc_count(config)
@@ -118,6 +124,8 @@ impl FlushPolicy for MockDefaultFlushPolicy {
         .fetch_max(dwpt.get_num_docs_in_ram() as i64, Ordering::SeqCst);
     }
 
+    // After removing the chosen writer from the snapshot, no other
+    // previously eligible writer should have become pending.
     for per_thread in not_pending {
       assert!(!per_thread.state.is_flush_pending());
     }

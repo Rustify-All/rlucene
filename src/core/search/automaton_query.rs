@@ -47,7 +47,7 @@ use std::hash::{Hash, Hasher};
 pub struct AutomatonQuery {
   /// The compiled automaton used to match indexed terms.
   pub(crate) compiled: CompiledAutomaton,
-  /// Supplies the field and may also describe the pattern for display.
+  /// Supplies the field. The stored term text does not control which terms match.
   pub(crate) term: Term,
   /// Whether the input automaton already consumes bytes.
   #[allow(dead_code)]
@@ -62,11 +62,9 @@ impl AutomatonQuery {
     &self.rewrite_method
   }
 
-  /// Create a new [`AutomatonQuery`] from an [`Automaton`].
-  ///
-  /// - `term`: [`Term`] containing field and possibly some pattern structure. The term text is
-  ///   ignored.
-  /// - `automaton`: [`Automaton`] to run, terms that are accepted are considered a match.
+  /// Creates a query from a Unicode automaton with the default blended constant-score
+  /// rewrite. The supplied term selects the field. The automaton determines which indexed
+  /// terms match.
   pub fn from_automaton<TermInput>(term: TermInput, automaton: Automaton) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -75,13 +73,9 @@ impl AutomatonQuery {
     Self::from_automaton_with_binary(term, automaton, false)
   }
 
-  /// Create a new [`AutomatonQuery`] from an [`Automaton`].
-  ///
-  /// - `term`: [`Term`] containing field and possibly some pattern structure. The term text is
-  ///   ignored.
-  /// - `automaton`: [`Automaton`] to run, terms that are accepted are considered a match.
-  /// - `is_binary`: if `true`, this automaton is already binary and will not go through the
-  ///   UTF32ToUTF8 conversion.
+  /// Creates a query with the default blended constant-score rewrite. Set `is_binary` for
+  /// an automaton whose transitions already consume bytes. Otherwise compilation interprets
+  /// transitions as Unicode code points and converts them for UTF-8 matching.
   pub fn from_automaton_with_binary<TermInput>(
     term: TermInput,
     automaton: Automaton,
@@ -93,13 +87,9 @@ impl AutomatonQuery {
     let term = term.into();
     Self::new(term, automaton, is_binary, ConstantScoreBlendedRewrite)
   }
-  /// Create a new [`AutomatonQuery`] from an [`Automaton`].
-  ///
-  /// - `term`: [`Term`] containing field and possibly some pattern structure. The term text is
-  ///   ignored.
-  /// - `automaton`: [`Automaton`] to run, terms that are accepted are considered a match.
-  /// - `is_binary`: unused.
-  /// - `rewrite_method`: the rewrite method to use to build the final query from the automaton.
+  /// Compiles `automaton` for the field named by `term` and uses `rewrite_method` to build
+  /// the executable query. The term text does not restrict matches. Set `is_binary` to
+  /// interpret transitions as bytes and skip Unicode-to-UTF-8 conversion.
   pub fn new<T, TermInput>(
     term: TermInput,
     automaton: Automaton,

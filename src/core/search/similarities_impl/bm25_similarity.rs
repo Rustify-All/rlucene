@@ -89,7 +89,8 @@ impl BM25Similarity {
   pub fn new() -> Result<Self> {
     Ok(Self::default())
   }
-  /// Implemented as `log(1 + (doc_count - doc_freq + 0.5)/(doc_freq + 0.5))`.
+  /// Computes `ln(1 + (doc_count - doc_freq + 0.5) / (doc_freq + 0.5))` in `f64`
+  /// and rounds the result to `f32`.
   pub fn idf(&self, doc_freq: i64, doc_count: i64) -> f32 {
     let numerator = (doc_count - doc_freq) as f64 + 0.5;
     let denominator = doc_freq as f64 + 0.5;
@@ -101,19 +102,10 @@ impl BM25Similarity {
     (collection_stats.get_sum_total_term_freq() as f64 / collection_stats.get_doc_count() as f64)
       as f32
   }
-  /// Computes a score factor for a simple term and returns an explanation for that score factor.
-  ///
-  /// The default implementation uses:
-  ///
-  /// ```text
-  /// idf(doc_freq, doc_count);
-  /// ```
-  ///
-  /// Note that [`CollectionStatistics::get_doc_count`] is used instead of
-  /// `IndexReader::num_docs()` because also [`TermStatistics::get_doc_freq`] is used,
-  /// and when the latter is inaccurate, so is [`CollectionStatistics::get_doc_count`],
-  /// and in the same direction. In addition, [`CollectionStatistics::get_doc_count`]
-  /// does not skew when fields are sparse.
+  /// Explains one term’s IDF using [`TermStatistics::get_doc_freq`] and
+  /// [`CollectionStatistics::get_doc_count`]. Both statistics refer to the
+  /// same field and can include deleted documents. Using the field’s document
+  /// count also avoids inflating IDF for sparse fields.
   pub fn idf_explain(
     &self,
     collection_stats: &CollectionStatistics,
@@ -195,14 +187,17 @@ impl Similarity for BM25Similarity {
     }
 
     let mut scorer = BM25Scorer::new(boost, self.k1, self.b, idf, avgdl, cache)?;
-    // Each occurrence beyond the first bounds one document with repeat occurrences.
+    // Each document with a repeated term accounts for at least one occurrence
+    // beyond its first. Try caching scores for frequency one when these extras
+    // number at most doc_freq / 64.
     let cache_frequency_one = match term_stats {
       [term] => {
         let docs = term.get_doc_freq();
         let extra_occurrences = term.get_total_term_freq() - docs;
         extra_occurrences <= docs / 64
       },
-      // Term statistics alone cannot estimate how often a phrase matches exactly once.
+      // Individual term counts do not tell us how often a phrase occurs
+      // exactly once. Try the table and keep it only if every score is finite.
       _ => true,
     };
     if cache_frequency_one {
@@ -229,27 +224,28 @@ pub static LENGTH_TABLE: LazyLock<[f32; 256]> = LazyLock::new(|| {
   table
 });
 
-/// Collection statistics for the BM25 model.
+/// Combines the query boost and IDF with field-length normalization tables.
+/// The low byte of the encoded norm selects a table entry.
 pub struct BM25Scorer {
-  /// query boost
+  /// Query boost.
   boost: f32,
 
-  /// k1 value for scale factor
+  /// Term-frequency saturation parameter.
   k1: f32,
 
-  /// b value for length normalization impact
+  /// Strength of field-length normalization.
   b: f32,
 
-  /// BM25's idf
+  /// IDF and the statistics used to compute it.
   idf: Explanation,
 
-  /// The average document length
+  /// Average length among documents containing the field.
   avgdl: f32,
 
   inverse: [f32; 256],
   frequency_one: Option<Box<[f32; 256]>>,
 
-  /// weight (idf * boost)
+  /// Product of the IDF and the query boost.
   weight: f32,
 }
 
@@ -332,14 +328,11 @@ impl BM25Scorer {
   }
 }
 impl SimScorer for BM25Scorer {
-  /// Computes the BM25 score for a term frequency and an encoded norm.
-  ///
-  /// In order to guarantee monotonicity with both freq and norm without
-  /// promoting to doubles, we rewrite `freq / (freq + norm)` to
-  /// `1 - 1 / (1 + freq * 1/norm)`.
-  ///
-  /// Finally we expand `weight * (1 - 1 / (1 + freq * 1/norm))` to
-  /// `weight - weight / (1 + freq * 1/norm)`, which runs slightly faster.
+  /// Scores `freq` using the low byte of `encoded_norm`. A cached score is available
+  /// for frequency one when the optional table was built. Otherwise the scorer uses
+  /// `weight - weight / (1 + freq * inverse)`, where `inverse` is the precomputed
+  /// reciprocal of the BM25 length-dependent denominator term. This form keeps the
+  /// score monotonic in frequency and length using `f32` arithmetic.
   fn score(&self, freq: f32, encoded_norm: i64) -> f32 {
     let norm = usize::from(encoded_norm as u8);
     if let Some(scores) = &self.frequency_one
@@ -368,8 +361,8 @@ impl SimScorer for BM25Scorer {
 
     let norm_inverse = self.inverse[usize::from(encoded_norm as u8)];
     let score_val = self.weight - self.weight / (1.0 + freq_value * norm_inverse);
-    // not using "product of" since the rewrite that we do in score()
-    // introduces a small rounding error that CheckHits complains about
+    // Use the same subtraction as score(). Multiplying the displayed factors
+    // can round differently, so the explanation avoids the “product of” label.
     Ok(Explanation::match_(score_val, description, subs))
   }
 }

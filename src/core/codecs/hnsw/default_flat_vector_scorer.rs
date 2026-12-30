@@ -144,7 +144,7 @@ impl FlatVectorsScorer for DefaultFlatVectorScorer {
     ))
   }
 }
-/// RandomVectorScorerSupplier for bytes vector
+/// Supplies scorers that compare byte vectors by ordinal.
 pub struct ByteScoringSupplier<BV, Sim: VectorSimilarity = VectorSimilarityFunction>
 where
   BV: ByteVectorValues,
@@ -285,7 +285,7 @@ where
     Ok(self.vectors.get_accept_ords(accept_docs))
   }
 }
-/// RandomVectorScorerSupplier for Float vector
+/// Supplies scorers that compare floating-point vectors by ordinal.
 pub struct FloatScoringSupplier<FV, Sim: VectorSimilarity = VectorSimilarityFunction>
 where
   FV: FloatVectorValues,

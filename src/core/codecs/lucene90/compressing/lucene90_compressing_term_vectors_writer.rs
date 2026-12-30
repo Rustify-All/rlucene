@@ -77,7 +77,7 @@ where
   // cumulative number of docs in incomplete chunks
   num_dirty_docs: i64,
 
-  // total number of docs seen
+  // Number of finished documents, including those still buffered.
   num_docs: i32,
   // pending docs
   pending_docs: smallvec::SmallVec<DocData, 1>,
@@ -89,12 +89,12 @@ where
   field_nums: smallvec::SmallVec<i32, 4>,
 
   positions_buf: Vec<i32>,
-  // Start offsets and lengths share positions, initialization and lifetime.
+  // Each pair stores the start offset and length for one occurrence with offsets.
   offsets_buf: Vec<[i32; 2]>,
   payload_lengths_buf: Vec<i32>,
-  // buffered term suffixes
+  // Each finished document contributes its term suffixes followed by its payload bytes.
   term_suffixes: ByteBuffersDataOutput,
-  // buffered term payloads
+  // Accumulate payloads separately until the current document finishes.
   payload_bytes: ByteBuffersDataOutput,
   writer: AbstractBlockPackedWriter<BlockPackedWriter>,
   packed_scratch: Vec<i64>,
@@ -380,7 +380,7 @@ where
     &mut self,
     field_nums: &mut smallvec::SmallVec<i32, 4>,
   ) -> Result<()> {
-    // 1. Collect unique field numbers
+    // Insert only missing field numbers and keep the list sorted for binary search.
     field_nums.clear();
     let first_field_count = self.pending_docs.first().map_or(0, |doc| doc.fields.len());
     if field_nums.spilled() {
@@ -693,7 +693,7 @@ where
     }
 
     if !has_offsets {
-      // nothing to do
+      // With no offsets in this chunk, omit even the per-field predictors.
       return Ok(());
     }
 
@@ -705,11 +705,14 @@ where
       } else {
         (sum_offsets as f64 / sum_pos as f64) as f32
       };
-      // Store the field's average offset increase per position before the offset deltas.
+      // Use the last occurrence of each term that has both features.
+      // Store the ratio of summed start offsets to summed positions, or
+      // zero when no prediction is available for this distinct field.
       self.vectors_stream.write_int(chars.to_bits() as i32)?;
     }
 
-    // Encode start offsets relative to the prediction from position deltas.
+    // Predict the change in start offset from the position delta, then
+    // encode only the residual. Both previous values start at zero per term.
     self.writer.reset();
 
     for doc in &self.pending_docs {
@@ -831,7 +834,7 @@ where
 
     let mut doc_id = from_doc_id;
 
-    // copy docs that belong to the previous chunk
+    // Finish the previously loaded chunk by re-encoding its remaining documents.
     while doc_id < to_doc_id && reader.is_loaded(doc_id) {
       let fields = reader.get(doc_id)?;
       self.add_all_doc_vectors(fields.as_ref(), merge_state_meta)?;
@@ -859,11 +862,9 @@ where
       reader.vectors_stream.seek(from_pointer)?;
 
       loop {
-        // iterate over each chunk. we use the vectors index to find chunk boundaries,
-        // read the docstart + doccount from the chunk header (we write a new header, since doc
-        // numbers will change),
-        // and just copy the bytes directly.
-        // read header
+        // Validate the source document base at each indexed boundary. Keep
+        // the encoded count and dirty bit, replace the base and copy the
+        // remainder of the chunk without decoding its term vectors.
         let base = reader.vectors_stream.read_vint()?;
         if base != doc_id {
           return Err(LuceneError::corrupt_index(format!(
@@ -937,7 +938,7 @@ where
   /// over time. This method acts as a safety switch.
   ///
   /// A segment is considered *dirty* only if:
-  /// - it has enough dirty documents to fill at least one full chunk, **and**
+  /// - its dirty document count strictly exceeds `max_docs_per_chunk`, **and**
   /// - more than 1% of its chunks are dirty.
   fn too_dirty<I>(&self, candidate: &Lucene90CompressingTermVectorsReader<I>) -> Result<bool>
   where
@@ -1122,7 +1123,9 @@ where
     self
       .term_suffixes
       .write_bytes_range(term.bytes, term.offset + prefix, suffix_len)?;
-    // copy last term
+    // Retain this term for the next prefix comparison. Copy only its
+    // suffix when the existing allocation preserves the prefix. If
+    // `grow_no_copy` must reallocate, copy the whole term.
     let copy_from = if self.last_term.bytes.len() < term.length {
       let copy_from = if self.last_term.bytes.capacity() >= term.length {
         prefix

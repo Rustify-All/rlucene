@@ -25,31 +25,21 @@ use crate::core::util::dummy::dummy_comparator::DummyComparator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Display, Formatter};
 
-/// A [`CompositeReader`] which reads multiple, parallel indexes. Each index
-/// added must have the same number of documents, and exactly the same number
-/// of leaves (with equal `max_doc`), but typically each contains different
-/// fields. Deletions are taken from the first reader. Each document contains
-/// the union of the fields of all documents with the same document number.
-/// When searching, matches for a query term are from the first index added
-/// that has the field.
+/// Combines parallel indexes so documents with the same ID expose fields from
+/// several sources. For example, frequently changing fields can live in a separate
+/// index from larger, rarely updated fields. The first main reader supplies live
+/// documents. At each leaf the first main reader declaring a field supplies its
+/// indexed data. Stored fields can come from a separate set of readers.
 ///
-/// This is useful, for example, with collections that have large fields which
-/// change rarely and small fields that change more frequently. The smaller
-/// fields may be re-indexed in a new index and both indexes may be searched
-/// together.
+/// # Alignment
+/// Every input must have the same `max_doc`, number of leaves and `max_doc` at each
+/// corresponding leaf. These checks cannot establish document identity. Add and
+/// update matching documents in the same order and keep deletions and segment
+/// boundaries aligned. Otherwise a hit can combine data from unrelated documents.
 ///
-/// # Warning
-///
-/// It is up to the caller to make sure all indexes are created and modified in
-/// the same way. For example, if documents are added to one index, the same
-/// documents need to be added in the same order to the other indexes. Failure
-/// to do so results in undefined behavior. A good strategy to create suitable
-/// indexes with [`IndexWriter`](crate::core::index::index_writer::IndexWriter)
-/// is to use
+/// Using the same document-count merge policy, such as
 /// [`LogDocMergePolicy`](crate::core::index::log_doc_merge_policy::LogDocMergePolicy),
-/// since it does not reorder documents during merging and triggers merges by
-/// number of documents per segment. Using different merge policies may make
-/// the segment structure of the indexes unpredictable.
+/// can help keep boundaries aligned. Flush timing, deletions and sorting still matter.
 pub struct ParallelCompositeReader<R>
 where
   R: CompositeReader,
@@ -75,7 +65,8 @@ where
     Self::new_with_close_sub_readers(true, readers)
   }
 
-  /// Creates a [`ParallelCompositeReader`] based on the provided readers.
+  /// Combines the readers in parallel. If `close_sub_readers` is false, retain an
+  /// extra reference to each distinct reader and release it when this view closes.
   pub fn new_with_close_sub_readers<Readers>(
     close_sub_readers: bool,
     readers: Readers,
@@ -143,7 +134,7 @@ where
       }
     }
 
-    // Update ref-counts (like MultiReader).
+    // Acquire one reference per distinct underlying reader when the caller retains ownership.
     if !close_sub_readers {
       for reader in &complete_reader_set {
         reader.inc_ref()?;
@@ -172,7 +163,7 @@ where
       return Ok(Vec::new());
     }
 
-    // Check compatibility.
+    // Check the total and per-leaf max_doc values and the number of leaves in both input lists.
     let mut leaf_count = 0usize;
     readers[0].visit_leaves(&mut |_| {
       leaf_count += 1;
@@ -187,8 +178,7 @@ where
     Self::validate(readers, max_doc, &leaf_max_doc)?;
     Self::validate(stored_fields_readers, max_doc, &leaf_max_doc)?;
 
-    // Flatten the structure of each CompositeReader to LeafReaders and combine
-    // the parallel structure with ParallelLeafReaders.
+    // Flatten each input so corresponding leaves can be combined by position.
     let mut reader_leaves = Vec::with_capacity(readers.len());
     for reader in readers {
       let mut leaves = Vec::with_capacity(leaf_max_doc.len());
@@ -239,9 +229,8 @@ where
         })
         .collect();
 
-      // Close sub-readers and prevent the synthetic disposable readers
-      // from touching their sub-readers in `close()`. This makes them
-      // completely invisible to ref-counting.
+      // The composite manages the underlying readers. Closing a synthetic leaf must
+      // leave its inputs alone to avoid releasing their references twice.
       wrapped_leaves.push(ParallelLeafReader::new_with_stored_fields_and_hook(
         true,
         parallel_leaves,
@@ -341,8 +330,7 @@ where
       }
     }
 
-    // Release our synthetic readers with the same ownership policy as the real
-    // readers. Their do_close() is empty and never touches the real leaf readers.
+    // Release the synthetic readers as well. Their close hook leaves the real leaves alone.
     for reader in self.base_composite_reader_base.get_sequential_sub_readers() {
       let result = if self.close_sub_readers {
         reader.close()
@@ -351,7 +339,7 @@ where
       };
       match result {
         Err(error) if error.is_io_error() => {
-          // Remember the first I/O failure while closing the remaining readers.
+          // Remember the first I/O failure and continue. Other errors stop cleanup.
           if first_error.is_none() {
             first_error = Some(error);
           }

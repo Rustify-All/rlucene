@@ -16,6 +16,7 @@
  */
 use crate::core::util::error::lucene_error::LuceneError;
 
+/// A parse failure with a position and an optional underlying Lucene error.
 #[derive(Debug, Clone)]
 pub struct Parse {
   pub message: String,
@@ -34,6 +35,7 @@ impl Parse {
       error: None,
     }
   }
+  /// Uses position zero when wrapping an error without an explicit position.
   pub fn with_error<T>(msg: T, error: Option<LuceneError>) -> Self
   where
     T: Into<String>,

@@ -24,15 +24,8 @@ use std::collections::HashSet;
 /// Format for live/deleted documents
 pub trait LiveDocsFormat {
   type Bits: Bits;
-  /// Reads live docs bits from the specified directory.
-  ///
-  /// # Arguments
-  /// - `dir`: The directory to read from.
-  /// - `info`: The segment commit info for the segment.
-  /// - [`Context`](crate::core::store::io_context::Context): The IO context.
-  ///
-  /// # Returns
-  /// A [`Bits`] implementation representing the live docs.
+  /// Reads the deletion generation recorded in `info` from `dir` using
+  /// the supplied I/O context. Each set bit identifies a live document.
   fn read_live_docs<D, D2>(
     &self,
     dir: &D2,
@@ -42,10 +35,10 @@ pub trait LiveDocsFormat {
   where
     D2: Directory;
 
-  /// Persist live docs bits. Use
-  /// [`SegmentCommitInfo#
-  /// get_next_write_del_gen`](SegmentCommitInfo::get_next_write_del_gen) to determine
-  /// the generation of the deletes file you should write to.
+  /// Writes the complete live-document bit set to `dir` using the next
+  /// deletion generation from [`SegmentCommitInfo::get_next_del_gen`].
+  /// `new_del_count` counts only the deletions added since the preceding
+  /// generation. The bit set also reflects the earlier deletions.
   fn write_live_docs<D, T, D2>(
     &self,
     bits: &T,
@@ -58,7 +51,7 @@ pub trait LiveDocsFormat {
     T: Bits,
     D2: Directory;
 
-  /// Records all files in use by this [`SegmentCommitInfo`] into the files
-  /// argument.
+  /// Adds the live-document files referenced by `info` to `files`. A
+  /// segment without a deletion generation has no such file.
   fn files<D>(&self, info: &SegmentCommitInfo<D>, files: &mut HashSet<String>) -> Result<()>;
 }

@@ -78,21 +78,10 @@ where
   B: Bits,
   Hook: HnswGraphBuilderBase<B, S, FixedBitSet, true>,
 {
-  /// Reads all the vectors from vector values, builds a graph connecting them
-  /// by their dense ordinals, using the given hyperparameter settings,
-  /// and returns the resulting graph.
-  ///
-  /// # Arguments
-  ///
-  /// * `scorer_supplier` - A supplier to create vector scorer from ordinals.
-  /// * `m` - Graph fanout parameter used to calculate the maximum number of
-  ///   connections a node can have – `M` on upper layers, and `M * 2` on the
-  ///   lowest level.
-  /// * `beam_width` - The size of the beam search to use when finding nearest
-  ///   neighbors.
-  /// * `seed` - The seed for a random number generator used during graph
-  ///   construction. Provide this to ensure repeatable construction.
-  /// * `graph_size` - Size of the graph. If unknown, pass in `-1`.
+  /// Creates a builder for an empty graph with dense vector ordinals.
+  /// Supply the expected `graph_size`, or `-1` if it is unknown. The `random`
+  /// seed makes level selection repeatable. The connection and search limits
+  /// are the same as for [`Self::new`].
   pub(crate) fn from_graph_size(
     scorer_supplier: S,
     m: usize,
@@ -144,21 +133,14 @@ where
   Hook: HnswGraphBuilderBase<B, S, BS, DEFAULT_SEARCHER>,
   B: Bits,
 {
-  /// Reads all the vectors from vector values, builds a graph connecting them
-  /// by their dense ordinals, using the given hyperparameter settings,
-  /// and returns the resulting graph.
+  /// Creates a builder around `hnsw`, which may already contain nodes. Use
+  /// `scorer_supplier` to compare vector ordinals, `graph_searcher` to find
+  /// neighbors, and `hook` to customize insertion. The optional `hnsw_lock`
+  /// coordinates access to the graph.
   ///
-  /// # Arguments
-  ///
-  /// * `scorer_supplier` - A supplier to create vector scorer from ordinals.
-  /// * `m` - Graph fanout parameter used to calculate the maximum number of
-  ///   connections a node can have – `M` on upper layers, and `M * 2` on the
-  ///   lowest level.
-  /// * `beam_width` - The size of the beam search to use when finding nearest
-  ///   neighbors.
-  /// * `seed` - The seed for a random number generator used during graph
-  ///   construction. Provide this to ensure repeatable construction.
-  /// * `hnsw` - The graph to build. Can be previously initialized.
+  /// Each node may have up to `m` neighbors on upper layers and twice that many
+  /// on the bottom layer. The search retains `beam_width` candidates. Both
+  /// settings must be positive. The `seed` drives random level selection.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn new(
     scorer_supplier: S,
@@ -230,6 +212,7 @@ where
 
     Ok(())
   }
+  /// Adds vectors with ordinals from zero up to, but excluding, `max_ord`.
   fn add_vectors(&mut self, max_ord: usize) -> Result<()> {
     self.add_vectors_with_range(0, max_ord)
   }
@@ -314,9 +297,8 @@ where
         // No node in the largest component has room for another link.
         return Ok(false);
       }
-      // Keep up to two candidates. Recheck capacity while linking because an earlier link can fill
-      // a neighbor.
-      // while linking
+      // Retain up to two candidates. Recheck capacity while linking
+      // because an earlier link may have filled a neighbor.
       let mut beam = GraphBuilderKnnCollector::new(2)?;
       let mut eps = [c0.start];
       #[allow(clippy::needless_range_loop)]
@@ -504,11 +486,9 @@ impl HnswGraphBuilderDefaults {
     T: RandomVectorScorerSupplier,
   {
     let max_conn_on_level = if level == 0 { m * 2 } else { m };
-    /* For each of the `beam_width` nearest candidates (going from best to worst),
-     * select it only if it is closer to target than it is to any of the
-     * already-selected neighbors (ie selected in this method,
-     * since the node is new and has no prior neighbors).
-     */
+    // Scan the retained candidates from best to worst. A candidate must
+    // score higher against the new node than against every neighbor already
+    // chosen. Record the selected slots for the reverse links.
     selected_candidates.clear();
     selected_candidates.resize(candidates.size(), false);
     Self::select_and_link_diverse(
@@ -540,8 +520,9 @@ impl HnswGraphBuilderDefaults {
 
     Ok(())
   }
-  ///  This method will select neighbors to add and return a mask telling the
-  /// caller which candidates are selected
+  /// Visits candidates from highest to lowest similarity and links up to
+  /// `max_conn_on_level` diverse neighbors to the new node. Sets `mask[i]`
+  /// for each selected candidate so the caller can add the reverse links.
   fn select_and_link_diverse<T>(
     hnsw: &OnHeapHnswGraph,
     scorer_supplier: &T,
@@ -601,16 +582,9 @@ impl HnswGraphBuilderDefaults {
 
     Ok(())
   }
-  /// # Arguments
-  ///
-  /// * `candidate` - The vector of a new candidate neighbor of a node `n`.
-  /// * `score` - The score of the new candidate and node `n`, to be compared
-  ///   with scores of the candidate and `n`'s neighbors.
-  /// * `neighbors` - The neighbors selected so far.
-  ///
-  /// # Returns
-  ///
-  /// Whether the candidate is diverse given the existing neighbors.
+  /// The scorer is positioned on the candidate. Keep it only if its similarity
+  /// to the node being connected (`score`) exceeds its similarity to every
+  /// previously selected neighbor. A tie with any neighbor rejects the candidate.
   #[inline]
   fn diversity_check<T>(score: f32, scorer: &mut T, neighbors: &[u32]) -> Result<bool>
   where
@@ -644,24 +618,18 @@ impl HnswGraphBuilderDefaults {
     BS: BitSet,
     Hook: HnswGraphBuilderBase<B, S, BS, DEFAULT_SEARCHER>,
   {
-    /*
-    Note: this implementation is thread safe when graph size is fixed (e.g. when merging)
-    The process of adding a node is roughly:
-    1. Add the node to all level from top to the bottom, but do not connect it to any other node,
-       nor try to promote itself to an entry node before the connection is done. (Unless the graph is empty
-       and this is the first node, in that case we set the entry node and return)
-    2. Do the search from top to bottom, remember all the possible neighbours on each level the node
-       is on.
-    3. Add the neighbor to the node from bottom to top level, when adding the neighbour,
-       we always add all the outgoing links first before adding incoming link such that
-       when a search visits this node, it can always find a way out
-    4. If the node has level that is less or equal to graph level, then we're done here.
-       If the node has level larger than graph level, then we need to promote the node
-       as the entry node. If, while we add the node to the graph, the entry node has changed
-       (which means the graph level has changed as well), we need to reinsert the node
-       to the newly introduced levels (repeating step 2,3 for new levels) and again try to
-       promote the node to entry node.
-     */
+    // Concurrent insertion uses a graph with fixed capacity, as during a
+    // merge. Only exclusive access permits growing the graph.
+    //
+    // Register the node on its levels from top to bottom. The first node
+    // can become the entry point immediately. Otherwise search downward
+    // and retain candidates for each level before linking upward. Install
+    // outgoing links before reverse links at each level, so a search that
+    // discovers the new node can also leave it.
+    //
+    // A node above the current top level may become the new entry point.
+    // If another insertion raised the top level first, search and link
+    // only the remaining levels before retrying promotion.
 
     if builder.frozen {
       return Err(LuceneError::illegal_state(
@@ -739,8 +707,8 @@ impl HnswGraphBuilderDefaults {
         eps[0] = candidates.pop_node()?;
       }
 
-      // For levels up to the new node's level, search with the configured beam width
-      // and add connections.
+      // Search downward with the configured beam width. Save the results
+      // for each level and use the candidates to seed the next search.
       let candidates = &mut builder.beam_candidates;
       for i in (0..scratch_per_level.len()).rev() {
         let level = i + lowest_unset_level;
@@ -780,7 +748,7 @@ impl HnswGraphBuilderDefaults {
         Self::pop_to_scratch(candidates, scratch)?;
       }
 
-      // then do connections from bottom up
+      // Connect from the lowest unfinished level upward.
       let len = scratch_per_level.len();
       for (i, scratch) in scratch_per_level.iter().enumerate() {
         Self::add_diverse_neighbors(

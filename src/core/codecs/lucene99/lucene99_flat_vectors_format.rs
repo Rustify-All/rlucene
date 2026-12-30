@@ -40,35 +40,40 @@ pub(crate) const VERSION_START: i32 = 0;
 pub(crate) const VERSION_CURRENT: i32 = VERSION_START;
 
 pub(crate) const DIRECT_MONOTONIC_BLOCK_SHIFT: i32 = 16;
-/// Lucene 9.9 flat vector format, which encodes numeric vector values
+/// Lucene 9.9 flat storage for numeric vectors.
 ///
-/// ## .vec (vector data) file
+/// ## Vector data (`.vec`)
 ///
-/// For each field:
+/// Each field stores its vectors in document order, with the components
+/// of each vector in dimension order. Byte components occupy one byte
+/// each. Floating-point components are little-endian IEEE 754 `f32` values.
 ///
-/// - Vector data ordered by field, document ordinal, and vector dimension. When the
-///   vectorEncoding is BYTE, each sample is stored as a single byte. When it is FLOAT32, each
-///   sample is stored as an IEEE float in little-endian byte order.
-/// - DocIds encoded by [`IndexedDISI`](crate::core::codecs::lucene90::indexed_disi::IndexedDISI)
-///   note that only in sparse case
-/// - OrdToDoc was encoded by [`DirectMonotonicWriter`](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter), note
-///   that only in sparse case
+/// Only sparse fields append document IDs encoded by
+/// [`IndexedDISI`](crate::core::codecs::lucene90::indexed_disi::IndexedDISI)
+/// and a vector-ordinal to document-ID mapping encoded by
+/// [`DirectMonotonicWriter`](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter).
 ///
-/// ## .vemf (vector metadata) file
+/// ## Vector metadata (`.vemf`)
 ///
-/// For each field:
+/// Each field entry stores, in order,
 ///
-/// - **`int32`** field number
-/// - **`int32`** vector similarity function ordinal
-/// - **`vlong`** offset to this field's vectors in the .vec file
-/// - **`vlong`** length of this field's vectors, in bytes
-/// - **`vint`** dimension of this field's vectors
-/// - **`i32`** the number of documents having values for this field
-/// - **`int8`** if equals to -2, empty - no vector values. If equals to -1, dense – all
-///   documents have values for a field. If equals to 0, sparse – some documents missing values.
-/// - DocIds were encoded by [`IndexedDISI`](crate::core::codecs::lucene90::indexed_disi::IndexedDISI)
-/// - OrdToDoc was encoded by [`DirectMonotonicWriter`](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter), note
-///   that only in sparse case
+/// - Three `i32` values for the field number, vector encoding ordinal
+///   and similarity function ordinal.
+/// - Two `vlong` values for the position and byte length of the vector
+///   rows in `.vec`.
+/// - The dimension (`vint`) and number of documents with vectors (`i32`).
+/// - A signed `i64` document-ID offset. It is `-2` for an empty field,
+///   `-1` when every document has a vector, or the nonnegative position
+///   of the sparse document IDs in `.vec`.
+/// - The document-ID data length (`i64`), jump-table entry count (`i16`)
+///   and dense rank power (`i8`). Empty and dense fields use `0`, `-1`
+///   and `-1` respectively.
+/// - For sparse fields only, the ordinal mapping's file position (`i64`),
+///   block shift (`vint`), direct monotonic metadata and byte length (`i64`).
+///
+/// A field number of `-1` ends the entries.
+///
+/// This experimental format may change in future versions.
 #[derive(Debug)]
 pub struct Lucene99FlatVectorsFormat<F> {
   vectors_scorer: F,

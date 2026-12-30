@@ -33,11 +33,16 @@ impl Default for WhitespaceAnalyzer {
 }
 
 impl WhitespaceAnalyzer {
-  /// Creates a [`WhitespaceAnalyzer`] with a maximum token length of 255 characters.
+  /// Creates an analyzer with a token length threshold of 255 UTF-16 code units.
   pub fn new() -> Self {
     Self::with_max_token_length(DEFAULT_MAX_WORD_LEN)
   }
-  /// Creates a [`WhitespaceAnalyzer`] that emits tokens up to `max_token_length` characters long.
+  /// Sets the token length threshold in UTF-16 code units. The tokenizer
+  /// checks the length after each whole character, so a supplementary
+  /// character can take a token one unit past the threshold.
+  ///
+  /// The analyzer stores `max_token_length` here. Creating the tokenizer
+  /// returns an error if the value is zero or exceeds 1,048,576.
   pub fn with_max_token_length(max_token_length: usize) -> Self {
     Self {
       max_token_length,

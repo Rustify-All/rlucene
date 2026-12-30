@@ -18,7 +18,7 @@
 use crate::core::document::float_range::FloatRange;
 use crate::core::util::error::lucene_error::Result;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Checks the display order of the range bounds.
 struct TestFloatRange;
 
 #[test]

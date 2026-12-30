@@ -35,6 +35,7 @@ pub trait LongValues {
   }
 }
 
+/// Maps each index to the same numeric value as an `i64`.
 pub struct Identity;
 impl LongValues for Identity {
   fn get_mut(&mut self, index: usize) -> Result<i64> {

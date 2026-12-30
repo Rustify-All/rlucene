@@ -45,7 +45,8 @@ pub struct BuiltinQueryBulkScorer<ST: ScorerTypes> {
 pub trait IntoQueryBulkScorer<ST: ScorerTypes> {
   fn into_query_bulk_scorer(self) -> BuiltinQueryBulkScorer<ST>;
 
-  /// Consume an existing box, retaining its allocation when the destination is boxed.
+  /// Consumes a boxed scorer. The default moves the value out. Implementations
+  /// for boxed variants can transfer the allocation directly.
   fn into_query_bulk_scorer_from_box(self: Box<Self>) -> BuiltinQueryBulkScorer<ST>
   where
     Self: Sized,
@@ -278,7 +279,7 @@ impl<ST: ScorerTypes> BuiltinQueryBulkScorer<ST> {
         .set_min_competitive_score(min_score),
       BulkNode::RequiredExcluded { required, .. } => required.set_min_competitive_score(min_score),
       BulkNode::ToParent(scorer) => scorer.set_min_competitive_score(min_score),
-      // These collectors expose a scorable whose minimum-score setter is a no-op.
+      // These bulk scorer variants ignore competitive-score updates.
       BulkNode::BooleanScoredTerm(_)
       | BulkNode::Boolean(_)
       | BulkNode::BooleanTerm(_)

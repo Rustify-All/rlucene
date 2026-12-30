@@ -1314,17 +1314,20 @@ where
       }));
     let result = IOUtils::finally_caught_result(result, finally_result);
     match result {
-      // An illegal state is the expected result when reset is missing.
+      // The usual result is an illegal-state error. An immediate end of stream
+      // is also tolerated, but returning a token before reset is a failure.
       Err(error) if error.is_illegal_state_error() => {},
       Err(error) => unreachable!("got wrong error when reset() not called: {error}"),
       Ok(true) => {
-        // Inspect the stream's attributes when diagnosing an unexpected token.
+        // The cleanup pass has already reset, consumed and closed the stream,
+        // so its attributes no longer describe the unexpected token.
         unreachable!("didn't get expected error when reset() not called")
       },
       Ok(false) => {},
     }
   }
-  // check for a missing close()
+  // Finish a stream without closing it, then try to reuse its components.
+  // Close the cached stream during cleanup even if the reuse attempt fails.
   {
     let mut ts = a.token_stream(field, ReaderEnum::from(input))?;
     ts.reset()?;
@@ -1639,7 +1642,7 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
     ends = Vec::new();
     stream.reset()?;
 
-    // First pass: save away "correct" tokens.
+    // Record the terms and available attributes as the reference for replay.
     while stream.increment_token()? {
       let attrs = stream.get_attribute_source();
       assert!(has_term, "has no CharTermAttribute");
@@ -1662,13 +1665,15 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
     stream.close()?;
   }
 
-  // Check reproducibility on reuse as well as the usual stream invariants.
-  // Keyword tokenizers can produce a token even for an empty input.
+  // Only interrupt a pass when both the input and the token list are nonempty.
+  // A keyword tokenizer can produce a token even for empty input. Always run
+  // the clean replay below to check reuse and the usual stream invariants.
   if !tokens.is_empty() && !text.is_empty() {
     // Optionally interrupt a second pass before the clean replay.
     let evilness = random.random_range(0..50);
     if evilness == 17 {
-      // Inject a read error at a random character boundary.
+      // Count Unicode scalars in the original reader, before the optional
+      // character filter. The first read or the read at EOF can fail too.
       let mut reader = MockReaderWrapper::new(random.random(), StringReader::new(text));
       reader.throw_exc_after_char(random.random_range(0..=text.chars().count()));
       // Some tokenizers read when set_reader is called, so token_stream can fail too.
@@ -1734,9 +1739,10 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
   };
   {
     let mut stream = a.token_stream("dummy", maybe_filter(replay_reader())?)?;
-    // Both position and type expectations require offsets and position increments.
-    // Check offsets, increments, lengths and types where present. With only
-    // offsets, compare those and the terms. Without offsets, compare terms alone.
+    // Always compare terms. If offsets are available, also compare the ranges
+    // and the final UTF-16 offset. Only compare increments, position lengths
+    // and types against the first pass when both offsets and increments are
+    // available. The helper still checks basic invariants on other attributes.
     let check_positions = has_offset && has_position_increment;
     let types: Vec<_> = types.iter().map(String::as_str).collect();
     assert_token_stream_contents6(

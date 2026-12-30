@@ -26,6 +26,7 @@ use crate::core::util::error::lucene_error::Result;
 /// Encodes/decodes indexed points.
 pub trait PointsFormat {
   type PointsWriter<T: IndexOutput>: PointsWriter;
+  /// Opens a writer for the indexed points of the new segment.
   fn fields_writer<D1, D2>(
     &self,
     state: &SegmentWriteState<D1>,
@@ -35,11 +36,13 @@ pub trait PointsFormat {
     D1: Directory;
 
   type PointsReader<T: IndexInput>: PointsReader;
-  /// Reads a segment. NOTE: by the time this call returns, it must hold open any files it will need
-  ///  to use; else, those files may be deleted. Additionally, required files may be deleted during
-  ///  the execution of this call before there is a chance to open them. Under these circumstances,
-  ///  the implementation should return an I/O error. I/O errors are expected and will
-  ///  automatically cause a retry of the segment opening logic with the newly revised segments.
+  /// Opens a [`PointsReader`] for the segment's points.
+  ///
+  /// Keep all required files open on return. If a file disappears before it
+  /// can be opened, propagate the I/O error. When opening the latest commit,
+  /// segment discovery retries the open only if it finds a newer segments
+  /// generation. Otherwise it returns the original I/O error. Opening a
+  /// specific commit does not follow newer generations.
   fn fields_reader<D1, D2>(
     &self,
     state: &SegmentReadState<D1>,

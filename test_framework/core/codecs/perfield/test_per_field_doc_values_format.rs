@@ -36,7 +36,7 @@ use crate::test_framework::core::util::test_util::DefaultDocValuesFormat;
 use std::fmt::{Display, Formatter};
 use std::sync::{Arc, Mutex};
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Records the fields passed to each doc values merge.
 struct TestPerFieldDocValuesFormat;
 
 #[derive(Default)]

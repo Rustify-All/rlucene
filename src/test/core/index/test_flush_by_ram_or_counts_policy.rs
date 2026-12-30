@@ -66,7 +66,7 @@ fn test_flush_by_ram() -> Result<()> {
 #[test]
 fn test_flush_by_ram_large_buffer() -> Result<()> {
   let mut random = random();
-  // with a 256 mb ram buffer we should never stall
+  // With a 256 MiB buffer this workload should finish without stalling.
   run_flush_by_ram(
     1 + random.random_range(0..if is_night_mode() { 5 } else { 1 }),
     256.0,
@@ -302,7 +302,7 @@ fn test_stall_control() -> Result<()> {
   for num_threads in num_threads {
     let num_docs = AtomicI32::new(num_documents_to_index);
     let dir = new_mock_directory_shared(&mut random)?;
-    // mock a very slow harddisk sometimes here so that flushing is very slow
+    // Occasionally throttle writes so that indexing can outpace flushing.
     dir.as_mock().set_throttling(Throttling::Sometimes);
     let mut analyzer = MockAnalyzer::new(&mut random);
     analyzer.set_max_token_length(max_token_length);
@@ -310,7 +310,7 @@ fn test_stall_control() -> Result<()> {
     iwc.set_max_buffered_docs(DISABLE_AUTO_FLUSH);
     iwc.set_flush_policy(FlushByRamOrCountsPolicy::new());
 
-    // with such a small ram buffer we should be stalled quite quickly
+    // A small RAM budget makes a stall likely while writes are throttled.
     iwc.set_ram_buffer_size_mb(0.25);
     let writer = IndexWriter::new(dir.clone(), iwc)?;
     let seed = random.random();
@@ -341,6 +341,7 @@ fn test_stall_control() -> Result<()> {
         "single thread must not block numThreads: {num_threads}"
       );
     }
+    // Require a stall only if peak memory exceeded twice the RAM budget.
     if flush_control.get_peak_net_bytes()
       > (2.0 * writer.get_config()?.get_ram_buffer_size_mb() * 1024.0 * 1024.0) as i64
     {

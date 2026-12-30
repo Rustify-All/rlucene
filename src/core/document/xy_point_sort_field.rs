@@ -24,7 +24,9 @@ use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
-/// Sorts by distance from an origin location.
+/// Sorts by Euclidean distance from an origin in Cartesian coordinates.
+/// The comparator uses positive infinity for missing points regardless
+/// of the missing value recorded on the base sort field.
 #[derive(Clone)]
 pub struct XYPointSortField {
   x: f32,

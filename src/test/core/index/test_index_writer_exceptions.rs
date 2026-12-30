@@ -2390,7 +2390,7 @@ fn test_update_docs_non_aborting_exception() -> Result<()> {
     writer.add_document(&mut random, doc)?;
   }
 
-  // Use addDocs (no error) to get docs in the index:
+  // Index a valid batch before attempting the update that fails.
   let mut docs = Vec::new();
   let num_docs2 = random.random_range(0..25);
   docs.reserve(num_docs2 as usize);
@@ -2486,42 +2486,48 @@ fn test_update_docs_non_aborting_exception() -> Result<()> {
   Ok(())
 }
 
-// Rejecting a null string must leave the segment usable.
+// The upstream test checks that rejecting a null string
+// leaves the segment usable. The Rust constructor requires a string value.
 #[test]
 #[ignore = "Java-only: Rust stored string fields cannot contain null"]
 fn test_null_stored_field() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Rejecting a null string on field reuse must leave the segment usable.
+// The upstream test checks that rejecting a null string on field reuse
+// leaves the segment usable. The Rust setter requires a string value.
 #[test]
 #[ignore = "Java-only: Rust stored string setters cannot accept null"]
 fn test_null_stored_field_reuse() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Rejecting a null byte array must leave the segment usable.
+// The upstream test checks that rejecting a null byte array
+// leaves the segment usable. The Rust constructor requires a byte slice value.
 #[test]
 #[ignore = "Java-only: Rust stored byte fields cannot contain null arrays"]
 fn test_null_stored_bytes_field() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Rejecting a null byte array on field reuse must leave the segment usable.
+// The upstream test checks that rejecting a null byte array on field reuse
+// leaves the segment usable. The Rust setter requires a byte slice value.
 #[test]
 #[ignore = "Java-only: Rust stored byte-field setters cannot accept null arrays"]
 fn test_null_stored_bytes_field_reuse() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Rejecting a null BytesRef must leave the segment usable.
+// The upstream test checks that rejecting a null BytesRef
+// leaves the segment usable. The Rust constructor requires a `BytesRef` value.
 #[test]
 #[ignore = "Java-only: Rust stored BytesRef fields cannot contain null"]
 fn test_null_stored_bytes_ref_field() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Rejecting a null BytesRef on field reuse must leave the segment usable.
+// The upstream test checks that rejecting a null BytesRef on field reuse
+// leaves the segment usable. The Rust setter requires a `BytesRef` value.
 #[test]
 #[ignore = "Java-only: Rust stored BytesRef setters cannot accept null"]
 fn test_null_stored_bytes_ref_field_reuse() -> Result<()> {
@@ -2564,8 +2570,8 @@ fn test_crazy_position_increment_gap() -> Result<()> {
 #[test]
 fn test_exception_on_ctor() -> Result<()> {
   let mut random = random();
-  // FilterDirectory forwarding is not available, so install the openInput failure
-  // directly on MockDirectoryWrapper.
+  // Inject the failure when the mock directory opens an input during
+  // writer construction. This exercises the error path without a wrapper.
   let dir = new_mock_directory_shared(&mut random)?;
   let failure = UOEDirectoryFailure::default();
   dir.as_mock().fail_on(Box::new(failure.clone()));

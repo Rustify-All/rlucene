@@ -33,10 +33,9 @@ fn compute_thread_hash() -> usize {
 thread_local! {
   static THREAD_HASH: usize = compute_thread_hash();
 }
-/// Concurrent version of [`ApproximatePriorityQueue`], which trades a bit more
-/// of ordering for better concurrency by maintaining multiple sub
-/// [`ApproximatePriorityQueue`]s that are locked independently. The number of
-/// subs is computed dynamically based on hardware concurrency.
+/// Concurrent queue of independently locked [`ApproximatePriorityQueue`]s.
+/// Polling favors high weights within a subqueue. It may take a match from one
+/// subqueue without examining heavier entries in another.
 pub struct ConcurrentApproximatePriorityQueue<T> {
   pub(crate) queues: Vec<Mutex<ApproximatePriorityQueue<T>>>,
 }
@@ -46,10 +45,9 @@ impl<T> ConcurrentApproximatePriorityQueue<T> {
     let core_count = std::thread::available_parallelism()
       .map(|n| n.get())
       .unwrap_or(1);
-    // Aim for ~4 entries per slot when indexing with one thread per CPU
-    // core. The trade-off is that if we set the concurrency too
-    // high then we'll completely lose the bias towards larger
-    // DWPTs. And if we set it too low then we risk seeing contention.
+    // Aim for roughly four indexing threads per subqueue at full parallelism.
+    // Too many queues weaken the preference for larger per-thread writers.
+    // Too few increase lock contention.
     let mut concurrency = core_count / 4;
     concurrency = max(MIN_CONCURRENCY, concurrency);
     concurrency = min(MAX_CONCURRENCY, concurrency);
@@ -85,7 +83,8 @@ where
   T: IdentityId,
 {
   pub(crate) fn add(&self, entry: T, weight: i64) {
-    // Vary the first slot by thread to spread contention across the queue.
+    // Start at a thread-specific subqueue. Try each lock once without blocking,
+    // then wait for the starting lock if every subqueue was busy.
     let start = Self::thread_hash() % self.queues.len();
     let (before, after) = self.queues.split_at(start);
     for queue in after.iter().chain(before) {
@@ -98,6 +97,8 @@ where
     queue.add(entry, weight)
   }
 
+  /// Try unlocked subqueues first. If none yields a match, visit every subqueue
+  /// again in the same order, waiting for each lock in turn.
   pub(crate) fn poll<F>(&self, predicate: F) -> Option<T>
   where
     F: Fn(&T) -> bool,

@@ -47,19 +47,15 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-/// A query that generates the union of documents produced by its subqueries, and that scores each
-/// document with the maximum score for that document as produced by any subquery, plus a tie
-/// breaking increment for any additional matching subqueries. This is useful when searching for a
-/// word in multiple fields with different boost factors (so that the fields cannot be combined
-/// equivalently into a single search field). We want the primary score to be the one associated with
-/// the highest boost, not the sum of the field scores (as BooleanQuery would give). If the query is
-/// "albino elephant" this ensures that "albino" matching one field and "elephant" matching another
-/// gets a higher score than "albino" matching both fields. To get this result, use both BooleanQuery
-/// and DisjunctionMaxQuery: for each term a DisjunctionMaxQuery searches for it in each field, while
-/// the set of these DisjunctionMaxQuery's is combined into a BooleanQuery. The tie breaker
-/// capability allows results that include the same term in multiple fields to be judged better than
-/// results that include this term in only the best of those multiple fields, without confusing this
-/// with the better case of two different terms in the multiple fields.
+/// Matches the union of the subqueries. For each document, take one highest score and
+/// add `tie_breaker_multiplier` times the sum of all remaining matching scores. Equal
+/// scores and repeated subqueries still contribute once per remaining occurrence.
+///
+/// For example, to search for “albino elephant” across separately boosted fields,
+/// build one disjunction per term across the fields and combine the two disjunctions
+/// in a `BooleanQuery`. The best field score for each term counts in full. A small tie
+/// breaker rewards finding the same term in another field while giving that match
+/// less influence than a second term with a comparable score.
 #[derive(Clone, Debug)]
 pub struct DisjunctionMaxQuery {
   disjuncts: HashMap<Query, usize>,
@@ -70,16 +66,11 @@ pub struct DisjunctionMaxQuery {
   id: Identity,
 }
 impl DisjunctionMaxQuery {
-  /// Creates a new DisjunctionMaxQuery
+  /// Collects the `Query` values in `disjuncts`, preserving duplicates and display order.
   ///
-  /// # Parameters
-  ///
-  /// - `disjuncts`: an array, vector, or iterator of [`Query`] values to add
-  /// - `tie_breaker_multiplier`: the score of each non-maximum disjunct for a document is multiplied
-  ///   by this weight and added into the final score. If non-zero, the value should be small, on
-  ///   the order of 0.1, which says that 10 occurrences of word in a lower-scored field that is
-  ///   also in a higher scored field is just as good as a unique word in the lower scored field
-  ///   (one that appears in no higher-scoring field).
+  /// A `tie_breaker_multiplier` of zero takes just the maximum. A value of 0.1 adds
+  /// 10% of each remaining matching score, and 1.0 gives their full sum including
+  /// the maximum. Values below zero or above one return an error.
   #[cfg_attr(test, allow(clippy::mutable_key_type))]
   pub fn new<I>(disjuncts: I, tie_breaker_multiplier: f32) -> Result<Self>
   where
@@ -135,8 +126,8 @@ impl QueryBase for DisjunctionMaxQuery {
     SIM: Similarity,
     IRC: IndexReaderContext + 'static;
 
-  /// Formats the disjuncts relative to `field` as `(a | b | c)`, followed
-  /// by `~` and the tie breaker when it is nonzero.
+  /// Formats disjuncts in input order relative to `field` as `(a | b | c)`. A nonzero
+  /// tie breaker is appended after `~` with one digit after the decimal point.
   fn to_string(&self, field: &str) -> Result<String> {
     let mut result = String::from("(");
 
@@ -181,8 +172,9 @@ impl QueryBase for DisjunctionMaxQuery {
     DisjunctionMaxWeight::new(searcher, self, *score_mode, boost)
   }
 
-  /// Optimizes the subqueries and the disjunction. Returns `None` if no
-  /// rewrite is needed.
+  /// Rewrites an empty disjunction to a query matching nothing and a singleton to
+  /// its sole query. A multiplier of one turns the disjuncts into `Should` clauses.
+  /// Otherwise, rewrite the children and return `None` if none changed.
   fn rewrite<IRC, SIM>(&self, index_searcher: &IndexSearcher<IRC, SIM>) -> Result<Option<Query>>
   where
     SIM: Similarity,
@@ -260,8 +252,8 @@ impl PartialEq for DisjunctionMaxQuery {
   /// Compares the tie breaker and the disjuncts with their multiplicities.
   /// The order of the disjuncts does not affect equality.
   fn eq(&self, other: &Self) -> bool {
-    // Compare distinct instances with primitive `==`; the identity case keeps `Eq`
-    // reflexive when the accepted tie breaker is NaN.
+    // Use ordinary float equality for distinct instances. The identity check keeps
+    // comparison with the same instance reflexive even for a NaN tie breaker.
     std::ptr::eq(self, other)
       || (self.tie_breaker_multiplier == other.tie_breaker_multiplier
         && self.disjuncts == other.disjuncts)
@@ -348,9 +340,8 @@ where
 {
   fn is_cacheable(&self, ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
     if self.weights.len() > BOOLEAN_REWRITE_TERM_COUNT_THRESHOLD {
-      // Disallow caching large dismax queries to not encourage users
-      // to build large dismax queries as a workaround to the fact that
-      // we disallow caching large TermInSetQueries.
+      // Count repeated disjuncts too, so large disjunctions cannot bypass the
+      // caching limit for large term sets.
       return Ok(false);
     }
 
@@ -595,8 +586,8 @@ where
   fn set_top_level_scoring_clause(&mut self) -> Result<()> {
     if self.tie_breaker_multiplier == 0.0 {
       for ss in self.scorer_suppliers.iter_mut() {
-        // Sub-scorers also need to skip, since calls to `set_min_competitive_score` get
-        // propagated
+        // With a zero tie breaker the threshold applies to every child, so let
+        // child scorers skip noncompetitive hits too.
         ss.set_top_level_scoring_clause()?;
       }
     }

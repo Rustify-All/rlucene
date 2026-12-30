@@ -25,8 +25,8 @@ use std::fmt::{Display, Formatter};
 use std::thread;
 use std::time::Duration;
 
-/// Wraps a directory and retries lock acquisition after sleeping.
-/// Retrying in this way is discouraged.
+/// Retries lock contention after sleeping. Other errors propagate immediately.
+/// Avoid polling when the application can coordinate writers directly.
 pub struct SleepingLockWrapper<D> {
   in_: D,
   lock_wait_timeout: i64,
@@ -47,9 +47,14 @@ impl<D> SleepingLockWrapper<D> {
     Self::with_poll_interval(delegate, lock_wait_timeout, Self::DEFAULT_POLL_INTERVAL)
   }
 
-  /// Wraps `delegate`, sleeping `poll_interval` milliseconds between attempts.
-  /// `lock_wait_timeout` is the retry budget in milliseconds. Pass
-  /// [`Self::LOCK_OBTAIN_WAIT_FOREVER`] to keep trying indefinitely.
+  /// Allows `lock_wait_timeout / poll_interval` retries after the initial attempt.
+  /// With a zero poll interval, the timeout itself is the retry count. Pass
+  /// [`Self::LOCK_OBTAIN_WAIT_FOREVER`] for unlimited retries. Other negative
+  /// timeouts and negative intervals are rejected.
+  ///
+  /// After each contention error the caller sleeps for `poll_interval` milliseconds
+  /// before checking the budget, even on the last failure. The timeout therefore
+  /// limits retries rather than elapsed time.
   pub fn with_poll_interval(
     delegate: D,
     lock_wait_timeout: i64,
@@ -184,7 +189,8 @@ where
       }
     }
 
-    // The retry budget ran out. Keep the first acquisition error as the cause.
+    // Include the first contention error in the timeout message and attach
+    // it as a suppressed failure.
     let failure_reason = failure_reason
       .unwrap_or_else(|| LuceneError::lock_obtain_failed(format!("Lock obtain timed out: {self}")));
     let reason = format!("Lock obtain timed out: {self}: {failure_reason}");

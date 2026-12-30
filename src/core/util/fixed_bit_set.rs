@@ -584,6 +584,7 @@ impl Bits for FixedBitSet {
     Some(self)
   }
 
+  /// Returns an independent copy of the bits.
   fn copy_of(&self) -> Result<FixedBitSet> {
     Ok(self.clone())
   }
@@ -601,6 +602,7 @@ impl BitSet for FixedBitSet {
     Ok(())
   }
 
+  /// Sets the bit at `i` without changing other positions in the same word.
   fn set(&mut self, i: usize) -> Result<()> {
     debug_assert!(
       i < self.num_bits,

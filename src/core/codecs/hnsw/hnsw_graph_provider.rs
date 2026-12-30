@@ -22,21 +22,16 @@ use crate::core::util::hnsw::hnsw_graph::HnswGraph;
 pub trait HnswGraphProvider {
   type HnswGraph: HnswGraph;
 
-  /// Whether this reader provides the [`HnswGraphProvider`] capability.
+  /// Returns whether this reader can provide a graph for the requested
+  /// field. The default is `false`.
   fn is_hnsw_graph_provider(&self, _field: &str) -> bool {
     false
   }
 
-  /// Return the stored HnswGraph for the given field.
-  ///
-  /// # Arguments
-  /// * `field` - the field containing the graph
-  ///
-  /// # Returns
-  /// the HnswGraph for the given field if found
-  ///
-  /// # Errors
-  /// when reading potentially off-heap graph fails
+  /// Returns the stored graph for the requested field. Check
+  /// [`Self::is_hnsw_graph_provider`] for that field first. The default
+  /// returns an unsupported-operation error. A provider may also fail
+  /// while reading the graph from its backing storage.
   fn get_graph(&self, _field: &str) -> Result<Self::HnswGraph> {
     Err(LuceneError::unsupported_operation(""))
   }

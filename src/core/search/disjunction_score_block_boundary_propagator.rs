@@ -20,12 +20,11 @@ use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::search::scorer::Scorer;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
-/// A helper to propagate block boundaries for disjunctions. Because a disjunction matches if any of
-/// its sub clauses matches, it is tempting to return the minimum block boundary across all clauses.
-/// The problem is that it might then make the query slow when the minimum competitive score is high
-/// and low-scoring clauses no longer drive iteration. This struct computes block boundaries
-/// only across clauses whose maximum score is greater than or equal to the minimum competitive
-/// score, or the maximum scoring clause if there is no such clause.
+/// Chooses an inclusive block end for a disjunction. Taking the shortest block
+/// across all clauses can force frequent recalculation even when weak clauses
+/// no longer drive iteration. Order clauses by increasing global maximum score,
+/// breaking ties by iteration cost. Start at the first competitive clause, keeping
+/// the last clause as the lead even if all maxima fall below the threshold.
 pub struct DisjunctionScoreBlockBoundaryPropagator {
   cost: smallvec::SmallVec<Cost, 4>,
   lead_index: usize,
@@ -50,7 +49,8 @@ impl DisjunctionScoreBlockBoundaryPropagator {
       lead_index: 0,
     })
   }
-  /// Advances all scorers shallowly to `target`.
+  /// Propagates a shallow advance where needed and returns the inclusive block end.
+  /// The lead starts at the greater of `target` and its current document.
   pub(crate) fn advance_shallow<S>(
     &mut self,
     target: i32,
@@ -59,7 +59,7 @@ impl DisjunctionScoreBlockBoundaryPropagator {
   where
     S: Scorer,
   {
-    // For scorers that are below the lead index, just propagate.
+    // Advance lagging clauses below the lead without using their block ends.
     for i in 0..self.lead_index {
       let s = &mut scorers[self.cost[i].idx].scorer;
       if (s).scoring_doc_id()? < target {
@@ -67,7 +67,8 @@ impl DisjunctionScoreBlockBoundaryPropagator {
       }
     }
 
-    // For scorers above the lead index, we take the minimum boundary.
+    // Start with the lead block. Tighten its end with the later clauses that
+    // have not yet passed the target.
     let lead_idx = self.lead_index;
     let lead_scorer = &mut scorers[self.cost[lead_idx].idx];
     let doc_id = (lead_scorer.scorer).scoring_doc_id()?;
@@ -83,9 +84,9 @@ impl DisjunctionScoreBlockBoundaryPropagator {
       }
     }
 
-    // If the maximum scoring clauses are beyond `target`, then we use their
-    // document ID as a boundary. It helps not consider them when computing the
-    // maximum score and get a lower score upper bound.
+    // For the trailing run of high-scoring clauses already past the target,
+    // stop just before their earliest document. Their scores can then be
+    // excluded from the upper bound for this block.
     let mut i = self.cost.len() - 1;
     while i > self.lead_index {
       let scorer = &mut scorers[self.cost[i].idx];
@@ -101,9 +102,9 @@ impl DisjunctionScoreBlockBoundaryPropagator {
     Ok(upto)
   }
 
-  /// Set the minimum competitive score to filter out clauses that score less than this threshold.
+  /// Moves the lead forward past uncompetitive clauses, keeping at least one clause.
   pub(crate) fn set_min_competitive_score(&mut self, min_score: f32) {
-    // Update the lead index if necessary
+    // A maximum equal to the threshold is still competitive.
     while (self.lead_index + 1 < self.cost.len())
       && min_score > self.cost[self.lead_index].max_score
     {

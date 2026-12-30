@@ -72,7 +72,7 @@ pub trait BaseShapeDocValuesQuery: SpatialQueryBase + Clone {
       .field_info_by_name(field)?
       .is_none()
     {
-      // No docs in this segment indexed this field at all.
+      // A leaf without field metadata supplies no scorer.
       return Ok(None);
     }
     let iterator = ShapeDocValuesTwoPhaseIterator {
@@ -86,7 +86,9 @@ pub trait BaseShapeDocValuesQuery: SpatialQueryBase + Clone {
     }))
   }
 
-  /// Matches the doc value to the query.
+  /// Tests the shape against the query component. `Within` requires an
+  /// inside result. `Intersects` also accepts a crossing result. `Disjoint`
+  /// inverts the intersection test. Construction rejects `Contains`.
   fn r#match(&self, shape_doc_values: &mut Self::DocValues<'_>) -> Result<bool> {
     let query = self.spatial_query();
     let query_relation = query.get_query_relation();
@@ -101,9 +103,10 @@ pub trait BaseShapeDocValuesQuery: SpatialQueryBase + Clone {
     Ok(result)
   }
 
+  /// Estimates the cost of checking a candidate document against the query geometry.
   fn match_cost(&self) -> f32 {
-    // Multiply comparisons (estimated 60) by number of terms (averaged at 100).
-    // TODO: revisit
+    // Assume 100 tessellation entries and 60 comparisons per entry.
+    // TODO: Refine this estimate for shapes of different sizes.
     60.0 * 100.0
   }
 

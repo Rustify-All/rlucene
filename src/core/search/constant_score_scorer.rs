@@ -31,7 +31,8 @@ use crate::core::search::two_phase_iterator::{
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::fixed_bit_set::FixedBitSet;
 
-/// A constant-scoring scorer whose iteration mode is fixed by its state type.
+/// Returns the same score for each match. The state type selects ordinary or two-phase
+/// iteration and whether the scorer can stop when the competitive threshold rises.
 pub struct ConstantScoreScorer<S: DocIdSetIterator> {
   score: f32,
   state: S,
@@ -51,7 +52,8 @@ impl<D: DocIdSetIterator> ConstantScoreScorer<DisiState<D>> {
     }
   }
 
-  /// Selects the ordinary or competitive iterator mode at construction.
+  /// Enables early termination for `TopScores`. When the minimum score strictly exceeds
+  /// the constant, the competitive wrapper switches to an empty iterator.
   pub fn from_disi(score: f32, score_mode: ScoreMode, disi: D) -> ConstantScoreDisiScorer<D> {
     match score_mode {
       // TODO: Limit the competitive iterator wrapper to top-level scoring clauses.
@@ -64,7 +66,8 @@ impl<D: DocIdSetIterator> ConstantScoreScorer<DisiState<D>> {
   }
 }
 impl<T: TwoPhaseIterator> ConstantScoreScorer<TpiState<T>> {
-  /// Selects the ordinary or competitive two-phase mode at construction.
+  /// Preserves two-phase verification. In `TopScores` mode, a threshold above the constant
+  /// score replaces the approximation with an empty iterator.
   pub fn from_tpi(
     score: f32,
     score_mode: ScoreMode,

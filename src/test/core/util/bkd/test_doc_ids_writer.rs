@@ -190,6 +190,9 @@ where
 #[ignore = "nightly"]
 fn test_crash() -> Result<()> {
   let mut random = random();
+  // Repeat the indexing pattern that exposed a compiler crash upstream.
+  // Exercise closing an index with many identical points and numeric values
+  // even though the original runtime-specific failure does not apply here.
   let itrs = at_least(&mut random, 100);
 
   for _ in 0..itrs {

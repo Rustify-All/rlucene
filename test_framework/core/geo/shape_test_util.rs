@@ -27,10 +27,11 @@ use crate::core::util::numeric_utils::NumericUtils;
 use crate::test_framework::core::util::lucene_test_case::is_night_mode;
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
-/// generates random cartesian geometry; heavy reuse of GeoTestUtil
+/// Generates Cartesian test geometries using biased `f32` coordinate samples.
 pub struct ShapeTestUtil;
 impl ShapeTestUtil {
-  /// returns next pseudorandom polygon
+  /// Generates an irregular polygon, a box or a triangle. Nightly runs can
+  /// also generate regular polygons.
   pub fn next_polygon<R>(random: &mut R) -> Result<XYPolygon>
   where
     R: Rng + ?Sized,
@@ -51,7 +52,7 @@ impl ShapeTestUtil {
           gons,
         ) {
           Ok(polygon) => return Ok(polygon),
-          // Retry if the sampled polygon has invalid coordinates.
+          // Retry on invalid input and propagate other errors.
           Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {},
           Err(err) => return Err(err),
         }
@@ -185,8 +186,9 @@ impl ShapeTestUtil {
 
     XYPolygon::new(x_list, y_list, vec![])
   }
-  /// Creates a polygon with `gons` vertices approximately `radius` units from
-  /// the given x/y center, reducing the radius if needed to fit in `f32`.
+  /// Computes `gons` equally spaced vertices around the supplied center,
+  /// limiting the radius to the available `f32` range. The constructor gets
+  /// the computed y values first, so the returned polygon has its axes swapped.
   pub fn create_regular_polygon(
     center_x: f64,
     center_y: f64,
@@ -219,7 +221,8 @@ impl ShapeTestUtil {
     y[gons] = y[0];
     x[gons] = x[0];
 
-    // ShapeTestUtil stores y in result[0] and x in result[1].
+    // XYPolygon takes x first. This call supplies the computed y coordinates
+    // as x and the computed x coordinates as y.
     XYPolygon::new(y, x, vec![])
   }
   pub fn next_float<R>(random: &mut R) -> f32
@@ -235,7 +238,8 @@ impl ShapeTestUtil {
   {
     BiasedNumbers::random_float_between(random, min, max)
   }
-  /// Simple slow point in polygon check (for testing)
+  /// Reference crossing test for a Cartesian polygon without holes. A point
+  /// on the boundary counts as inside.
   // direct port of PNPOLY C code (https://www.ecse.rpi.edu/~wrf/Research/Short_Notes/pnpoly.html)
   // this allows us to improve the code yet still ensure we have its properties
   // it is under the BSD license
@@ -323,7 +327,7 @@ impl ShapeTestUtil {
   }
 }
 
-/// Float sampling used by randomizedtesting-runner 2.8.1.
+/// Biased `f32` sampling modeled on randomizedtesting-runner 2.8.1.
 struct BiasedNumbers;
 
 impl BiasedNumbers {
@@ -348,7 +352,7 @@ impl BiasedNumbers {
         + Self::EVIL_RANDOM_REPRESENTATION_BITS,
     );
 
-    // Exact range ends
+    // Try the exact endpoints before replacing infinite bounds.
     pick -= Self::EVIL_RANGE_LEFT;
     if pick < 0 || min == max {
       return min;
@@ -358,7 +362,7 @@ impl BiasedNumbers {
       return max;
     }
 
-    // If we're dealing with infinities, adjust them to discrete values.
+    // Move infinite bounds one representable step inward for the remaining strategies.
     assert!(min != max);
     if min.is_infinite() {
       min = min.next_up();
@@ -367,7 +371,7 @@ impl BiasedNumbers {
       max = max.next_down();
     }
 
-    // Numbers a few floating point representation steps (ulps) away from range ends.
+    // Take up to ten representable steps inward, stopping at the opposite bound.
     pick -= Self::EVIL_VERY_CLOSE_RANGE_ENDS;
     if pick < 0 {
       if random.random::<bool>() {
@@ -377,7 +381,7 @@ impl BiasedNumbers {
       }
     }
 
-    // Zero or near-zero values, if within the range.
+    // Include both signs of zero and nearby values when the range contains zero.
     if has_zero {
       pick -= Self::EVIL_ZERO_OR_NEAR;
       if pick < 0 {
@@ -391,14 +395,15 @@ impl BiasedNumbers {
       }
     }
 
-    // Simple proportional selection.
+    // Interpolate in f64 to avoid overflowing the difference between finite f32 bounds.
     pick -= Self::EVIL_SIMPLE_PROPORTION;
     if pick < 0 {
       return (f64::from(min) + ((f64::from(max) - f64::from(min)) * random.random::<f64>()))
         as f32;
     }
 
-    // Random representation space selection overselects tiny values, if allowed.
+    // Sample sortable integer encodings uniformly. This favors small magnitudes
+    // when the interval spans many exponents.
     pick -= Self::EVIL_RANDOM_REPRESENTATION_BITS;
     if pick < 0 {
       let from = NumericUtils::float_to_sortable_int(min);

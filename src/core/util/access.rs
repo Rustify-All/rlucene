@@ -20,19 +20,9 @@ use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
-/// A small abstraction that unifies access to an inner value `T`,
-/// regardless of whether it is:
-///
-/// - owned directly (`T`)
-/// - or shared behind synchronization (`Arc<Mutex<T>>`)
-///
-/// The key idea:
-/// - `with_ref`  provides shared (read-only) access
-/// - `with_mut`  provides exclusive (mutable) access
-///
-/// In the owned case, these are zero-cost abstractions.
-/// In the shared case, they correspond to locking a mutex for the
-/// duration of the closure.
+/// Calls a closure with a shared or mutable reference to `T`. Directly owned
+/// values pass through the borrow. For `Arc<Mutex<T>>`, both operations hold
+/// the mutex for the duration of the closure, including read-only access.
 pub trait MutAccess<T> {
   fn with_mut<R, F>(&mut self, f: F) -> R
   where
@@ -106,7 +96,9 @@ pub trait SharedAccessVec<T>: Clone + Default {
     F: FnOnce(&Vec<T>) -> R;
   fn slice_clone(&self, offset: usize, length: usize) -> Self;
   fn new() -> Self;
-  /// Constructs a buffer of `length` initialized elements.
+  /// Constructs `length` elements with `init` for `Vec` and `Cow`. The `Rc<Vec<T>>`
+  /// and `Arc<Vec<T>>` implementations reject this operation even for zero length.
+  /// Use [`Self::new`] for an empty vector or [`Self::from_vec`] to share an existing one.
   fn with_len<F>(length: usize, init: F) -> Result<Self>
   where
     F: FnMut() -> T;
@@ -147,7 +139,7 @@ impl<T: Clone> SharedAccessVec<T> for Cow<'_, Vec<T>> {
   }
 }
 
-// Vec<T>
+// A slice clone owns a copy of the selected elements.
 impl<T> SharedAccessVec<T> for Vec<T>
 where
   T: Clone,
@@ -180,7 +172,7 @@ where
     v
   }
 }
-// Rc<Vec<T>>
+// Cloning the Rc shares the vector. Cloning a slice allocates a new vector.
 impl<T> SharedAccessVec<T> for Rc<Vec<T>>
 where
   T: Clone,
@@ -212,7 +204,7 @@ where
     Rc::new(v)
   }
 }
-// Arc<Vec<T>>
+// Cloning the Arc shares the vector. Cloning a slice allocates a new vector.
 impl<T> SharedAccessVec<T> for Arc<Vec<T>>
 where
   T: Clone,

@@ -17,18 +17,18 @@
 use crate::core::util::attribute::Attribute;
 use crate::core::util::error::lucene_error::Result;
 
-/// The start and end character offset of a token.
+/// The half-open range of the token in the source text. Lucene's text
+/// tokenizers report offsets in UTF-16 code units, corrected for character
+/// filters. A supplementary character contributes two units but occupies
+/// a single slot in a Rust character term buffer.
 pub trait OffsetAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
 
-  /// Returns this token's starting offset, the position of the first
-  /// character of this token in the source text.
-  ///
-  /// [`Self::end_offset`] minus `start_offset()` may differ from the term
-  /// length if a stemmer or another filter has changed the text.
-  ///
-  /// See also: [`Self::set_offset`]
+  /// Returns the token's inclusive start in the source. The difference
+  /// between [`Self::end_offset`] and this value can differ from the term
+  /// length, for example after stemming or when a character takes two
+  /// UTF-16 units. See [`Self::set_offset`].
   fn start_offset(&self) -> i32;
 
   /// Sets the starting and ending offset.
@@ -41,13 +41,9 @@ pub trait OffsetAttribute: Attribute {
   /// See also: [`Self::start_offset`], [`Self::end_offset`]
   fn set_offset(&mut self, start_offset: i32, end_offset: i32) -> Result<()>;
 
-  /// Returns this token's ending offset, one greater than the position of the
-  /// last character of this token in the source text.
-  ///
-  /// The length of the token in the source text is `end_offset() -
-  /// start_offset()`.
-  ///
-  /// See also: [`Self::set_offset`]
+  /// Returns the token's exclusive end in the source. Subtract
+  /// [`Self::start_offset`] to obtain its original span in the same
+  /// offset units. See [`Self::set_offset`].
   fn end_offset(&self) -> i32;
 }
 

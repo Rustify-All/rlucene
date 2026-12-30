@@ -46,7 +46,8 @@ use std::fmt::{Debug, Formatter, Write};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// XYGeometry query for [`XYDocValuesField`](super::xy_doc_values_field::XYDocValuesField).
+/// Scans the packed values of an [`XYDocValuesField`](super::xy_doc_values_field::XYDocValuesField).
+/// The first decoded point contained in the combined geometry matches the document.
 #[derive(Clone)]
 pub struct XYDocValuesPointInGeometryQuery {
   id: Identity,

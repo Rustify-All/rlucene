@@ -60,7 +60,9 @@ use std::collections::HashMap;
 use std::mem;
 use std::sync::Arc;
 
-/// Reads scalar quantized vectors from the index segments.
+/// Reads scalar-quantized vectors and their document mappings from index segments.
+///
+/// This experimental API may change in future versions.
 pub struct Lucene99ScalarQuantizedVectorsReader<I, R, F> {
   fields: HashMap<i32, Box<FieldEntry>>,
   quantized_vector_data: Arc<I>,
@@ -205,10 +207,10 @@ where
     }
 
     let quantized_vector_bytes = if field_entry.bits <= 4 && field_entry.compress {
-      // two dimensions -> one byte
+      // Two dimensions per byte, followed by the f32 score correction.
       ((dimension_usize + 1) >> 1) + BitUtil::FLOAT_BYTES
     } else {
-      // one dimension -> one byte
+      // One byte per dimension, followed by the same correction.
       dimension_usize + BitUtil::FLOAT_BYTES
     };
     let num_quantized_vector_bytes = quantized_vector_bytes
@@ -402,7 +404,8 @@ where
     B: Bits,
     K: KnnCollector,
   {
-    // don't scan stored field data. If we didn't index it, produce no search results
+    // This flat reader supplies values and scorers. Its search entry
+    // point does no traversal and leaves the collector untouched.
     Ok(())
   }
 
@@ -418,7 +421,8 @@ where
     B: Bits,
     K: KnnCollector,
   {
-    // don't scan stored field data. If we didn't index it, produce no search results
+    // This flat reader supplies values and scorers. Its search entry
+    // point does no traversal and leaves the collector untouched.
     Ok(())
   }
 }
@@ -585,7 +589,7 @@ impl FieldEntry {
           ));
         }
         let confidence_interval = f32::from_bits(float_bits as u32);
-        // indicates a dynamic interval, which shouldn't be provided in this version
+        // Legacy metadata must specify a fixed interval. Zero requests dynamic selection.
         if confidence_interval == DYNAMIC_CONFIDENCE_INTERVAL {
           return Err(LuceneError::corrupt_index(format!(
             "Invalid confidence interval for scalar quantizer: {}",
@@ -598,7 +602,7 @@ impl FieldEntry {
         let max_quantile = f32::from_bits(input.read_int()? as u32);
         scalar_quantizer = Some(ScalarQuantizer::new(min_quantile, max_quantile, 7)?);
       } else {
-        input.read_int()?; // confidenceInterval, unused
+        input.read_int()?; // The stored quantiles suffice for scoring.
         bits = input.read_byte()?;
         compress = input.read_byte()? == 1;
         let min_quantile = f32::from_bits(input.read_int()? as u32);

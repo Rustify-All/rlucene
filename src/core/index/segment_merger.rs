@@ -53,11 +53,8 @@ use crate::test_framework::core::util::failure_context::{
 use std::sync::Arc;
 use std::time::Instant;
 
-/// The `SegmentMerger` struct combines two or more segments represented by
-/// [`IndexReader`](crate::core::index::index_reader::IndexReader)s, into a single segment. Call the `merge` method to combine
-/// the segments.
-///
-/// See [`SegmentMerger::merge`].
+/// Combines the live documents of the supplied codec readers into one segment.
+/// [`SegmentMerger::merge`] writes the components using the destination codec.
 pub(crate) struct SegmentMerger<'a, D1, D2, CR>
 where
   CR: CodecReader,
@@ -230,7 +227,8 @@ where
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       let mut norms_merge_instance = None;
       if let Some(ref mut norms) = norms {
-        // Use the merge instance in order to reuse the same IndexInput for all terms
+        // Pass the optional merge instance to postings so a codec can reuse an input
+        // across terms. When none is supplied, the consumer receives None.
         norms_merge_instance = norms.get_merge_instance()?;
       }
 
@@ -275,15 +273,8 @@ where
       Arc::new(self.field_infos_builder.finish_and_take_names()?);
     Ok(())
   }
-  /// Merge stored fields from each of the segments into the new one.
-  ///
-  /// # Returns
-  ///
-  /// The number of documents in all of the readers.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the index is corrupt or if there is a low-level I/O error.
+  /// Merges stored fields in output document order and returns the number of live
+  /// documents written. Propagates merge and close failures.
   fn merge_fields(&mut self) -> Result<i32> {
     let mut fields_writer = self
       .merge_state
@@ -299,10 +290,8 @@ where
       std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fields_writer.close()));
     IOUtils::use_or_suppress_caught_result(merge_result, close_result)
   }
-  /// Merge the term vectors from each of the segments into the new one.
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level I/O error.
+  /// Merges term vectors and returns the number of documents written. Debug builds
+  /// compare the count with the output segment’s `max_doc`.
   fn merge_term_vectors(&mut self) -> Result<i32> {
     let mut term_vectors_writer = self
       .merge_state
@@ -398,19 +387,17 @@ where
     Ok(())
   }
 
-  /// True if any merging should happen
+  /// Returns whether at least one document would survive the merge.
   pub(crate) fn should_merge(&self) -> Result<bool> {
     Ok(self.merge_state.segment_info.max_doc()? > 0)
   }
-  /// Merges the readers into the directory supplied when this value was created.
+  /// Writes one segment to the output directory supplied at construction. Build the
+  /// combined field metadata first. Merge stored fields, then norms before postings,
+  /// followed by any DocValues, points, vectors and term vectors. Write the final
+  /// field metadata after those components have finished.
   ///
-  /// # Returns
-  ///
-  /// The number of documents that were merged.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the index is corrupt or if there is a low-level I/O error.
+  /// The output document count is recorded in the segment metadata. Returns an error
+  /// for an empty output, corrupt input or failure to write or close a component.
   pub(crate) fn merge(&mut self) -> Result<()> {
     #[cfg(test)]
     let _execution_scope =
@@ -510,7 +497,7 @@ where
       }
     }
     if self.merge_state.merge_field_infos.has_term_vectors() {
-      // Write field metadata after merging the per-field data.
+      // Merge term vectors after the other per-field data and before writing FieldInfos.
       Self::merge_with_logging(
         || self.merge_term_vectors(),
         "term vectors",
@@ -518,6 +505,7 @@ where
       )?;
     }
     Self::merge_with_logging_with_name(
+      // Write the final field metadata after all per-field consumers have run.
       |sws, srs| self.merge_field_infos_with_state(sws, srs),
       &segment_write_state,
       &segment_read_state,

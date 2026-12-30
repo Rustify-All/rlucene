@@ -36,11 +36,11 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// Extension of [`PostingsWriterBase`], adding a push API for writing each
-/// element of the postings. This API is somewhat analogous to an XML SAX API,
-/// while [`PostingsWriterBase`] is more like an XML DOM API.
-///
-/// See also [`PostingsWriterBase`].
+/// Implements [`PostingsWriterBase`] by pulling postings for a term and
+/// forwarding document and position callbacks to the wrapped writer.
+/// The field options select the postings features to request. With
+/// neither offsets nor payloads, the position loop can use a simpler
+/// callback without fetching either value.
 pub struct PushPostingsWriterBase<S> {
   enum_flags: i32,
 
@@ -67,10 +67,8 @@ pub struct FieldWriteOptions {
 
 impl<S> PushPostingsWriterBase<S> {
   #[allow(clippy::too_many_arguments)]
-  /// # Parameters
-  /// - `field_info`: It is just a placeholder value; it should be initialized
-  ///   as None, but I don't want to add extra wrapping around it. It would be
-  ///   set in [`set_field`](Self::set_field) before used
+  /// Wraps `sub` with no current field. [`Self::set_field`] installs the field
+  /// metadata and sets the postings flags before the first term is written.
   pub fn new(sub: S) -> Self {
     let options = FieldWriteOptions {
       write_freqs: false,
@@ -322,9 +320,8 @@ where
       .sub
       .encode_term_with_option(out, field_info, state, absolute, &self.options)
   }
-  /// Sets the current field for writing, and returns the fixed length of
-  /// `&[i64]` metadata (which is fixed per field), called when the
-  /// writing switches to another field.
+  /// Selects the field, derives the postings flags for frequencies, positions,
+  /// offsets and payloads, then notifies the underlying writer of the change.
   fn set_field(&mut self, field_info: &Arc<FieldInfo>) {
     self.index_options = *field_info.get_index_options();
     let options = &mut self.options;
@@ -353,7 +350,7 @@ where
   }
 }
 pub trait PushPostingsWriterBaseAbstract: PostingsWriterBase {
-  /// Return a newly created empty TermState
+  /// Creates an empty term state for a term that has postings.
   fn new_term_state(&mut self) -> Result<Self::TermState>;
 
   /// Start a new term.
@@ -361,9 +358,9 @@ pub trait PushPostingsWriterBaseAbstract: PostingsWriterBase {
   /// if the term has at least one document.
   fn start_term(&mut self, options: &FieldWriteOptions) -> Result<()>;
 
-  /// Finishes the current term. The provided [`BlockTermState`](crate::core::codecs::block_term_state::BlockTermState) contains
-  /// the term's summary statistics and will hold metadata from PBF when
-  /// returned.
+  /// Completes a nonempty term. The state already contains the document
+  /// frequency and either the total term frequency or `-1` if frequencies
+  /// are omitted. Store the codec's postings metadata in the same state.
   fn finish_term(&mut self, state: &mut Self::TermState, options: &FieldWriteOptions)
   -> Result<()>;
 
@@ -379,11 +376,10 @@ pub trait PushPostingsWriterBaseAbstract: PostingsWriterBase {
   where
     NDV: NumericDocValues;
 
-  /// Add a new position and payload, and start/end offset.
-  /// An absent payload means no payload; a present payload with zero length
-  /// also means no payload. Caller may reuse the [`BytesRef`] for the payload
-  /// between calls (method must fully consume the payload).
-  /// `start_offset` and `end_offset` will be -1 when offsets are not indexed.
+  /// Writes one position. Both `None` and an empty payload mean no payload.
+  /// Consume the borrowed [`BytesRef`] during this call because its storage
+  /// may be reused for the next position. Both offsets are `-1` when the
+  /// field omits offsets.
   fn add_position(
     &mut self,
     position: i32,

@@ -84,7 +84,8 @@ impl FSLockFactory for SimpleFSLockFactory {
     {
       Ok(file) => {
         file.close()?;
-        // Save the timestamp so validation can detect a replaced lock file.
+        // Record the creation time if available, falling back to modification
+        // time. Validation uses the same choice to detect replacement.
         let metadata = fs::metadata(&lock_file)
           .map_err(|e| LuceneError::io_with_path(lock_file.to_string_lossy().into_owned(), e))?;
         let creation_time = metadata
@@ -94,7 +95,8 @@ impl FSLockFactory for SimpleFSLockFactory {
         Ok(SimpleFSLock::new(lock_file, creation_time))
       },
       Err(e) if e.kind() == ErrorKind::AlreadyExists || e.kind() == ErrorKind::PermissionDenied => {
-        // Report lock contention while retaining the underlying filesystem error.
+        // Treat both AlreadyExists and PermissionDenied as acquisition failures.
+        // Attach the filesystem error so callers can distinguish the two.
         let error = LuceneError::io_with_path(lock_file.to_string_lossy().into_owned(), e);
         let mut lock_obtain_failed_error =
           LuceneError::lock_obtain_failed(format!("Lock held elsewhere: {}", lock_file.display()));
@@ -200,8 +202,8 @@ impl Lock for SimpleFSLock {
       .map_err(|e| LuceneError::io_with_path(self.path.to_string_lossy().into_owned(), e))?;
     #[cfg(target_os = "macos")]
     let changed = {
-      // Compare macOS creation times at whole-second precision.
-      // Keep SystemTime storage and floor both values, including before the epoch.
+      // Compare the chosen timestamps at whole-second precision on macOS.
+      // Floor both SystemTime values, including those before the epoch.
       let [expected, actual] = [self.creation_time, creation_time].map(|time| {
         match time.duration_since(SystemTime::UNIX_EPOCH) {
           Ok(duration) => i128::from(duration.as_secs()),

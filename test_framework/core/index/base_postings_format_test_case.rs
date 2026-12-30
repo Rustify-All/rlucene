@@ -488,7 +488,7 @@ where
       }
     }
 
-    // Also test seekCeil.
+    // Also seek to the first term greater than or equal to each target.
     for _ in 0..10 {
       let term = BytesRef::<Vec<u8>>::from_string(&self.state.random_realistic_unicode_string());
       if terms_enum.seek_ceil(&term)? == SeekStatus::NotFound {

@@ -58,7 +58,9 @@ pub struct Tessellator {
 type NodeId = usize;
 // Use the vertex count as a heuristic for switching to Morton order.
 const VERTEX_THRESHOLD: isize = 80;
-/// Tracks the triangulation phase across polygon splits without recursive calls.
+/// Recovery stage for one ring. Retry filtering and local repairs in the
+/// same loop. After a successful split, recursively clip each subring
+/// starting again at `Init`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum State {
   Init,
@@ -121,7 +123,8 @@ impl Tessellator {
       outer_node = mesh.eliminate_holes(polygon, outer_node)?;
     }
 
-    // If the shape crosses VERTEX_THRESHOLD, use z-order curve hashing.
+    // Count input vertices, including closing vertices and holes, until
+    // the count exceeds 80. Smaller rings use the ordinary scan.
     let mut threshold = VERTEX_THRESHOLD - polygon.num_points() as isize;
     let mut i = 0;
     while threshold >= 0 && i < polygon.num_holes() {
@@ -164,8 +167,11 @@ impl Tessellator {
     Self::tessellate_xy_with_monitor::<NoMonitor>(polygon, check_self_intersections, None)
   }
 
-  /// Triangulates a Cartesian polygon and reports intermediate steps to a monitor.
-  /// Use [`Self::tessellate_xy`] when no monitor is needed.
+  /// Triangulates a Cartesian polygon with optional self-intersection checks
+  /// and progress callbacks. With a monitor, snapshots call [`Point::new`]
+  /// with y as latitude and x as longitude. This can reject otherwise valid
+  /// Cartesian coordinates outside the geographic ranges. Use
+  /// [`Self::tessellate_xy`] when no monitor is needed.
   pub fn tessellate_xy_with_monitor<M: Monitor>(
     polygon: &XYPolygon,
     check_self_intersections: bool,
@@ -198,7 +204,8 @@ impl Tessellator {
       outer_node = mesh.eliminate_holes_xy(polygon, outer_node)?;
     }
 
-    // If the shape crosses VERTEX_THRESHOLD, use z-order curve hashing.
+    // Count input vertices, including closing vertices and holes, until
+    // the count exceeds 80. Smaller rings use the ordinary scan.
     let mut threshold = VERTEX_THRESHOLD - polygon.num_points() as isize;
     let mut i = 0;
     while threshold >= 0 && i < polygon.num_holes() {
@@ -258,7 +265,8 @@ impl Tessellator {
         last_node = Some(self.insert_node(x, y, index, i, last_node, is_geo)?);
       }
     }
-    // If the first and last nodes are the same, remove the end node and set last_node to the start.
+    // The closing vertex repeats the first vertex's coordinates.
+    // Unlink the last node and follow its retained link to the first.
     if let Some(last) = last_node
       && self.is_vertex_equals(last, self.nodes[last].next)
     {
@@ -266,7 +274,7 @@ impl Tessellator {
       last_node = Some(self.nodes[last].next);
     }
 
-    // Filter the ring starting at the last inserted vertex and return a surviving node, if any.
+    // Continue filtering from the retained ring position, if there is one.
     Ok(last_node.map(|last| self.filter_points(last, None)))
   }
 
@@ -332,7 +340,7 @@ impl Tessellator {
     mut hole_list: Vec<(NodeId, Hole<'_>)>,
     mut outer_node: NodeId,
   ) -> NodeId {
-    // Sort the hole vertices by x coordinate.
+    // Order holes by the x and then y coordinates of their leftmost vertices.
     hole_list.sort_by(|(node_a, _), (node_b, _)| {
       let p_node_a = &self.nodes[*node_a];
       let p_node_b = &self.nodes[*node_b];
@@ -340,7 +348,7 @@ impl Tessellator {
       if diff == 0.0 {
         diff = p_node_a.get_y() - p_node_b.get_y();
         if diff == 0.0 {
-          // Same hole node.
+          // Distinct holes can share this point. Compare the lower of each pair of neighboring y values.
           let a = CoreHelper::min_f64(
             self.nodes[p_node_a.previous].get_y(),
             self.nodes[p_node_a.next].get_y(),
@@ -401,7 +409,7 @@ impl Tessellator {
       // Compute if the bridge overlaps with a polygon edge.
       let from_polygon = self.is_point_in_line(outer_node, self.nodes[outer_node].next, hole_node)
         || self.is_point_in_line(hole_node, self.nodes[hole_node].next, outer_node);
-      // Split the resulting polygon.
+      // Splice the hole and shell into one ring using copies of the bridge endpoints.
       let node = self.split_polygon(outer_node, hole_node, from_polygon);
       // Filter the split nodes.
       self.filter_points(node, Some(self.nodes[node].next));
@@ -451,7 +459,7 @@ impl Tessellator {
       }
     }
     if let Some((shared_vertex, shared_vertex_connection)) = shared {
-      // Split the resulting polygon.
+      // Splice the hole and shell into one ring using copies of the bridge endpoints.
       let node = self.split_polygon(shared_vertex_connection, shared_vertex, true);
       // Filter the split nodes.
       self.filter_points(node, Some(self.nodes[node].next));
@@ -585,9 +593,9 @@ impl Tessellator {
       return Some(self.nodes[connection].previous);
     }
 
-    // 2. Look for points inside the triangle of the hole point, segment intersection, and endpoint.
-    // It is a valid connection iff there are no points found.
-    // Otherwise choose the point of the minimum angle with the ray as the connection point.
+    // 2. Keep the chosen endpoint unless a locally visible vertex in the
+    // triangle formed by the hole, ray intersection and endpoint offers
+    // a bridge. Minimize the angle to the ray, breaking ties toward larger x.
     let stop = connection;
     let mx = self.nodes[connection].get_x();
     let my = self.nodes[connection].get_y();
@@ -609,7 +617,7 @@ impl Tessellator {
           hy,
         )
       {
-        let tan = (hy - node.get_y()).abs() / (hx - node.get_x()); // tangential
+        let tan = (hy - node.get_y()).abs() / (hx - node.get_x()); // Absolute slope of the proposed bridge.
         if (tan < tan_min || (tan == tan_min && node.get_x() > self.nodes[connection].get_x()))
           && self.is_locally_inside(p, hole_node)
         {
@@ -625,7 +633,7 @@ impl Tessellator {
     Some(connection)
   }
 
-  /// Finds the left-most hole of a polygon ring.
+  /// Finds the ring vertex with minimum x, breaking ties by minimum y.
   fn fetch_leftmost(&self, start: NodeId) -> NodeId {
     let mut node = start;
     let mut left_most = start;
@@ -697,7 +705,7 @@ impl Tessellator {
             ca_from_polygon,
           ));
           self.remove_node(curr_ear, ca_from_polygon);
-          // Skipping to the next node leaves fewer sliver triangles.
+          // Skip the immediate successor after clipping to reduce sliver triangles.
           curr_ear = self.nodes[next_node].next;
           stop = curr_ear;
         } else {
@@ -757,7 +765,8 @@ impl Tessellator {
     if morton_optimized {
       return self.morton_is_ear(ear);
     }
-    // Make sure there aren't other points inside the potential ear.
+    // Reject the ear if it contains a reflex or collinear vertex.
+    // The triangle test includes points on the edges.
     let ear = &self.nodes[ear];
     let prev = &self.nodes[ear.previous];
     let next = &self.nodes[ear.next];
@@ -994,7 +1003,9 @@ impl Tessellator {
     Ok(self.signed_area(start, start) == 0.0)
   }
 
-  /// Checks whether the edge from `a` to `b` overlaps a polygon edge.
+  /// Scans the linked ring for self-intersections, optionally narrowing
+  /// candidate pairs by Morton order. Reports proper crossings and collinear
+  /// original edges that pass the strict bounding-box overlap checks.
   fn check_intersection(&self, a: NodeId, is_morton: bool) -> Result<()> {
     let mut next = self.nodes[a].next;
     loop {
@@ -1031,7 +1042,7 @@ impl Tessellator {
     let min_z = BitUtil::interleave(min_tx, min_ty) as u64;
     let max_z = BitUtil::interleave(max_tx, max_ty) as u64;
 
-    // Look for points inside the edge in both directions.
+    // Scan candidate vertices in both directions along the Morton links.
     let mut p = self.nodes[b].previous_z;
     let mut n = self.nodes[b].next_z;
     while let Some(pi) = p
@@ -1126,7 +1137,8 @@ impl Tessellator {
     Ok(())
   }
 
-  /// Computes if the edge defined by a and b overlaps a polygon edge.
+  /// Finds a segment containing both endpoints and returns its boundary
+  /// flag. A segment introduced as an interior diagonal has a clear flag.
   fn is_edge_from_polygon(&self, a: NodeId, b: NodeId, is_morton: bool) -> bool {
     if is_morton {
       return self.is_morton_edge_from_polygon(a, b);
@@ -1164,7 +1176,7 @@ impl Tessellator {
     let min_z = BitUtil::interleave(min_tx, min_ty) as u64;
     let max_z = BitUtil::interleave(max_tx, max_ty) as u64;
 
-    // Look for points inside the edge in both directions.
+    // Scan candidate vertices in both directions along the Morton links.
     let mut p = av.previous_z;
     let mut n = av.next_z;
     while let Some(pi) = p
@@ -1229,6 +1241,7 @@ impl Tessellator {
     false
   }
 
+  /// Tests whether the given vertex lies on the segment from `a` to `b`, including its endpoints.
   fn is_point_in_line(&self, a: NodeId, b: NodeId, point: NodeId) -> bool {
     self.is_point_in_line_xy(a, b, self.nodes[point].get_x(), self.nodes[point].get_y())
   }
@@ -1259,7 +1272,9 @@ impl Tessellator {
     false
   }
 
-  /// Links two polygon vertices using a bridge.
+  /// Copies both bridge endpoints and reconnects the ring links. Connecting
+  /// two rings joins them, while connecting two vertices of one ring splits
+  /// it into two. The new nodes retain the original vertex indices.
   fn split_polygon(&mut self, a: NodeId, b: NodeId, edge_from_polygon: bool) -> NodeId {
     let a2 = self.nodes.len();
     self.nodes.push(self.nodes[a]);
@@ -1387,7 +1402,7 @@ impl Tessellator {
       next.get_y(),
     );
     if signed_area == 0.0 {
-      // Parallel.
+      // A collinear corner fails this local visibility test.
       false
     } else if signed_area < 0.0 {
       // If a is clockwise.
@@ -1480,7 +1495,9 @@ impl Tessellator {
     false
   }
 
-  /// Determines whether two line segments intersect.
+  /// Checks whether the two endpoints of each segment lie on different
+  /// sides of the other line using `area > 0`. Zero and negative areas
+  /// fall on the same side of this test.
   #[allow(clippy::too_many_arguments)]
   pub fn lines_intersect(
     ax0: f64,
@@ -1642,7 +1659,7 @@ impl Tessellator {
     let mut value = Node::new(x, y, index, vertex_index, is_geo, node)?;
     match last_node {
       None => {
-        // The non-null previous and next links already point to this node.
+        // The first node already links to itself in the ring. Initialize its Z-order links too.
         value.previous_z = Some(node);
         value.next_z = Some(node);
       },
@@ -1666,7 +1683,8 @@ impl Tessellator {
     Ok(node)
   }
 
-  /// Removes a node from the doubly linked list.
+  /// Bypasses the node in polygon and Morton order. Assigns the replacement
+  /// edge flag to the predecessor. The removed node retains its own links.
   fn remove_node(&mut self, node: NodeId, edge_from_polygon: bool) {
     let n = self.nodes[node];
     self.nodes[n.next].previous = n.previous;
@@ -1680,6 +1698,7 @@ impl Tessellator {
     }
   }
 
+  /// Tests for exact equality of the two vertices' X and Y coordinates.
   fn is_vertex_equals(&self, a: NodeId, b: NodeId) -> bool {
     self.is_vertex_equals_xy(a, self.nodes[b].get_x(), self.nodes[b].get_y())
   }
@@ -1689,13 +1708,14 @@ impl Tessellator {
   }
 }
 
-/// Compute signed area of triangle, negative means convex angle and positive
-/// reflex angle.
+/// Returns the negated two-dimensional cross product. For an ear candidate
+/// a negative value denotes a convex corner, zero a collinear corner and
+/// a positive value a reflex corner.
 fn area(a_x: f64, a_y: f64, b_x: f64, b_y: f64, c_x: f64, c_y: f64) -> f64 {
   (b_y - a_y) * (c_x - b_x) - (b_x - a_x) * (c_y - b_y)
 }
 
-/// Compute whether point is in a candidate ear.
+/// Tests all three half-planes of a candidate ear, including its edges.
 #[allow(clippy::too_many_arguments)]
 fn point_in_ear(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> bool {
   (cx - x) * (ay - y) - (ax - x) * (cy - y) >= 0.0
@@ -1716,13 +1736,14 @@ pub const MONITOR_COMPLETED: &str = "COMPLETED";
 /// so far created by the algorithm. The slices are borrowed for the duration of each
 /// callback. Copy their contents to retain a snapshot.
 pub trait Monitor {
-  /// Each loop of the main earclip algorithm will call this with the current state.
+  /// Receives the current ring and accumulated triangles before an ear
+  /// test. Completion and empty-result failure notifications omit the ring.
   fn current_state(&mut self, status: &str, points: Option<&[Point]>, tessellation: &[Triangle]);
 
-  /// When a new polygon split is entered for mode=SPLIT, this is called.
+  /// Receives both filtered rings before recursive triangulation begins.
   fn start_split(&mut self, status: &str, left_polygon: &[Point], right_polygon: &[Point]);
 
-  /// When a polygon split is completed, this is called.
+  /// Called after both subrings have been triangulated successfully.
   fn end_split(&mut self, status: &str);
 }
 
@@ -1881,7 +1902,7 @@ impl Node {
     self.raw_y
   }
 
-  // Node.toString needs the ring to resolve each neighbor's original vertex index.
+  // Resolve both neighboring node IDs to their original vertex indices for diagnostics.
   fn format_links(&self, nodes: &[Node]) -> String {
     format!(
       "{} <- {} -> {}",
@@ -1932,27 +1953,28 @@ impl Triangle {
     }
   }
 
-  /// get quantized x value for the given vertex
+  /// Returns the encoded x coordinate for vertex 0, 1 or 2.
   pub fn get_encoded_x(&self, vertex: usize) -> i32 {
     self.vertex[vertex].x
   }
 
-  /// get quantized y value for the given vertex
+  /// Returns the encoded y coordinate for vertex 0, 1 or 2.
   pub fn get_encoded_y(&self, vertex: usize) -> i32 {
     self.vertex[vertex].y
   }
 
-  /// get y value for the given vertex
+  /// Returns the original y coordinate for vertex 0, 1 or 2.
   pub fn get_y(&self, vertex: usize) -> f64 {
     self.vertex[vertex].raw_y
   }
 
-  /// get x value for the given vertex
+  /// Returns the original x coordinate for vertex 0, 1 or 2.
   pub fn get_x(&self, vertex: usize) -> f64 {
     self.vertex[vertex].raw_x
   }
 
-  /// get if edge is shared with the polygon for the given edge
+  /// Returns whether the edge starting at vertex 0, 1 or 2 belongs to the
+  /// original polygon. The corresponding edges are AB, BC and CA.
   pub fn is_edge_from_polygon(&self, start_vertex: usize) -> bool {
     self.edge_from_polygon[start_vertex]
   }

@@ -42,7 +42,7 @@ use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::RngExt;
 
-/// Simple tests for ShapeDocValuesField.
+/// Tests shape doc values relations, bounding boxes, centroids and variable-length encodings.
 #[allow(dead_code)] // for quick search
 struct TestShapeDocValues;
 
@@ -54,13 +54,14 @@ fn test_simple_doc_value() -> Result<()> {
   let mut dv = LatLonShapeDocValues::from_tessellation(get_tessellation_from_polygon(
     &get_test_polygon_with_hole()?,
   )?)?;
-  // tests geometry inside a hole and crossing
+  // Probe near the second hole. The encoded shape must be outside this small rectangle.
   assert_eq!(
     dv.relate(&lat_lon_geometry::create(&[Rectangle::new(
       -0.25, -0.24, -3.8, -3.7
     )?])?)?,
     Relation::CellOutsideQuery
   );
+  // For the larger rectangle, rule out CellCrossesQuery without requiring a specific alternative.
   assert_ne!(
     dv.relate(&lat_lon_geometry::create(&[Rectangle::new(
       -1.2, 1.2, -1.5, 1.7
@@ -165,8 +166,8 @@ fn compute_centroid<G: PolygonGeometry>(p: &G) -> Result<G::Point> {
   G::create_point(num_x_ply / total_signed_area, num_y_ply / total_signed_area)
 }
 
-/// Compute the bounding box from the tessellation. Test utils may create self-crossing
-/// polygons cleaned by the tessellator.
+/// Compute the bounds from the decoded tessellation. Quantization and
+/// the removal of vertices during tessellation can change the extrema.
 fn compute_bounding_box<G: PolygonGeometry>(p: &G) -> Result<G::Rectangle> {
   let tess = G::get_tessellation(p)?;
   let mut min_x = f64::MAX;
@@ -208,20 +209,20 @@ fn test_explicit_lat_lon_polygon_centroid() -> Result<()> {
 /// Ensures the variable integer and long sizes agree with the bytes written by ByteBuffersDataOutput.
 #[test]
 fn test_variable_value_sizes() -> Result<()> {
-  // scratch buffer
+  // Append both encodings to a single buffer and measure each write separately.
   let mut out = ByteBuffersDataOutput::new();
   let mut random = random();
 
   let mut i = 0;
   while i < random.random_range(100..500) {
-    // test variable int sizes
+    // Measure the VInt from the previous end of the buffer.
     let test_int = random.random_range(0..i32::MAX);
     let p_b = out.size();
     out.write_vint(test_int)?;
     let p_a = out.size();
     assert_eq!(vint_size(test_int), (p_a - p_b) as i32);
 
-    // test variable long sizes
+    // The end of the VInt is the start of the VLong.
     let test_long = random.random_range(0..i64::MAX);
     out.write_vlong(test_long)?;
     assert_eq!(i64::from(vlong_size(test_long)), (out.size() - p_a) as i64);
@@ -245,7 +246,7 @@ fn get_test_polygon_with_hole() -> Result<Polygon> {
   Polygon::new(poly.get_poly_lats(), poly.get_poly_lons(), [inner, inner2])
 }
 
-// Select the Geometry overload and coordinate conversions by polygon type.
+// Each polygon type supplies its point and rectangle types, coordinate decoding and tessellation.
 trait PolygonGeometry: Geometry {
   type Point: Geometry;
   type Rectangle: Geometry;
@@ -343,7 +344,7 @@ fn get_tessellation_from_xy_polygon(p: &XYPolygon) -> Result<Vec<DecodedTriangle
   Ok(tess)
 }
 
-/// Compute signed area of rectangle.
+/// Returns the area of the latitude/longitude bounding box in square degrees.
 fn area(p: &Polygon) -> f64 {
   (p.max_lon - p.min_lon) * (p.max_lat - p.min_lat)
 }

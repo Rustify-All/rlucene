@@ -26,15 +26,14 @@ use crate::core::store::directory::Directory;
 use crate::core::util::info_stream::{InfoStream, InfoStreamMT};
 use std::time::Instant;
 
-/// A very simple merged segment warmer that just ensures data structures are initialized.
+/// Warms a merged segment by requesting terms, norms and the appropriate DocValues
+/// for each field, then reading stored fields and term vectors for document zero.
 pub struct SimpleMergedSegmentWarmer {
   info_stream: InfoStreamMT,
 }
 
 impl SimpleMergedSegmentWarmer {
-  /// Creates a new [`SimpleMergedSegmentWarmer`].
-  ///
-  /// * `info_stream` - [`InfoStream`] to log statistics about warming.
+  /// Uses `info_stream` to report field counts and elapsed time when `SMSW` is enabled.
   pub fn new(info_stream: InfoStreamMT) -> Self {
     Self { info_stream }
   }

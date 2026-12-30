@@ -20,11 +20,11 @@ use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
 use crate::test_framework::f64_equals;
 use std::fmt::Write as _;
 
-/// Simple WKT parsing tests.
+/// Checks WKT geometry variants, coordinate order, empty inputs and numeric parsing.
 #[allow(dead_code)] // for quick search
 struct TestSimpleWKTShapeParsing;
 
-/// Test simple Point.
+/// Parses a point as a longitude/latitude pair.
 #[test]
 fn test_point() -> Result<()> {
   let mut b = String::new();
@@ -39,7 +39,7 @@ fn test_point() -> Result<()> {
   Ok(())
 }
 
-/// Test POINT EMPTY returns `None`.
+/// Checks that `POINT EMPTY` returns `None`.
 #[test]
 fn test_empty_point() -> Result<()> {
   let mut b = String::new();
@@ -55,7 +55,7 @@ fn test_empty_point() -> Result<()> {
   Ok(())
 }
 
-/// Test simple MULTIPOINT.
+/// Checks that all three points keep their coordinate order, including the limits.
 #[test]
 fn test_multi_point() -> Result<()> {
   let mut b = String::new();
@@ -79,7 +79,7 @@ fn test_multi_point() -> Result<()> {
   Ok(())
 }
 
-/// Test MULTIPOINT EMPTY returns `None`.
+/// Checks that `MULTIPOINT EMPTY` returns `None`.
 #[test]
 fn test_empty_multi_point() -> Result<()> {
   let mut b = String::new();
@@ -95,7 +95,7 @@ fn test_empty_multi_point() -> Result<()> {
   Ok(())
 }
 
-/// Test simple LINESTRING.
+/// Checks the longitude and latitude of each vertex of a three-point line.
 #[test]
 fn test_line() -> Result<()> {
   let mut b = String::new();
@@ -119,7 +119,7 @@ fn test_line() -> Result<()> {
   Ok(())
 }
 
-/// Test empty LINESTRING.
+/// Checks that `LINESTRING EMPTY` returns `None`.
 #[test]
 fn test_empty_line() -> Result<()> {
   let mut b = String::new();
@@ -135,7 +135,7 @@ fn test_empty_line() -> Result<()> {
   Ok(())
 }
 
-/// Test simple MULTILINESTRING.
+/// Checks that a `MULTILINESTRING` produces two lines.
 #[test]
 fn test_multi_line() -> Result<()> {
   let mut b = String::new();
@@ -154,7 +154,7 @@ fn test_multi_line() -> Result<()> {
   Ok(())
 }
 
-/// Test empty MULTILINESTRING.
+/// Checks that `MULTILINESTRING EMPTY` returns `None`.
 #[test]
 fn test_empty_multi_line() -> Result<()> {
   let mut b = String::new();
@@ -170,7 +170,7 @@ fn test_empty_multi_line() -> Result<()> {
   Ok(())
 }
 
-/// Test simple polygon POLYGON((100.0 0.0, 101.0 0.0, 101.0 1.0, 100.0 1.0, 100.0 0.0)).
+/// Parses a closed ring spanning longitudes 100° to 101° and latitudes 0° to 1°.
 #[test]
 fn test_polygon() -> Result<()> {
   let mut b = String::new();
@@ -195,7 +195,7 @@ fn test_polygon() -> Result<()> {
   Ok(())
 }
 
-/// Test polygon with hole.
+/// Checks that the second ring becomes a hole in the first polygon.
 #[test]
 fn test_polygon_with_hole() -> Result<()> {
   let mut b = String::new();
@@ -225,7 +225,7 @@ fn test_polygon_with_hole() -> Result<()> {
   Ok(())
 }
 
-/// Test MultiPolygon returns a vector of polygons.
+/// Checks that both nonempty members of a `MULTIPOLYGON` are returned in input order.
 #[test]
 fn test_multi_polygon() -> Result<()> {
   let mut b = String::new();
@@ -260,7 +260,7 @@ fn test_multi_polygon() -> Result<()> {
   Ok(())
 }
 
-/// Polygon must be closed.
+/// Rejects a polygon whose first and last vertices differ.
 #[test]
 fn test_polygon_not_closed() {
   let mut b = String::new();
@@ -284,7 +284,7 @@ fn test_polygon_not_closed() {
   );
 }
 
-/// Test simple `ENVELOPE(min_lon, max_lon, max_lat, min_lat)`.
+/// Checks `ENVELOPE(min_lon, max_lon, max_lat, min_lat)` against the world bounds.
 #[test]
 fn test_envelope() -> Result<()> {
   let mut b = String::new();
@@ -301,7 +301,7 @@ fn test_envelope() -> Result<()> {
   Ok(())
 }
 
-/// Test simple geometry collection.
+/// Checks the order and types of the four nonempty members of a geometry collection.
 #[test]
 fn test_geometry_collection() -> Result<()> {
   let mut b = String::new();
@@ -333,7 +333,9 @@ fn test_geometry_collection() -> Result<()> {
   Ok(())
 }
 
-// Additional coverage for numeric literals accepted by Double.parseDouble.
+// Check rounding of hexadecimal coordinates at a halfway point and just
+// above it, both near 1.0 and at the boundary between zero and the
+// smallest subnormal. Underflow of the negative value must preserve its sign.
 #[test]
 fn test_hex_double_rounding() -> Result<()> {
   let shape = SimpleWKTShapeParser::parse("POINT(0x1.00000000000008p0 0x1.000000000000080001p0D)")?;
@@ -353,6 +355,8 @@ fn test_hex_double_rounding() -> Result<()> {
 
 #[test]
 fn test_long_decimal_exponents() -> Result<()> {
+  // The exponents overwhelm the shorter strings, yielding infinity and zero.
+  // With 655,360 decimal places they exactly cancel the scaling in both coordinates.
   for (zeros, expected) in [(65_536, [f64::INFINITY, 0.0]), (655_360, [1.0, 1.0])] {
     let wkt = format!(
       "POINT(0.{}1e655360 1{}e-655360)",

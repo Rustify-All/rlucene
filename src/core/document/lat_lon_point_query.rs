@@ -71,7 +71,7 @@ impl LatLonPointQuery {
     if query_relation == QueryRelation::Within {
       for geometry in &geometries {
         if matches!(geometry, LatLonGeometryEnum::Line(_)) {
-          // TODO: line queries do not support within relations
+          // TODO: Support the Within relation for lines.
           return Err(LuceneError::illegal_argument(
             "LatLonPointQuery does not support WITHIN queries with line geometries",
           ));
@@ -110,8 +110,8 @@ impl SpatialQueryBase for LatLonPointQuery {
     let query_component2d = &self.base.query_component2d;
     // Share the predicate across leaves and build it only if a point needs testing.
     let component2d_predicate = OnceLock::new();
-    // Bounding box over all geometries, this can speed up tree intersection/cheaply improve
-    // approximation for complex multi-geometries.
+    // Reject cells outside the combined bounds before decoding the corners
+    // or testing them against the individual geometry components.
     let min_lat = GeoEncodingUtils::encode_latitude(query_component2d.get_min_y())?;
     let max_lat = GeoEncodingUtils::encode_latitude(query_component2d.get_max_y())?;
     let min_lon = GeoEncodingUtils::encode_longitude(query_component2d.get_min_x())?;

@@ -158,7 +158,7 @@ impl BaseLatLonSpatialTestCaseDefaults {
     rect.min_lat
   }
 
-  /// Factory method to create a new polygon query for the Polygon... overload.
+  /// Builds a latitude/longitude shape query from a vector of polygons.
   pub fn new_polygon_query(
     field: &str,
     query_relation: QueryRelation,
@@ -227,7 +227,8 @@ impl Encoder for LatLonEncoder {
   }
 }
 
-/// Internal shape type for testing different shape types.
+/// Selects the kind of geometry to generate. `Mixed` draws one of the three
+/// concrete kinds independently for each call.
 #[derive(Clone, Copy)]
 pub enum ShapeType {
   Point,
@@ -249,7 +250,8 @@ impl ShapeType {
         match Tessellator::tessellate(&p, random.random()) {
           Ok(_) => return Ok(p.into()),
           Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)) => {
-            // If we can't tessellate, the random polygon generator created a malformed shape.
+            // Retry with a fresh polygon only when tessellation rejects this input.
+            // Propagate other errors to the test.
           },
           Err(error) => return Err(error),
         }

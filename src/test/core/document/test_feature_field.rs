@@ -54,9 +54,9 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestFeatureField;
 
-/// Round a value the same way as FeatureField.
+/// Reproduces the precision of a feature encoded as a term frequency.
 fn round(f: f32) -> f32 {
-  let bits = f.to_bits() & (!0 << 15); // clear the last 15 bits
+  let bits = f.to_bits() & (!0 << 15); // Discard the low 15 mantissa bits.
   f32::from_bits(bits)
 }
 
@@ -79,7 +79,7 @@ fn test_basics() -> Result<()> {
     Some((42.0, 23.0)),
   ] {
     let Some((rank, len)) = values else {
-      writer.add_document(&mut random, Document::new())?; // gap
+      writer.add_document(&mut random, Document::new())?; // Leave both features missing.
       continue;
     };
     let [Fields::Feature(pagerank), Fields::Feature(url_length)] =
@@ -169,7 +169,7 @@ fn test_explanations() -> Result<()> {
   doc.add(FeatureField::new("features", "pagerank", 1.0)?);
   for value in [Some(10.0), Some(100.0), None, Some(1.0), Some(42.0)] {
     let Some(value) = value else {
-      writer.add_document(&mut random, Document::new())?; // gap
+      writer.add_document(&mut random, Document::new())?; // Omit the feature for this document.
       continue;
     };
     let Some(Fields::Feature(pagerank)) = doc.get_field_mut("features") else {
@@ -230,8 +230,8 @@ fn test_sigm_sim_scorer() {
 
 fn do_test_sim_scorer<S: SimScorer>(s: S) {
   let max_score = s.score(f32::MAX, 1);
-  assert!(max_score.is_finite()); // used to compute max scores
-  // Test that the score doesn't decrease with freq.
+  assert!(max_score.is_finite()); // Scoring the largest input must give a finite upper bound.
+  // Check monotonicity for frequencies 1 through 65,535 at a fixed norm.
   for freq in 2..65536 {
     assert!(s.score((freq - 1) as f32, 1) <= s.score(freq as f32, 1));
   }
@@ -245,7 +245,7 @@ fn test_compute_pivot_feature_value() -> Result<()> {
   let config = new_index_writer_config(&mut random)?;
   let writer = RandomIndexWriter::with_config(&mut random, dir, config);
 
-  // Make sure that we create a legal pivot on missing features.
+  // Even an empty index must yield a finite, positive pivot.
   let reader = writer.get_reader(&mut random)?;
   let searcher = new_searcher(&mut random, reader)?;
   let pivot = FeatureField::compute_pivot_feature_value(&searcher, "features", "pagerank")?;
@@ -256,7 +256,7 @@ fn test_compute_pivot_feature_value() -> Result<()> {
   doc.add(FeatureField::new("features", "pagerank", 1.0)?);
   for value in [Some(10.0), Some(100.0), None, Some(1.0), Some(42.0)] {
     let Some(value) = value else {
-      writer.add_document(&mut random, Document::new())?; // gap
+      writer.add_document(&mut random, Document::new())?; // Exclude this document from the pivot.
       continue;
     };
     let Some(Fields::Feature(pagerank)) = doc.get_field_mut("features") else {
@@ -269,7 +269,7 @@ fn test_compute_pivot_feature_value() -> Result<()> {
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader)?;
   let pivot = FeatureField::compute_pivot_feature_value(&searcher, "features", "pagerank")?;
-  let expected = 42000_f64.powf(1.0 / 4.0); // geometric mean
+  let expected = 42000_f64.powf(1.0 / 4.0); // Geometric mean of 10, 100, 1 and 42.
   assert!((expected - f64::from(pivot)).abs() <= 0.1);
   Ok(())
 }
@@ -346,7 +346,7 @@ fn test_basics_non_scoring_case() -> Result<()> {
     Some((42.0, 23.0)),
   ] {
     let Some((rank, len)) = values else {
-      writer.add_document(&mut random, Document::new())?; // gap
+      writer.add_document(&mut random, Document::new())?; // Leave both features missing.
       continue;
     };
     let [Fields::Feature(pagerank), Fields::Feature(url_length)] =
@@ -413,7 +413,7 @@ fn test_store_term_vectors() -> Result<()> {
   url_length.set_feature_value(0.5)?;
   writer.add_document(&mut random, &mut doc)?;
 
-  writer.add_document(&mut random, Document::new())?; // gap
+  writer.add_document(&mut random, Document::new())?; // Leave a gap between the two documents with term vectors.
 
   let [Fields::Feature(pagerank), Fields::Feature(url_length)] =
     (&mut doc).into_iter().into_slice()

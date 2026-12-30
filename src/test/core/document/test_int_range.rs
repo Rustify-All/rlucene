@@ -18,7 +18,7 @@
 use crate::core::document::int_range::IntRange;
 use crate::core::util::error::lucene_error::Result;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Checks the display order of the range bounds.
 struct TestIntRange;
 #[test]
 fn test_to_string_int_range() -> Result<()> {

@@ -31,7 +31,7 @@ use crate::test_framework::core::index::base_compound_format_test_case::{
 use crate::test_framework::core::index::base_index_file_format_test_case::BaseIndexFileFormatTestCase;
 use crate::test_framework::core::util::test_util::TestUtil;
 use std::collections::HashSet;
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Fixture for the shared compound format checks.
 pub struct TestLucene90CompoundFormat;
 
 mod base_compound_format_test_case_tests {
@@ -193,7 +193,7 @@ impl TestLucene90CompoundFormat {
     let dir = new_directory_shared(random)?;
     // Build a segment with a known ordering of file sizes.
     let segment = "_123";
-    let chunk = 1024; // File-size step for the stream buffer test.
+    let chunk = 1024; // Exclusive upper bound on the first file’s random payload length.
     let mut si = new_segment_info(random, dir.clone(), segment)?;
 
     let seg_id = si.get_id();
@@ -203,7 +203,7 @@ impl TestLucene90CompoundFormat {
     for i in 0..10 {
       let filename = format!("{}.{}", segment, i);
       create_random_file(random, dir.as_ref(), &filename, random_file_size, seg_id)?;
-      // Increase each successive file length by a positive random amount.
+      // Add 1 to 99 payload bytes for the next file.
       random_file_size += random.random_range(1..100);
       ordered_files.push(filename);
     }
@@ -219,8 +219,8 @@ impl TestLucene90CompoundFormat {
       IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?,
     )?;
 
-    // Despite the shuffled input, the entries file must list subfiles in order of
-    // increasing size.
+    // The entries must recover the original size order from the unordered set.
+    // Check the file names, strictly increasing offsets and nondecreasing lengths.
     let entries_file_name =
       IndexFileNames::segment_file_name(&si.name, "", Lucene90CompoundFormat::ENTRIES_EXTENSION);
     let mut entries_stream = dir.open_checksum_input(&entries_file_name)?;

@@ -22,14 +22,14 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ram_usage_estimator::size_of_vec;
 use crate::impl_from_for_enum;
 
-/// Vectors’ writer for a field.
-///
-/// # Parameters
-///
-/// - `T`: an array type; the type of vectors to be written.
+/// Writes vectors for a single field. [`VectorInput`] provides a borrowed
+/// view of the input. Writers that retain values can copy them into typed,
+/// owned slices with [`Self::copy_value`].
 pub trait KnnFieldVectorsWriter: Accountable {
-  /// Adds a new doc ID with its vector value to the given field for indexing.
-  /// Doc IDs must be added in increasing order.
+  /// Adds a document ID and vector for this field. Supply document IDs in
+  /// increasing order. A writer that builds an additional index can forward
+  /// the value to a flat field writer in the supplied slice. The default
+  /// returns an unsupported-operation error.
   fn add_value<F, V: VectorInput + ?Sized>(
     &mut self,
     _doc_id: i32,
@@ -41,15 +41,9 @@ pub trait KnnFieldVectorsWriter: Accountable {
   {
     Err(LuceneError::unsupported_operation(""))
   }
-  /// Used to copy values being indexed to internal storage.
-  ///
-  /// # Arguments
-  ///
-  /// - `vector_value`: an array containing the vector value to add.
-  ///
-  /// # Returns
-  ///
-  /// A copy of the value; a new array.
+  /// Copies the input vector into an owned boxed slice for internal
+  /// storage. Writers that need to retain a copy implement this operation.
+  /// The default returns an unsupported-operation error.
   fn copy_value<T: VectorElement, V: VectorInput + ?Sized>(
     &self,
     _vector_value: &V,

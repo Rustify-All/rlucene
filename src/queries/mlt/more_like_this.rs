@@ -289,7 +289,8 @@ impl<R: IndexReader, Owner: Borrow<R>> MoreLikeThis<R, Owner> {
     self.min_doc_freq
   }
 
-  /// Sets the minimum number of indexed documents a term must occur in.
+  /// Ignores terms occurring in fewer than `min_doc_freq` documents when
+  /// selecting query terms. A nonpositive threshold disables this lower bound.
   pub fn set_min_doc_freq(&mut self, min_doc_freq: i32) {
     self.min_doc_freq = min_doc_freq;
   }

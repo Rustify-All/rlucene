@@ -79,7 +79,7 @@ impl XYPointInGeometryQuery {
     &self.field
   }
 
-  /// Returns a copy of the internal geometries.
+  /// Borrows the query geometries in the order supplied to the constructor.
   pub fn get_geometries(&self) -> &[XYGeometryEnum] {
     self.xy_geometries.as_ref()
   }
@@ -246,7 +246,7 @@ where
     };
     let field_infos = reader.get_field_infos()?;
     let Some(field_info) = field_infos.field_info_by_name(&query.field)? else {
-      // No docs in this segment indexed this field at all
+      // Without field metadata there is no compatible point field to search.
       return Ok(None);
     };
     XYPointField::check_compatible(field_info)?;

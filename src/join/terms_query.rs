@@ -102,12 +102,13 @@ pub struct TermsQuery {
   rewrite_method: RewriteMethodEnum,
   terms: Arc<JoinTerms>,
 
-  // These fields are used for equality and hashing only.
+  // The source field and query identify the collected term set for equality and hashing.
   from_field: String,
   from_query: Box<Query>,
   // Keep the context ID rather than retaining the index readers.
   index_reader_context_id: Identity,
 
+  // Cache the memory estimate, including the shared terms and source query.
   ram_bytes_used: i64,
 }
 

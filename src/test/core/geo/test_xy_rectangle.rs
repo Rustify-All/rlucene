@@ -27,8 +27,8 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestXYRectangle;
 
-// Java's tesInvalidMinMaxX and tesInvalidMinMaxY lack the test prefix.
-// Keep both cases active and check the float text emitted by XYRectangle.
+// Both axes have active Rust tests for inverted bounds. Check the reported
+// values as well as the error kind.
 #[test]
 fn test_invalid_min_max_x() {
   let err = XYRectangle::new(5.0, 4.0, 3.0, 4.0);
@@ -49,7 +49,7 @@ fn test_invalid_min_max_y() {
   assert!(err.unwrap_err().to_string().contains("5.0 > 4.0"));
 }
 
-/// Rejects NaN coordinates.
+/// Rejects NaN in each of the four bounds.
 #[test]
 fn test_nan() {
   let err = XYRectangle::new(f32::NAN, 4.0, 3.0, 4.0);
@@ -81,7 +81,7 @@ fn test_nan() {
   assert!(err.unwrap_err().to_string().contains("invalid value NaN"));
 }
 
-/// Rejects positive infinite coordinates.
+/// Rejects positive infinity as either upper bound.
 #[test]
 fn test_positive_inf() {
   let err = XYRectangle::new(3.0, f32::INFINITY, 3.0, 4.0);
@@ -99,7 +99,7 @@ fn test_positive_inf() {
   assert!(err.unwrap_err().to_string().contains("invalid value Inf"));
 }
 
-/// Rejects negative infinite coordinates.
+/// Rejects negative infinity as either lower bound.
 #[test]
 fn test_negative_inf() {
   let err = XYRectangle::new(f32::NEG_INFINITY, 4.0, 3.0, 4.0);
@@ -117,7 +117,8 @@ fn test_negative_inf() {
   assert!(err.unwrap_err().to_string().contains("invalid value -Inf"));
 }
 
-/// Checks equality and hash consistency for copies and distinct geometries.
+/// Checks equality and matching hashes for a copy. When the second random
+/// sample differs, this test also expects its hash to differ.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();
@@ -163,7 +164,8 @@ fn test_equals_and_hash_code() -> Result<()> {
   Ok(())
 }
 
-/// Checks the bounding boxes of random circles against their geometry.
+/// Checks that points accepted by the 2D component of a circle’s bounding
+/// rectangle also satisfy that rectangle’s inclusive coordinate bounds.
 #[test]
 fn test_random_circle_to_bbox() -> Result<()> {
   let mut rng = random();
@@ -182,6 +184,7 @@ fn test_random_circle_to_bbox() -> Result<()> {
     let bbox = XYRectangle::from_point_distance(center_x, center_y, radius)?;
     let component_2d = bbox.to_component2d()?;
 
+    // Probe near (center_x + radius, center_y + radius) on both sides of each coordinate.
     let num_points_to_try = 1000;
     for _ in 0..num_points_to_try {
       let x = if rng.random_bool(0.5) {
@@ -208,15 +211,16 @@ fn test_random_circle_to_bbox() -> Result<()> {
         )
       };
 
-      // Cartesian says it's within the circle.
+      // The component was created from the bounding rectangle itself.
       let cartesian_says = component_2d.contains(x, y);
-      // BBox says it's within the box.
+      // Check the same point directly against all four inclusive bounds.
       let bbox_says = x >= bbox.min_x as f64
         && x <= bbox.max_x as f64
         && y >= bbox.min_y as f64
         && y <= bbox.max_y as f64;
 
-      // A point outside the radius may still be inside the bounding box.
+      // Only a point accepted by the component but outside the explicit bounds
+      // is a failure. This test does not compute the distance to the center.
       if cartesian_says && !bbox_says {
         println!(
           "  centerX={} centerY={} radius={}",

@@ -25,12 +25,10 @@ use crate::core::util::{HasIdentity, TryIntoInt};
 /// Experimental trait for addressing per-document vectors indexed with
 /// [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField) or [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
 pub trait KnnVectorValues {
-  /// Return the dimension of the vectors
+  /// Returns the number of components in each vector.
   fn dimension(&self) -> usize;
-  /// Return the number of vectors for this field.
-  ///
-  /// # Returns
-  /// The number of vectors returned by this iterator.
+  /// Returns the number of vectors for this field. Documents without a vector do not
+  /// contribute to this count.
   fn size(&self) -> usize;
   /// Return the docid of the document indexed with the given vector ordinal.
   /// This default implementation returns the argument and is appropriate for
@@ -39,9 +37,8 @@ pub trait KnnVectorValues {
     Ok(ord)
   }
   type KnnVectorValues: KnnVectorValues;
-  /// Creates a new copy of this [`KnnVectorValues`]. This is helpful when you
-  /// need to access different values at once, to avoid overwriting the
-  /// underlying vector returned.
+  /// Creates an independent view so a second lookup can use a separate read buffer
+  /// while the first vector is still needed. The default reports an unsupported operation.
   fn copy(&self) -> Result<Self::KnnVectorValues> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -75,6 +72,7 @@ pub trait KnnVectorValues {
 
   type DocIndexIterator: DocIndexIterator;
   /// Creates an iterator over documents with vectors and their ordinals.
+  /// The default reports an unsupported operation.
   fn iterator(&self) -> Result<Self::DocIndexIterator> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -167,11 +165,9 @@ where
   }
 }
 
-/// A DocIdSetIterator that also provides an index() method tracking a distinct
-/// ordinal for a vector associated with each doc.
+/// A document iterator that also exposes the vector ordinal for the current document.
 pub trait DocIndexIterator: DocIdSetIterator {
-  /// return the value index (aka "ordinal" or "ord") corresponding to the
-  /// current doc
+  /// Returns the current vector ordinal, which may differ from the document ID.
   fn index(&self) -> Result<i32>;
 }
 
@@ -432,8 +428,9 @@ pub(crate) fn create_dense_iterator(size: i32) -> DenseDocIndexIterator {
   DenseDocIndexIterator::new(size)
 }
 
-/// Creates an iterator from the documents that have values. Vector ordinals
-/// increase monotonically with document IDs.
+/// Wraps an iterator over the documents with vectors, in increasing document ID order.
+/// Use `next_doc` to enumerate successive ordinals. This adapter delegates `advance`
+/// to the underlying iterator without updating its ordinal counter.
 pub fn from_disi<D>(disi: D) -> DocIndexIteratorImpl2<D>
 where
   D: DocIdSetIterator,

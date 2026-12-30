@@ -1099,11 +1099,10 @@ where
     Ok(())
   }
 
-  /*
-   * A very basic test ensuring the concurrent merge does not return errors. It by no means
-   * guarantees the true correctness of the concurrent merge; that must be checked manually by
-   * running a KNN benchmark and comparing recall.
-   */
+  // Check that a concurrent merge produces an entry node, the expected
+  // node count and the last ordinal, and that the builder cannot run twice.
+  // These structural checks do not measure nearest-neighbor recall. Compare
+  // recall separately with a search benchmark.
   fn test_concurrent_merge_builder<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,

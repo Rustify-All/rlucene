@@ -54,7 +54,10 @@ static EMPTY_NUMBERS: LazyLock<Arc<DocValuesLongHashSet>> = LazyLock::new(|| {
   ))
 });
 
-/// Similar to SortedNumericDocValuesRangeQuery but for a set
+/// Matches a document if one of its numeric values is in the requested
+/// set. The constructor sorts the input before building a shared hash set.
+/// The set bounds allow the scorer to skip smaller values and stop as soon
+/// as the sorted values exceed the largest candidate.
 #[derive(Debug, Clone)]
 pub struct SortedNumericDocValuesSetQuery {
   id: Identity,
@@ -322,6 +325,7 @@ where
   }
 
   fn match_cost(&self) -> f32 {
+    // Two bound checks followed by a possible lookup in the set.
     5f32
   }
 }
@@ -397,7 +401,7 @@ where
       if value < numbers.min_value {
         continue;
       } else if value > numbers.max_value {
-        return Ok(false); // sorted, terminate
+        return Ok(false); // Later values also exceed the set maximum.
       } else if numbers.contains(value) {
         return Ok(true);
       }

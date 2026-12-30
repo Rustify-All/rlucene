@@ -16,17 +16,15 @@
  */
 use crate::core::util::attribute::Attribute;
 
-/// Add this [`Attribute`] to a [`TermsEnum`](crate::core::index::terms_enum::TermsEnum) returned by
-/// [`MultiTermQuery::get_terms_enum`](crate::core::search::multi_term_query::MultiTermQuery::get_terms_enum) and update the boost on each returned term.
-/// This enables to control the boost factor for each matching term in
-/// [`SCORING_BOOLEAN_REWRITE`](crate::core::search::multi_term_query::SCORING_BOOLEAN_REWRITE) or
-/// a top-terms rewrite mode.
-/// [`FuzzyQuery`](crate::core::search::fuzzy_query::FuzzyQuery) is using this to take the edit distance into account.
-///
-/// **Please note:** This attribute is intended to be added only by the [`TermsEnum`](crate::core::index::terms_enum::TermsEnum)
-/// to itself when created and consumed by the [`RewriteMethod`](crate::core::search::multi_term_query::RewriteMethod).
-///
-/// This API is for internal use.
+/// Internal [`Attribute`] for the boost of the current term. The
+/// [`TermsEnum`](crate::core::index::terms_enum::TermsEnum) returned by
+/// [`MultiTermQuery::get_terms_enum`](crate::core::search::multi_term_query::MultiTermQuery::get_terms_enum)
+/// supplies the attribute and updates it as terms are returned. The rewrite reads each
+/// boost through the cursor for
+/// [`SCORING_BOOLEAN_REWRITE`](crate::core::search::multi_term_query::SCORING_BOOLEAN_REWRITE)
+/// or a top-terms rewrite. For example,
+/// [`FuzzyQuery`](crate::core::search::fuzzy_query::FuzzyQuery) uses edit distance to
+/// assign different boosts to matching terms.
 pub trait BoostAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
@@ -37,7 +35,7 @@ pub trait BoostAttribute: Attribute {
   /// Retrieves the boost, default is `1.0`.
   fn get_boost(&self) -> f32;
 }
-/// Default boost value = `1.0`.
+/// Default term boost used when the cursor supplies no boost.
 pub(crate) const DEFAULT_BOOST: f32 = 1.0;
 
 pub const NAME: &str = "BoostAttribute";

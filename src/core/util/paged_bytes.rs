@@ -81,7 +81,7 @@ impl PagedBytes {
     self.num_blocks += 1;
     Ok(())
   }
-  /// Read this many bytes from in
+  /// Appends `byte_count` bytes from `input`, filling the current block before starting another.
   pub fn copy_with_input<II>(&mut self, input: &mut II, mut byte_count: usize) -> Result<()>
   where
     II: IndexInput,

@@ -29,7 +29,9 @@ use crate::impl_from_for_enum;
 
 /// Geometry defined by latitude and longitude.
 pub trait LatLonGeometry: Geometry {}
-/// Combines a nonempty slice of geographic geometries into a 2D component.
+/// Converts a single geographic geometry directly to its 2D component.
+/// For multiple geometries, builds a component tree. An empty slice
+/// returns an error.
 pub fn create<T>(xy_geometries: &[T]) -> Result<LatLonGeometryType<T::Component2D>>
 where
   T: LatLonGeometry,

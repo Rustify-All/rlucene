@@ -35,16 +35,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use thread_local::ThreadLocal;
 
-// Bound retained input memory per analyzer thread. Unusually large documents
-// use independent reader storage that is released on EOF or close.
+// Limit the borrowed text copied into each thread's reusable buffer.
+// Larger inputs use a separate reader that drops its reference on EOF or close.
 const MAX_REUSABLE_TEXT_BYTES: usize = 64 * 1024;
 
-/// Text supplied to an analyzer. Shared input keeps an immutable snapshot
-/// without copying the UTF-8 contents; borrowed input uses the reusable buffer.
+/// Text supplied to an analyzer. Shared variants retain the UTF-8 text
+/// without copying it. Borrowed text is copied into reader storage,
+/// using a thread-local buffer for inputs up to 64 KiB.
 pub enum AnalyzerText<'a> {
   Borrowed(&'a str),
   Shared(Arc<String>),
-  /// Immutable borrowed field input stored with a single allocation.
+  /// Shared immutable text with the UTF-8 bytes stored in the `Arc` allocation.
   SharedText(Arc<str>),
 }
 
@@ -302,9 +303,10 @@ pub trait Analyzer: Closeable + Send + Sync {
   /// immutable snapshot in either case.
   ///
   /// The returned stream iterates over the analyzed text for `field_name`.
-  /// As in [`Self::token_stream`], the components are cached and reset with
-  /// the new reader, and a closed analyzer returns an already-closed error.
-  /// Follow the [`TokenStream`] workflow and drop the guard before reuse.
+  /// As in [`Self::token_stream`], the analyzer installs the new reader
+  /// on the selected components. Call [`TokenStream::reset`] before
+  /// consuming the stream and drop the guard before reuse. A closed
+  /// analyzer returns an already-closed error.
   fn token_stream_from_text(
     &self,
     field_name: &str,
@@ -319,7 +321,11 @@ pub trait Analyzer: Closeable + Send + Sync {
   /// where tokenization and stemming would be undesirable. First,
   /// [`Self::init_reader_for_normalization`] applies character-level normalization.
   /// Then [`Self::normalize_from_ts`] applies normalizing token filters.
-  /// The resulting stream must produce exactly one token.
+  /// The resulting stream must produce exactly one token. The method
+  /// copies its bytes before checking for a second token. An empty stream,
+  /// missing term bytes or a second token produces an illegal-state error.
+  /// Unexpected I/O errors are attached to an illegal-state error as
+  /// suppressed errors.
   fn normalize(&self, field_name: &str, text: &str) -> Result<BytesRef<Vec<u8>>> {
     let result = (|| -> Result<BytesRef<Vec<u8>>> {
       // Apply character filters.
@@ -417,17 +423,19 @@ pub trait Analyzer: Closeable + Send + Sync {
     reader
   }
 
-  /// Supplies attributes for analysis and normalization of the given field.
-  /// The default uses the standard token attributes.
+  /// Supplies the attribute source for the single-token stream used in
+  /// normalization. The default returns [`Attributes::default`]. An
+  /// analyzer can also use this hook when creating its analysis chain.
   fn attribute_factory(&self, _field_name: &str) -> Attributes {
     Attributes::default()
   }
-  /// Returns the nonnegative position gap added to the first token of a new
-  /// value when terms have already been indexed under the same field name.
+  /// Returns the nonnegative position gap between analyzed values of the
+  /// same field. The indexing chain adds it to the position after processing
+  /// each value, even when the token stream is empty.
   ///
-  /// With the default gap of zero and the usual token position increment of one,
-  /// successive values occupy consecutive positions. An exact phrase query can
-  /// therefore match across field values.
+  /// With the default gap of zero and the usual token position increment of
+  /// one, consecutive values can occupy adjacent positions. An exact phrase
+  /// query can then match across values.
   fn get_position_increment_gap(&self, _field_name: &str) -> i32 {
     DEFAULT_POSITION_INCREMENT_GAP
   }
@@ -681,13 +689,15 @@ impl ReuseStrategy for ReuseStrategyEnum {
 
 /// Defines how [`Analyzer::token_stream`] reuses components between calls.
 pub trait ReuseStrategy {
-  /// Looks up the current thread's components for `field_name` in the analyzer's
-  /// reuse state. Returns `None` if there are no previous components for the field.
+  /// Looks up the current thread's components for the reuse key.
+  /// Global reuse ignores `field_name`. Per-field reuse looks up that
+  /// name. Returns `None` when this key has no cached components.
   fn get_reusable_components(
     &mut self,
     field_name: &str,
   ) -> Result<Option<&mut TokenStreamComponents>>;
-  /// Stores `components` for reuse when this thread analyzes `field_name` again.
+  /// Stores `components` under this thread's reuse key, replacing any
+  /// previous entry. Only the per-field strategy uses `field_name`.
   fn set_reusable_components(
     &mut self,
     field_name: &str,
@@ -787,8 +797,10 @@ pub struct TokenStreamComponents {
   max_token_length: Option<usize>,
 }
 impl TokenStreamComponents {
-  /// Creates components from the analyzer's final stream, which may be a bare
-  /// tokenizer, and an optional token length limit for the source.
+  /// Creates components from the final stream, which may be a bare
+  /// tokenizer. A standard stream requires `max_token_length` each time
+  /// a reader is installed. Whitespace and custom streams configure their
+  /// own sources.
   pub fn new<T>(sink: T, max_token_length: Option<usize>) -> Self
   where
     T: Into<AnalyzerTokenStreams>,
@@ -798,8 +810,12 @@ impl TokenStreamComponents {
       max_token_length,
     }
   }
-  /// Resets the source with `reader` and returns the sink, or an error if
-  /// the components cannot be reset.
+  /// Borrows the sink exclusively, installs `reader` on its source and
+  /// returns the guard. For a standard stream, also apply the token length
+  /// saved with these components. The caller still has to reset the stream.
+  ///
+  /// Fails if the sink is already borrowed, the source rejects the reader,
+  /// or the standard tokenizer's length setting is missing or invalid.
   fn set_reader(
     &mut self,
     reader: ReaderEnum,

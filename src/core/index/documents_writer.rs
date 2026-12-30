@@ -39,45 +39,32 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::thread;
 
-/// This struct accepts multiple added documents and directly writes segment files.
+/// Coordinates indexing, buffered deletes and segment flushes for [`IndexWriter`]. Each
+/// per-thread writer (DWPT) builds one segment. Its indexing chain can write stored
+/// fields and term vectors as documents arrive, while other data such as postings is
+/// buffered until flush. The flush policy can select a writer based on memory use or
+/// document count.
 ///
-/// Each added document is passed to the indexing chain, which processes the document into
-/// the different codec formats. Some formats write bytes to files immediately (e.g. stored fields
-/// and term vectors), while others are buffered by the indexing chain and written only on flush.
+/// ## Concurrent indexing
 ///
-/// Once we have used our allowed RAM buffer, or the number of added docs is large enough (in the
-/// case we are flushing by doc count instead of RAM usage), we create a real segment and flush it to
-/// the [`Directory`].
+/// Several callers can update documents concurrently. Each obtains an exclusively
+/// locked DWPT through [`DocumentsWriterFlushControl::obtain_and_lock`] and processes
+/// the block without holding the pool lock. Later calls on the same thread can use
+/// different DWPTs. A writer selected for flushing is taken out of circulation.
 ///
-/// Threads:
+/// A full flush switches to a new [`DocumentsWriterDeleteQueue`] and drains the writers
+/// associated with the previous queue. Indexing can continue on the new queue while
+/// old segments are written. Indexing threads can help flush queued writers or stall
+/// if flushing cannot keep up. Flush tickets preserve publication order even when
+/// individual writes finish out of order.
 ///
-/// Multiple threads may enter `add_document` at once. An initial locked call
-/// to [`DocumentsWriterFlushControl::obtain_and_lock()`] which allocates a DWPT for this indexing
-/// thread. The same thread will not necessarily get the same DWPT over time. Then `update_documents` is
-/// called on that DWPT without holding the allocation lock (most of the heavy lifting is in this call). Once a
-/// DWPT fills up enough RAM or holds enough documents in memory, the DWPT is checked out for flush and
-/// all changes are written to the directory. Each DWPT corresponds to one segment being written.
+/// ## Failures
 ///
-/// When `flush` is called by [`IndexWriter`], we check out all DWPTs associated with the
-/// current [`DocumentsWriterDeleteQueue`] out of the
-/// [`DocumentsWriterPerThreadPool`](crate::core::index::documents_writer_per_thread_pool::DocumentsWriterPerThreadPool) and
-/// write them to disk. The flush process can piggyback on incoming indexing threads or even block
-/// them from adding documents if flushing can’t keep up with new documents being added. Unless the
-/// stall control kicks in to block indexing threads, flushes happen concurrently with indexing requests.
-///
-/// Errors:
-///
-/// Because this struct directly updates in-memory posting lists, and flushes stored fields and
-/// term vectors directly to files in the directory, there are limited times when an
-/// error can corrupt this state. For example, a disk full while flushing stored fields can leave
-/// the file in a corrupt state. Or an OOM error while appending to the in-memory posting lists
-/// can corrupt that posting list. We call such errors “aborting errors.” In these cases we
-/// must call `abort()` to discard all docs added since the last flush.
-///
-/// All other errors (“non-aborting errors”) can still partially update the index
-/// structures. These updates are consistent but represent only a part of the document seen up
-/// until the error was hit. When this happens, we immediately mark the document as deleted so
-/// that the document is always atomically (“all or none”) added to the index.
+/// A failure while writing files or updating in-memory postings can leave a segment
+/// unusable. The per-thread writer aborts its buffered work and reports a fatal
+/// failure. If processing a block fails without aborting the writer, the assigned
+/// document IDs in that incomplete block are marked deleted. This keeps partially
+/// indexed documents out of search results without discarding earlier valid blocks.
 pub(crate) struct DocumentsWriter<D, FN>
 where
   D: Directory,
@@ -86,10 +73,9 @@ where
   info_stream: InfoStreamMT,
   num_docs_in_ram: AtomicI32,
   ticket_queue: DocumentsWriterFlushQueue<D>,
-  // we preserve changes during a full flush since IW might not check out before
-  // we release all changes. NRT Readers otherwise suddenly return true from
-  // isCurrent while there are actually changes currently committed. See also
-  // `any_changes` and `flush_all_threads`.
+  // Keep pending changes visible to `any_changes` throughout a full
+  // flush. Otherwise a near-real-time reader could appear current after
+  // the last writer flushes but before the index writer publishes the changes.
   pending_changes_in_current_full_flush: AtomicBool,
   pending_num_docs: Arc<AtomicI64>,
   pub(crate) guard: Mutex<()>,
@@ -176,7 +162,9 @@ where
     }
     Ok(seq_no)
   }
-  /// If buffered deletes are using too much heap, resolve them and write disk and return true.
+  /// Freezes pending global deletes when requested and queues a ticket for publication.
+  /// Returns `true` after notifying the writer that the ticket is ready. The actual
+  /// purge and application can happen later.
   fn apply_all_deletes(&self) -> Result<bool> {
     let delete_queue = self.flush_control.delete_queue.lock().clone();
 
@@ -185,7 +173,7 @@ where
     // to index.
     let should_apply_all_deletes = self.flush_control.get_apply_all_deletes()
             && !self.flush_control.is_full_flush()
-            // A full flush must publish its documents before later deletes can take effect.
+            // Defer later deletes until the full flush has published its documents.
             && delete_queue.is_open()
             // Only consume the flag for an open queue. A closed queue was already drained.
             && self.flush_control.get_and_reset_apply_all_deletes();
@@ -199,7 +187,7 @@ where
     else {
       return Ok(false);
     };
-    self.flush_notifications.on_deletes_applied()?; // apply deletes event forces a purge
+    self.flush_notifications.on_deletes_applied()?; // The queued event requests a forced purge.
     Ok(true)
   }
 
@@ -256,8 +244,9 @@ where
     Ok(true)
   }
 
-  /// Locks all currently active DWPT and aborts them.
-  /// The returned Closeable should be closed once the locks for the aborted DWPTs can be released.
+  /// Blocks new per-thread writers, locks and aborts the current writers, and waits
+  /// for flushing to finish. Call `close` on the returned guard to allow new writers
+  /// and release the locks. The guard releases them at most once.
   pub(crate) fn lock_and_abort_all<L>(&self, config: &L) -> Result<LockAndAbortAllGuard<'_, D, FN>>
   where
     L: LiveIndexWriterConfig,
@@ -294,7 +283,8 @@ where
       }
       self.flush_control.delete_queue.lock().clear();
 
-      // jump over any possible in flight ops:
+      // Skip enough sequence numbers to cover operations still in flight, allowing
+      // one per writer in the pool plus one more.
       self
         .flush_control
         .delete_queue
@@ -331,7 +321,8 @@ where
       },
     }
   }
-  /// Returns how many documents were aborted.
+  /// Subtracts this writer's buffered document count and aborts it. Notify flush
+  /// control even if the abort fails.
   fn abort_documents_writer_per_thread<L>(
     &self,
     per_thread: &Arc<DwptWrapper<D>>,
@@ -349,7 +340,7 @@ where
     self.flush_control.do_on_abort(per_thread, config)?;
     unwrap_caught_result!(result)
   }
-  /// returns the maximum sequence number for all previously completed operations
+  /// Returns the maximum completed sequence number reported by the current delete queue.
   pub(crate) fn get_max_completed_sequence_number(&self) -> i64 {
     self
       .flush_control
@@ -391,8 +382,8 @@ where
   pub(crate) fn any_deletions(&self) -> bool {
     self.flush_control.delete_queue.lock().any_changes(None)
   }
-  /// Called if we hit an error at a bad time (when updating the index files) and must discard
-  /// all currently buffered docs. This resets our state, discarding any docs added since last flush.
+  /// Discards buffered work after a failure. Clear pending deletes, abort the per-thread
+  /// writers and pending flushes, then wait for outstanding flushes to finish.
   pub(crate) fn abort<L>(&self, config: &L) -> Result<()>
   where
     L: LiveIndexWriterConfig,
@@ -467,9 +458,8 @@ where
       || (writer.config.get_check_pending_flush_on_update()
         && self.flush_control.num_queued_flushes() > 0)
     {
-      // Help out flushing any queued DWPTs so we can un-stall:
-      // Try pickup pending threads here if possible
-      // no need to loop over the next pending flushes... doFlush will take care of this
+      // Help flush queued writers to relieve the stall. Once a writer
+      // is available, `do_flush` picks up the remaining pending flushes.
       has_events |= self.maybe_flush(writer)?;
       // If helping with the queued flushes did not end the stall, wait here.
       self.flush_control.wait_if_stalled();
@@ -511,8 +501,8 @@ where
     let mut seq_no = 0;
     let config = &writer.config.base;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-      // This must happen after we've pulled the DWPT because `IndexWriter::close`
-      // waits for all DWPT to be released:
+      // Recheck after obtaining the per-thread writer. Closing waits for checked-out
+      // writers to be released, so the initial check alone cannot cover this race.
       self.ensure_open()?;
       let mut dw = Some(dwpt_wrapper.dwpt.lock());
       let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -657,9 +647,8 @@ where
           Ok(())
         }));
         if !success && let Some(ticket_idx) = has_ticket {
-          // In the case of a failure make sure we are making progress and
-          // apply all the deletes since the segment flush failed since the flush
-          // The ticket could hold global deletes; see `FlushTicket::can_publish`.
+          // A failed segment must not block later tickets. Mark its ticket ready so any
+          // frozen global deletes it carries can still be published in order.
           self.ticket_queue.mark_ticket_failed(ticket_idx)?;
         }
         unwrap_caught_result!(result)?;
@@ -667,8 +656,8 @@ where
         if self.ticket_queue.get_ticket_count() as usize
           >= self.flush_control.per_thread_pool.size()
         {
-          // Once there are as many tickets as pooled writers, request a forced purge.
-          // This makes producers wait for publication to catch up.
+          // When the ticket count reaches the number of pooled writers, enqueue a
+          // backlog event so the index writer can force publication outside this lock.
           self.flush_notifications.on_ticket_backlog()?;
         }
         Ok(())
@@ -765,9 +754,9 @@ where
     true
   }
 
-  // The caller holds the index writer's `full_flush_lock` and must call
-  // `finish_full_flush` even if this stage fails, so the flush control can
-  // finish or abort the full flush.
+  // Switches delete queues and flushes writers from the previous queue. Negates the
+  // sequence number when this call flushed a segment. The caller holds the index
+  // writer's `full_flush_lock` and must call `finish_full_flush` even on failure.
   pub(crate) fn flush_all_threads<L>(&self, writer: &IndexWriter<D>, config: &L) -> Result<i64>
   where
     L: LiveIndexWriterConfig,
@@ -782,9 +771,8 @@ where
         .pending_changes_in_current_full_flush
         .store(pending, Ordering::SeqCst);
       let flushing_delete_queue = self.flush_control.delete_queue.lock().clone();
-      // Cutover to a new delete queue.  This must be synced on the flush control
-      // otherwise a new DWPT could sneak into the loop with an already flushing
-      // delete queue
+      // Coordinate the switch with flush control so a new writer cannot register
+      // against the retiring delete queue.
       let sn = self
         .flush_control
         .mark_for_full_flush(self, &guard, config)?;
@@ -804,9 +792,9 @@ where
     let mut anything_flushed = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       anything_flushed |= self.maybe_flush(writer)?;
-      // If a concurrent flush is still in flight wait for it
+      // Wait for any concurrent flushes of the retiring writers.
       self.flush_control.wait_for_flush();
-      // With no segment flush to carry the deletes, publish them on a separate ticket.
+      // If this call flushed no segment, give any remaining deletes a separate ticket.
       if !anything_flushed && flushing_delete_queue.any_changes(None) {
         {
           if self.info_stream.is_enabled("DW") {
@@ -865,15 +853,14 @@ where
     self
       .pending_changes_in_current_full_flush
       .store(false, Ordering::SeqCst);
-    // make sure we do execute this since we block applying deletes during full
-    // flush
+    // Recheck the delete request deferred during the full flush, even if cleanup failed.
     self.apply_all_deletes()?;
 
     unwrap_caught_result!(result)
   }
 
-  /// Returns the number of bytes currently being flushed
-  /// This is a subset of the value returned by `ram_bytes_used`.
+  /// Returns the bytes charged to flushing writers. This is part of `ram_bytes_used`,
+  /// which also includes active writers and buffered deletes.
   pub(crate) fn get_flushing_bytes(&self) -> i64 {
     self.flush_control.get_flushing_bytes(None)
   }
@@ -959,20 +946,18 @@ where
 }
 
 pub(crate) trait FlushNotifications {
-  /// Called when files were written to disk that are not used anymore.
-  /// It's the implementation's responsibility to clean these files up.
+  /// Requests cleanup of files written during indexing that are no longer needed.
   fn delete_unused_files(&self, files: HashSet<String>) -> Result<()>;
 
   /// Called when a segment failed to flush.
   fn flush_failed<D>(&self, info: SegmentInfo<D>) -> Result<()>;
 
-  /// Called after one or more segments were flushed to disk.
+  /// Requests publication of ready tickets after a batch of segment flushes.
   fn after_segments_flushed<D>(&self, writer: &IndexWriter<D>) -> Result<()>
   where
     D: Directory;
 
-  /// Should be called if a flush or an indexing operation caused
-  /// a tragic / unrecoverable event.
+  /// Reports an unrecoverable error or panic during indexing or flushing.
   fn on_tragic_event<D>(
     &self,
     event: &CaughtResult,
@@ -982,14 +967,11 @@ pub(crate) trait FlushNotifications {
   where
     D: Directory;
 
-  /// Called once deletes have been applied either after a flush or on a deletes call.
+  /// Signals that a ticket containing frozen global deletes is ready for publication.
   fn on_deletes_applied(&self) -> Result<()>;
 
-  /// Called once the DocumentsWriter ticket queue has a backlog. This means there is an inner
-  /// thread that tries to publish flushed segments but can't keep up with the other threads
-  /// flushing new segments. This likely requires other thread to forcefully purge the buffer to
-  /// help publishing. This can't be done in-place since we might hold index writer locks when this
-  /// is called. The caller must ensure that the purge happens without an index writer lock being
-  /// held.
+  /// Signals that flush tickets are accumulating faster than they are published.
+  /// The caller may hold index writer locks. Arrange for a forced purge after those
+  /// locks have been released to avoid blocking publication while holding them.
   fn on_ticket_backlog(&self) -> Result<()>;
 }

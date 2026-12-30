@@ -70,9 +70,9 @@ impl JoinUtil {
   /// Joins the terms in `from_field` from documents matching `from_query` to `to_field`.
   /// Execute the returned query with an [`IndexSearcher`] to retrieve documents with matching terms.
   ///
-  /// Set `multiple_values_per_document` to true when a document relates to more than one document.
-  /// In that case only the first encountered join value maps its score to the target document,
-  /// even when another value yields a higher score. [`ScoreMode::None`] computes no scores.
+  /// Set `multiple_values_per_document` when the source field can have several values per
+  /// document. In this mode the first matching term in sorted order supplies the target
+  /// document's score, even if a later term scores higher. [`ScoreMode::None`] skips scoring.
   ///
   /// All unique join values are kept in memory. Scoring requires an additional float per unique
   /// join value, and [`ScoreMode::Avg`] also requires an integer per unique join value.
@@ -236,6 +236,7 @@ impl JoinUtil {
   }
 
   /// Joins on global ordinals, without filtering the number of matching source documents.
+  /// Execute the join against the same top-level reader used to collect the ordinals.
   pub fn create_join_query_global_ordinals<F, T, IRC, SIM>(
     join_field: &str,
     from_query: F,
@@ -269,6 +270,8 @@ impl JoinUtil {
   /// to it. The queries must distinguish the two sides. Both sides must use the
   /// same single-valued sorted doc values field with UTF-8 join values. Provide
   /// the field's ordinal map when the index contains more than one segment.
+  /// The collected ordinals are specific to the top-level reader. Use the same
+  /// reader to execute the join query.
   ///
   /// The inclusive bounds count matching source documents per join value. Use
   /// zero and `i32::MAX` to disable filtering. Filtering and averaging scores

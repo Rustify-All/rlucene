@@ -28,7 +28,7 @@ pub trait AttributeSource {
   /// The default preserves getter calls, including those of custom sources.
   const TERM_FREQUENCY_IS_ABSENT: bool = false;
 
-  // CharTermAttribute
+  // Methods for `CharTermAttribute`.
   fn length(&self) -> Result<usize> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -66,7 +66,7 @@ pub trait AttributeSource {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  // OffsetAttribute
+  // Methods for `OffsetAttribute`.
   fn start_offset(&self) -> Result<i32> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -77,12 +77,12 @@ pub trait AttributeSource {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  // BytesTermAttribute
+  // Methods for `BytesTermAttribute`.
   fn set_bytes_ref(&mut self, _bytes: Option<BytesRef<Vec<u8>>>) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  // PositionIncrementAttribute
+  // Methods for `PositionIncrementAttribute`.
   fn get_position_increment(&self) -> Result<i32> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -90,7 +90,7 @@ pub trait AttributeSource {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  // PayloadAttribute;
+  // Methods for `PayloadAttribute`.
   fn get_payload(&self) -> Result<Option<&BytesRef<Vec<u8>>>> {
     Ok(None)
   }
@@ -98,12 +98,12 @@ pub trait AttributeSource {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  // TermToBytesRefAttribute;
+  // Methods for `TermToBytesRefAttribute`.
   fn get_bytes_ref(&mut self) -> Result<Option<&BytesRef<Vec<u8>>>> {
     Ok(None)
   }
 
-  // TermFrequencyAttribute;
+  // Methods for `TermFrequencyAttribute`.
   fn set_term_frequency(&mut self, _term_frequency: i32) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -111,35 +111,35 @@ pub trait AttributeSource {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  // PositionLengthAttribute
+  // Methods for `PositionLengthAttribute`.
   fn set_position_length(&mut self, _position_length: i32) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
   fn get_position_length(&self) -> Result<i32> {
     Err(LuceneError::unsupported_operation(""))
   }
-  // KeywordAttribute
+  // Methods for `KeywordAttribute`.
   fn is_keyword(&self) -> Result<bool> {
     Err(LuceneError::unsupported_operation(""))
   }
   fn set_keyword(&mut self, _is_keyword: bool) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
-  // FlagsAttribute
+  // Methods for `FlagsAttribute`.
   fn get_flags(&self) -> Result<i32> {
     Err(LuceneError::unsupported_operation(""))
   }
   fn set_flags(&mut self, _flags: i32) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
-  // BoostAttribute
+  // Methods for `BoostAttribute`.
   fn set_boost(&mut self, _boost: f32) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
   fn get_boost(&self) -> Result<f32> {
     Err(LuceneError::unsupported_operation(""))
   }
-  // MaxNonCompetitiveBoostAttribute
+  // Methods for `MaxNonCompetitiveBoostAttribute`.
   fn set_max_non_competitive_boost(&mut self, _max_non_competitive_boost: f32) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -152,7 +152,7 @@ pub trait AttributeSource {
   fn get_competitive_term(&self) -> Result<Option<&BytesRef<Vec<u8>>>> {
     Err(LuceneError::unsupported_operation(""))
   }
-  // TypeAttribute;
+  // Methods for `TypeAttribute`.
   fn type_(&self) -> Result<&str> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -160,8 +160,10 @@ pub trait AttributeSource {
     Err(LuceneError::unsupported_operation(""))
   }
 
+  /// Applies end-of-stream values to the attributes. The default leaves them unchanged.
   fn end_attributes(&mut self) {}
 
+  /// Resets attribute values for reuse without removing the attributes.
   fn clear_attributes(&mut self) -> Result<()>;
 }
 

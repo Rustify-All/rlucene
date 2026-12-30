@@ -44,7 +44,8 @@ use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-/// A query that matches all documents.
+/// Scores every document with the query boost. Live-document filtering excludes
+/// deleted documents during search, and the count uses the leaf’s `num_docs`.
 #[derive(Debug, Clone)]
 pub struct MatchAllDocsQuery {
   id: Identity,

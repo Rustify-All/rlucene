@@ -16,8 +16,8 @@
  */
 use crate::core::store::Checksum;
 
-/// Wraps another [`Checksum`] with an internal buffer to speed up checksum
-/// calculations.
+/// Buffers small updates to a [`Checksum`]. Reading the value flushes pending
+/// bytes. Resetting discards pending bytes and resets the wrapped checksum.
 pub struct BufferedChecksum<T> {
   buffer: Box<[u8]>,
   buffer_size: usize,
@@ -32,7 +32,9 @@ impl<T: Checksum> BufferedChecksum<T> {
   pub fn new(checksum: T) -> Self {
     Self::with_buffer_size(checksum, Self::DEFAULT_BUFFER_SIZE)
   }
-  /// Creates a new [`BufferedChecksum`] with the specified `buffer_size`.
+  /// Wraps `checksum` and allocates the buffer lazily. Use a positive `buffer_size`
+  /// for single-byte updates. Updates at least as large as the buffer go directly
+  /// to the checksum after flushing pending bytes.
   pub fn with_buffer_size(checksum: T, buffer_size: usize) -> Self {
     Self {
       buffer: Box::default(),

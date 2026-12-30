@@ -19,15 +19,17 @@ use crate::core::index::merge_state::MergeState;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::info_stream::InfoStream;
 
-/// Computes which segments have identical field name to number mappings,
-/// which allows stored fields and term vectors in this codec to be bulk-merged.
+/// Identifies source segments whose field numbers can be reused in the
+/// merged segment. Matching is a prerequisite for bulk copying stored
+/// fields or term vectors. Each writer checks additional format and
+/// deletion constraints before copying compressed chunks.
 pub struct MatchingReaders {
-  /// [`SegmentReader`](crate::core::index::segment_reader::SegmentReader)'s that
-  /// have identical field name/number mapping, so their stored fields
-  /// and term vectors may be bulk merged.
+  /// One flag per source reader. For a match, every field number in that
+  /// reader must resolve to the same name in the merged field information.
+  /// The merged segment may contain additional fields.
   pub matching_readers: Vec<bool>,
 
-  /// How many `matching_readers` are set.
+  /// Number of source readers with a matching field mapping.
   pub count: usize,
 }
 

@@ -27,7 +27,8 @@ use crate::core::util::SloppyMath;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 
-/// 2D circle implementation containing spatial logic
+/// Circle predicates shared by geographic and Cartesian queries. The
+/// calculator supplies the distance metric and the bounding box tests.
 pub struct Circle2D<T> {
   calculator: T,
 }
@@ -258,45 +259,49 @@ where
 }
 
 pub trait DistanceCalculator {
-  /// check if the point is within a distance
+  /// Tests whether the point is inside or on the circle.
   fn contains(&self, x: f64, y: f64) -> bool;
 
-  /// check if the line is within a distance
+  /// Tests the projection of the center onto the segment. The caller
+  /// checks endpoints separately. A wrapped geographic circle also tries
+  /// the center shifted by one revolution.
   fn intersects_line(&self, a_x: f64, a_y: f64, b_x: f64, b_y: f64) -> bool;
 
-  /// Relates this calculator to the provided bounding box
+  /// Classifies a box against the circle after the initial bounds checks.
   fn relate(&self, min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> Result<Relation>;
 
-  /// check if the bounding box is disjoint with this calculator bounding box
+  /// Returns true if the box misses the circle's bounding box. For a
+  /// dateline crossing it must miss both longitude intervals.
   fn disjoint(&self, min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> bool;
 
-  /// check if the bounding box is contains this calculator bounding box
+  /// Checks whether the supplied box encloses the circle's bounds. When
+  /// those bounds cross the dateline, enclosing either half suffices.
   fn within(&self, min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> bool;
 
-  /// get min X of this calculator
+  /// Returns the minimum x of the nonwrapping bounds exposed by the circle.
   fn get_min_x(&self) -> f64;
 
-  /// get max X of this calculator
+  /// Returns the maximum x of the nonwrapping bounds exposed by the circle.
   fn get_max_x(&self) -> f64;
 
-  /// get min Y of this calculator
+  /// Returns the minimum y of the nonwrapping bounds exposed by the circle.
   fn get_min_y(&self) -> f64;
 
-  /// get max Y of this calculator
+  /// Returns the maximum y of the nonwrapping bounds exposed by the circle.
   fn get_max_y(&self) -> f64;
 
-  /// get center X
+  /// Returns the x coordinate of the circle center.
   fn get_x(&self) -> f64;
 
-  /// get center Y
+  /// Returns the y coordinate of the circle center.
   fn get_y(&self) -> f64;
 }
-/// Builds a XYCircle2D from XYCircle. Distance calculations are performed using cartesian distance.
+/// Builds a Cartesian circle component that compares squared Euclidean distances.
 pub fn create_from_xy_circle(circle: &XYCircle) -> Result<Circle2D<CartesianDistance>> {
   let calculator = CartesianDistance::new(circle.get_x(), circle.get_y(), circle.get_radius())?;
   Ok(Circle2D::new(calculator))
 }
-/// Builds a Circle2D from Circle. Distance calculations are performed using haversin distance.
+/// Builds a geographic circle component that compares haversine sort keys.
 pub fn create_from_circle(circle: &Circle) -> Result<Circle2D<HaversinDistance>> {
   let calculator = HaversinDistance::new(circle.get_lon(), circle.get_lat(), circle.get_radius())?;
   Ok(Circle2D::new(calculator))
@@ -348,7 +353,7 @@ impl DistanceCalculator for CartesianDistance {
         && self.contains(max_x, max_y)
         && self.contains(min_x, max_y)
       {
-        // we are fully enclosed, collect everything within this subtree
+        // All four corners are inside the circle, so the whole cell matches.
         return Ok(Relation::CellInsideQuery);
       }
     } else {

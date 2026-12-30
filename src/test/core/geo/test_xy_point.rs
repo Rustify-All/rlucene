@@ -90,7 +90,7 @@ fn test_negative_inf() {
   }
 }
 
-/// Checks equality and hash consistency for copies and distinct geometries.
+/// Checks equality by coordinate and requires matching hashes for equal points.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();
@@ -115,7 +115,7 @@ fn test_equals_and_hash_code() -> Result<()> {
     || !CoreHelper::compare_f32(point.get_y(), other_point.get_y()).is_eq()
   {
     assert_ne!(point, other_point);
-    // It is possible to have hashcode collisions.
+    // Unequal points can have the same hash, so only assert inequality of the points.
   } else {
     assert_eq!(point, other_point);
 

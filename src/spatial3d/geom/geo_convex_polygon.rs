@@ -263,7 +263,8 @@ impl GeoConvexPolygonBuilder {
         )?);
     }
 
-    // For each edge, create a bounds object.
+    // Bound each edge by its nearest distinct neighbors. Skip coplanar
+    // runs in both directions and reject a ring with no distinct plane.
     polygon.prev_brother_map.reserve(polygon.edges.len());
     polygon.next_brother_map.reserve(polygon.edges.len());
     for edge_index in 0..polygon.edges.len() {
@@ -278,7 +279,7 @@ impl GeoConvexPolygonBuilder {
         }
         bound1_index = polygon.legal_index(bound1_index as isize + 1);
       }
-      // Look for bound2
+      // Walk backward to locate the other bounding plane.
       let mut bound2_index = polygon.legal_index(edge_index as isize - 1);
       while polygon.edges[bound2_index].is_numerically_identical(edge) {
         if bound2_index == edge_index {
@@ -290,7 +291,8 @@ impl GeoConvexPolygonBuilder {
         bound2_index = polygon.legal_index(bound2_index as isize - 1);
       }
 
-      // Also confirm that all interior points are within the bounds
+      // All intermediate vertices must lie inside both bounds. A side spanning
+      // more than half a turn cannot be represented by this pair of planes.
       let mut starting_index = bound2_index;
       loop {
         starting_index = polygon.legal_index(starting_index as isize + 1);
@@ -306,8 +308,7 @@ impl GeoConvexPolygonBuilder {
           ));
         }
       }
-      // When we are done with this cycle, we'll need to build the intersection bound for each edge
-      // and its brother. For now, keep track of the relationships.
+      // Save both neighbor indices for intersection and bounds calculations.
       polygon
         .next_brother_map
         .insert(plane_key(edge), bound1_index);
@@ -555,7 +556,8 @@ impl GeoArea for GeoConvexPolygon {
 impl Bounded for GeoConvexPolygon {
   /// Bounds the outer ring, including extrema that fall inside a hole.
   fn get_bounds<B: Bounds>(&self, bounds: &mut B) -> Result<()> {
-    // Because of holes, we don't want to use superclass method
+    // Test the outer ring alone. A hole can exclude a pole without removing
+    // the need for the outer ring's full longitude or latitude bounds.
     let planet_model = &self.base.planet_model;
     if self.local_is_within(&planet_model.north_pole)? {
       bounds

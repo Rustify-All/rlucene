@@ -27,12 +27,9 @@ pub trait NormsProducer: CloseableRef {
   type NumericDocValues: NumericDocValues;
   /// Producer used for merging; it may carry shared inputs unlike the query producer.
   type MergeInstance: NormsProducer;
-  /// Returns [`NumericDocValues`] for the given field.
-  ///
-  /// The returned instance is not required to be thread-safe:
-  /// it will only be used by a single thread.
-  ///
-  /// Behavior is undefined if the given field does not have norms enabled.
+  /// Returns a [`NumericDocValues`] cursor for the field's norms. Check
+  /// [`FieldInfo::has_norms`] before calling. Only one thread should use
+  /// the returned cursor.
   fn get_norms(&self, field: &Arc<FieldInfo>) -> Result<Self::NumericDocValues>;
 
   /// Checks consistency of this producer.

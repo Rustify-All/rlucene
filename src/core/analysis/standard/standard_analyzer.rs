@@ -36,7 +36,8 @@ static EMPTY_STOP_WORDS: LazyLock<CharArraySet> = LazyLock::new(|| init_stop_wor
 pub const DEFAULT_MAX_TOKEN_LENGTH: usize = 255;
 /// Processes the output of [`StandardTokenizer`] with `LowerCaseFilter`
 /// and `StopFilter`. The stop word set is empty, so all lowercased terms
-/// pass through the stop filter.
+/// pass through the stop filter. Normalization applies only the
+/// lowercase filter.
 ///
 /// Introduced in Lucene 3.1.
 pub struct StandardAnalyzer {
@@ -58,12 +59,15 @@ impl StandardAnalyzer {
       stored_value: AnalyzerStoredValue::new(),
     }
   }
-  /// Sets the maximum allowed token length.
+  /// Sets the token length limit in UTF-16 code units for newly created
+  /// components. The default is [`DEFAULT_MAX_TOKEN_LENGTH`]. Components
+  /// already cached on a thread keep the limit stored at their creation.
   ///
-  /// Tokens longer than this value will be split at this length and emitted as
-  /// multiple tokens. To discard long tokens, increase this limit and then
-  /// filter the resulting tokens by length. The default value
-  /// is [`DEFAULT_MAX_TOKEN_LENGTH`].
+  /// The scanner splits long runs at its window boundary, keeping complete
+  /// Unicode characters together. To discard long tokens, increase the
+  /// limit and filter the resulting tokens by length.
+  ///
+  /// Returns an error for zero or a value above [`MAX_TOKEN_LENGTH_LIMIT`].
   pub fn set_max_token_length(&mut self, length: usize) -> Result<()> {
     if length < 1 {
       return Err(LuceneError::illegal_argument(

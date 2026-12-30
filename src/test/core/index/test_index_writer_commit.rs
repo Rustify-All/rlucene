@@ -57,11 +57,8 @@ use std::thread;
 
 #[allow(dead_code)] // for quick search
 struct TestIndexWriterCommit;
-/*
- * Simple test for "commit on close": open writer then
- * add a bunch of docs, making sure reader does not see
- * these docs until writer is closed.
- */
+// Directory readers opened while the writer has uncommitted additions
+// must still see the last commit. Closing the writer commits the additions.
 #[test]
 fn test_commit_on_close() -> Result<()> {
   let mut random = random();

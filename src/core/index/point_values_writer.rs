@@ -42,7 +42,8 @@ use std::sync::atomic::Ordering::Relaxed;
 
 const POINT_PAGE_BITS: usize = 12;
 
-/// Buffers pending byte values per document, then writes them during a segment flush.
+/// Buffers one fixed-width packed value and document ID per point until the
+/// segment flush. A document may contribute several points.
 pub(crate) struct PointValuesWriter {
   field_info: Arc<FieldInfo>,
   bytes_out: PagedBytesDataOutput,
@@ -108,7 +109,8 @@ impl PointValuesWriter {
     Ok(())
   }
 
-  /// Get number of buffered documents.
+  /// Returns the number of documents that contributed points. Consecutive values
+  /// for the same document count once.
   #[allow(dead_code)]
   pub(crate) fn get_num_docs(&self) -> usize {
     self.num_docs
@@ -127,8 +129,9 @@ impl PointValuesWriter {
   {
     let bytes_reader = self.bytes_out.paged_bytes.freeze(false)?;
     let doc_ids = std::mem::take(&mut self.doc_ids);
-    // Consecutive fixed-width values cannot straddle a page when their
-    // positive width divides the page size.
+    // When sorting needs no ID map, use a page-local reader for power-of-two widths
+    // that fit the page. These widths divide the page size so a value never straddles
+    // pages. Specialize the common 4-, 8- and 16-byte widths.
     if sort_map.is_none()
       && self.packed_bytes_length.is_power_of_two()
       && self.packed_bytes_length <= 1 << POINT_PAGE_BITS

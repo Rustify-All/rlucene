@@ -36,29 +36,18 @@ use crate::core::util::{
   SharedCounter, SortState, SortableBytesRefArray,
 };
 
-/// Buffers numeric and binary field updates. Compact storage for terms, values
-/// and metadata avoids allocating a separate record for every update.
-///
-/// Update terms are stored without de-duplicating the update term. In general,
-/// we try to optimize for several use-cases. For instance, we try to use
-/// constant space for update terms field since the common case always updates
-/// on the same field. Also, for `doc_upto`, we try to optimize for the case when
-/// updates should be applied to all docs, i.e., when `doc_upto = i32::MAX`. In
-/// other cases, each update will likely have a different `doc_upto`.
-///
-/// Along the same lines, this implementation optimizes the case when all
-/// updates have a value. Lastly, if all updates share the same value for a
-/// numeric field, we only store the value once.
+/// Buffers numeric or binary updates without allocating a record for each one.
+/// Each update stores its selector bytes. Updates share one field name and one
+/// exclusive document limit until a different name or limit appears. In particular,
+/// `i32::MAX` covers all documents. A bit set is needed only after a clear.
+/// Numeric updates can also share a single value.
 #[derive(Debug)]
 pub(crate) struct FieldUpdatesBuffer {
   bytes_used: SharedCounter,
   num_updates: usize,
-  // we use a very simple approach and store the update term values without
-  // de-duplication which is also not a common case to keep updating the
-  // same value more than once... we might pay a higher price in terms of
-  // memory in certain cases but will gain on CPU for those. We also use
-  // a stable sort to sort to apply the terms in order
-  // since by definition we store them in order.
+  // Append selector bytes in request order. This saves a lookup on every update
+  // at the cost of storing repeated terms. When reordering is safe, finish builds
+  // a stable permutation so the iterator can skip superseded requests.
   term_values: BytesRefArray,
   term_sort_state: Option<SortState>,
   // The enum keeps numeric and binary storage mutually exclusive.
@@ -431,7 +420,7 @@ impl FieldUpdatesBuffer {
     Ok(())
   }
   fn assert_term_and_doc_in_order(&mut self) -> Result<bool> {
-    // it's used for debug_assert! , so we roughly copy data
+    // Own the previous term across iterator advances for this debug-only order check.
     let mut iterator =
       IndexedBytesRefIteratorImpl::new(self.term_sort_state.as_ref(), &self.term_values);
     let mut last = None;
@@ -475,7 +464,7 @@ impl FieldUpdatesBuffer {
     !matches!(self.values, FieldUpdateValues::Binary(_))
   }
   pub(crate) fn has_single_value(&self) -> bool {
-    // we only do this optimization for numerics so far.
+    // Only numeric buffers support a shared value. The caller must check for clears separately.
     matches!(self.values, FieldUpdateValues::ConstantNumeric(_))
   }
   pub(crate) fn get_numeric_value(&self, idx: usize) -> Result<i64> {
@@ -504,7 +493,8 @@ impl FieldUpdatesBuffer {
     min(array_length - 1, index)
   }
 }
-/// An iterator that iterates over all updates in insertion order.
+/// Yields updates in request order unless the buffer has a stable term ordering.
+/// In that case, yields only the last request for each selector term.
 pub struct BufferedUpdateIterator<'a> {
   term_values_iterator: IndexedBytesRefIteratorImpl<'a, &'a SortState>,
   look_ahead_term_iterator: Option<IndexedBytesRefIteratorImpl<'a, &'a SortState>>,
@@ -546,16 +536,16 @@ impl<'a> BufferedUpdateIterator<'a> {
       field_updates_buffer,
     })
   }
-  /// If all updates update a single field to the same value, then we can
-  /// apply these updates in the term order instead of the request order
-  /// as both will yield the same result. This optimization allows us to
-  /// iterate the term dictionary faster and de-duplicate updates.
+  /// Returns whether the iterator can visit terms in dictionary order. This is
+  /// safe when every request sets the same numeric value using the same selector
+  /// field, with no clears. For equal terms the document limits never decrease,
+  /// so the final request covers the earlier ones.
   pub(crate) fn is_sorted_terms(&self) -> bool {
     self.field_updates_buffer.term_sort_state.is_some()
   }
-  /// Returns the next update view, or None when all updates are consumed.
-  /// The view borrows the term and binary storage until it is consumed,
-  /// preventing the iterator from advancing while those bytes remain in use.
+  /// Returns the next update, or `Ok(None)` at the end. The view borrows the
+  /// current term and field name. Binary bytes may be borrowed or owned. Finish
+  /// using the view before advancing the iterator.
   pub(crate) fn next_value(&mut self) -> Result<Option<BorrowedBufferedUpdate<'_>>> {
     if self.next_term()? {
       let idx = self.term_values_iterator.ord();
@@ -630,7 +620,8 @@ impl<'a> BufferedUpdateIterator<'a> {
 
         if let Some((ahead_ord, ahead)) = ahead_term
           && let Some((current_ord, current)) = current_term.as_ref()
-          // Shortcut to avoid equals: stable sorting puts a later duplicate at a larger ord.
+          // Equal terms retain insertion order. A smaller ordinal rules out a duplicate
+          // without a byte comparison. Otherwise skip this term if the next one matches.
           && ahead_ord > *current_ord
           && ahead.as_bytes() == current.as_bytes()
         {
@@ -666,16 +657,16 @@ impl<'a> BufferedUpdateIterator<'a> {
     }
   }
 }
-/// # Warning
-/// This struct should not be used as a map key or in data structures that depend on `Hash` and `Eq`.
+/// Reusable scratch space for the current update. The iterator fills it again
+/// on each advance. It does not implement `Hash` or `Eq`.
 #[derive(Default, Clone)]
 
 pub struct BufferedUpdate<'a> {
   /// Exclusive upper bound on document IDs affected by this update.
   pub doc_upto: i32,
-  /// a numeric value or 0 if this buffer holds binary updates.
+  /// Numeric value, or zero for a clear or binary update.
   pub numeric_value: i64,
-  /// true if this update has a value.
+  /// Whether the request sets a value. A clear has no value.
   pub has_value: bool,
   /// Field name of the term selecting the documents to update.
   pub term_field: &'a str,

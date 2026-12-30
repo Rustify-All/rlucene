@@ -115,13 +115,12 @@ pub enum CachedObject {
   SortedSet(Arc<DocOrds>),
 }
 
-/// An [`CodecReader`] which supports sorting documents by a given [`Sort`]. This can be used to
-/// re-sort an index after it has been created by wrapping all readers of the index with this reader
-/// and adding it to a fresh [`IndexWriter`](crate::core::index::index_writer::IndexWriter) via
-/// `IndexWriter::add_indexes(CodecReader...)`.
+/// A [`CodecReader`] that remaps document IDs for a merge. To re-sort an existing index,
+/// wrap its readers in the desired order and pass them to a new writer’s
+/// [`add_indexes_from_codec_readers`](crate::core::index::index_writer::IndexWriter::add_indexes_from_codec_readers).
 ///
-/// **NOTE**: This reader should only be used for merging. Pulling fields from this reader might be
-/// very costly and memory intensive.
+/// Use this experimental view only for merging. Retrieving fields can be expensive in both
+/// time and memory.
 pub struct SortingCodecReader<CR, DM> {
   in_: CR,
   doc_map: DM,
@@ -129,9 +128,8 @@ pub struct SortingCodecReader<CR, DM> {
   inner: Arc<(IndexReaderBase, Mutex<Inner>)>,
 }
 pub struct Inner {
-  // we try to cache the last used DV or Norms instance since during merge
-  // this instance is used more than once. We could in addition to this single instance
-  // also cache the fields that are used for sorting since we do the work twice for these fields
+  // Merges may request the same DocValues or norms repeatedly. Cache the last field and
+  // value kind. Caching sort fields separately could avoid computing their values twice.
   cached_field: Option<Arc<FieldInfo>>,
   cache_is_norms: bool,
   cached_object: Option<CachedObject>,
@@ -2872,6 +2870,8 @@ where
   }
 }
 
+/// Iterates byte vectors in sorted document order. Keep each original
+/// vector ordinal for random access through the underlying reader.
 pub struct SortingByteVectorValues<B> {
   delegate: B,
   iterator_supplier: SortingIteratorSupplier,
@@ -2953,7 +2953,8 @@ where
 
   type VectorScorer = DummyVectorScorer;
 }
-/// Sorting FloatVectorValues that maps ordinals using the provided sortMap
+/// Iterates floating-point vectors in sorted document order. Keep each
+/// original vector ordinal for random access through the underlying reader.
 pub struct SortingFloatVectorValues<B> {
   delegate: B,
   iterator_supplier: SortingIteratorSupplier,
@@ -4071,9 +4072,9 @@ where
     self.in_.get_vector_reader()
   }
 }
-/// Returns a sorted view of `reader` according to the order defined by `sort`.
-///
-/// If the reader is already sorted, this method may return the reader as-is.
+/// Builds a view that advertises `sort` in its metadata. If documents already have that
+/// order, the filter wrapper changes only the metadata. Otherwise the sorting wrapper
+/// also remaps document IDs.
 pub fn wrap<CR>(reader: CR, sort: Sort) -> Result<SortingCodecReaderEnum<CR, Arc<DocMapImpl>>>
 where
   CR: CodecReader,
@@ -4102,7 +4103,8 @@ where
     },
   }
 }
-/// Expert: same as `wrap_with` but operates directly on a [`DocMap`].
+/// Builds the sorted view from a supplied [`DocMap`] and optional sort metadata. The map
+/// must cover every document in the reader, including deleted ones.
 pub fn wrap_with_doc_map<CR, DM>(
   reader: CR,
   doc_map: DM,
@@ -4514,14 +4516,10 @@ where
     })
   }
 }
-/// Creates a factory for [`SortingValuesIterator`]. Does the work of computing the
-/// (new doc ID to old ordinal) mapping, and caches the result, enabling it to create
-/// new iterators cheaply.
-///
-/// # Arguments
-///
-/// * `values` - the values over which to iterate
-/// * `doc_map` - the mapping from "old" docIds to "new" (sorted) docIds.
+/// Builds a factory for [`SortingValuesIterator`]. Apply `doc_map` to the
+/// original document IDs in `values` and retain each vector's original
+/// ordinal. Cache this mapping so that new iterators can traverse the
+/// sorted documents without repeating the sort.
 pub fn iterator_supplier<V, D>(values: &mut V, doc_map: &D) -> Result<SortingIteratorSupplier>
 where
   V: KnnVectorValues,
@@ -4532,8 +4530,8 @@ where
   let mut doc_bits = FixedBitSet::new(doc_map_size);
   let mut count = 0usize;
 
-  // Note: doc_to_ord will contain zero for docids that have no vector. This is OK though
-  // because the iterator cannot be positioned on such docs
+  // Skip documents mapped to -1. The bit set identifies documents with vectors, so an
+  // unused zero in doc_to_ord cannot be mistaken for a vector at ordinal zero.
   let mut iter = values.iterator()?;
   let mut doc = iter.next_doc()?;
   while doc != NO_MORE_DOCS {
@@ -4634,9 +4632,8 @@ impl Supplier<SortingValuesIterator> for SortingIteratorSupplier {
 }
 /// Float vector values returned by the reordered merge reader.
 ///
-/// The sorting branch cannot create a vector scorer, so its scorer result does
-/// not need a second enum layer.  The other associated return types still vary
-/// by branch and remain explicitly enumerated below.
+/// The sorting branch rejects copies and scoring, so these results use the original
+/// reader’s types. The other associated types that vary by branch use enums.
 pub(crate) enum ReorderedMergeFloatVectorValues<T, U> {
   A(T),
   B(U),

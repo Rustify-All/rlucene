@@ -84,11 +84,9 @@ where
     }
   }
 
-  /// Create an FST from metadata and reader. Returns `None` if the metadata
-  /// is `None`.
+  /// Wraps the FST built from the supplied metadata and reader in `Some`.
+  /// If compilation produced no metadata, the caller must handle that case first.
   pub fn from_fst_reader(metadata: FSTMetadata<O>, fst_reader: F) -> Option<Self> {
-    // An FST that accepts no inputs yields no metadata during compilation. By this point
-    // the caller has already supplied metadata.
     Some(Self::new(metadata, fst_reader))
   }
 
@@ -572,7 +570,8 @@ where
       )
     }
   }
-  /// In-place read; returns the arc.
+  /// Reads the next outgoing arc into `arc`. After a synthetic end label, this
+  /// loads the first real arc. The current arc must have a successor.
   pub fn read_next_arc<T>(&self, arc: &mut Arc<O::V>, input: &mut T) -> Result<()>
   where
     T: BytesReader,
@@ -649,17 +648,8 @@ where
 
     self.read_label(input)
   }
-  /// Reads a binary search node arc by its index.
-  ///
-  /// # Arguments
-  ///
-  /// * `arc` - the arc to update
-  /// * `in` - the bytes reader
-  /// * `idx` - the arc index (must be within range)
-  ///
-  /// # Returns
-  ///
-  /// The updated arc
+  /// Reads arc `idx` of a binary-search node from `input` into `arc`.
+  /// The node has fixed-width arcs and `idx` must be in range.
   pub fn read_arc_by_index<T>(&self, arc: &mut Arc<O::V>, input: &mut T, idx: i32) -> Result<()>
   where
     T: BytesReader,
@@ -774,7 +764,8 @@ where
   {
     self.read_arc_by_continuous(arc, reader, arc.num_arcs - 1)
   }
-  /// Never returns `None`, but must not be called if `arc.is_last()` is true.
+  /// Decodes the next real arc into `arc`. When advancing from an existing real
+  /// arc, the caller must first check that it is not the last one.
   pub fn read_next_real_arc<T>(&self, arc: &mut Arc<O::V>, reader: &mut T) -> Result<()>
   where
     T: BytesReader,
@@ -879,9 +870,8 @@ where
     }
     Ok(())
   }
-  /// Finds an arc leaving the `follow` arc with the specified label, updating
-  /// `arc` in-place. This returns `None` if the arc was not found,
-  /// otherwise returns the updated `arc`.
+  /// Looks up `label_to_match` among the outgoing arcs of the target of `follow`.
+  /// A final `follow` also accepts the synthetic `END_LABEL`.
   ///
   /// # Arguments
   ///
@@ -892,7 +882,8 @@ where
   ///
   /// # Returns
   ///
-  /// `Some(arc)` if the target arc is found, `None` otherwise
+  /// A match fills `arc` and returns `Ok(Some(()))`. A miss returns `Ok(None)`.
+  /// Only use the contents of `arc` on a match.
   ///
   /// # Errors
   ///
@@ -1086,7 +1077,7 @@ impl<T> Arc<T> {
   }
 }
 impl<T: Clone> Arc<T> {
-  /// Returns `self` after copying all fields from `other`.
+  /// Copies the arc state from `other` into this arc, including fixed-length node metadata.
   pub fn copy_from(&mut self, other: &Arc<T>) {
     self.label = other.label();
     self.target = other.target();
@@ -1621,18 +1612,8 @@ where
   let skip = get_num_presence_bytes(arc.num_arcs());
   reader.skip_bytes(skip as i64)
 }
-/// Reads the end arc based on the `follow` arc.
-/// If `follow` is final, this sets up an artificial END_LABEL arc in-place
-/// and returns it. Otherwise, returns `None`.
-///
-/// # Arguments
-///
-/// * `follow` - The arc to follow
-/// * `arc` - The arc to fill and return
-///
-/// # Returns
-///
-/// The updated `arc` if `follow` is final, otherwise `None`
+/// If `follow` is final, fills `arc` with the synthetic `END_LABEL` and the final
+/// output, then returns `Some(())`. Otherwise leaves `arc` unchanged and returns `None`.
 pub(crate) fn read_end_arc<T>(follow: &Arc<T>, arc: &mut Arc<T>) -> Option<()>
 where
   T: Clone,

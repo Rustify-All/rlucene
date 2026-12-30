@@ -21,9 +21,8 @@ use crate::core::search::explanation::Explanation;
 use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::format_java_float;
-/// A Weight that has a constant score equal to the boost of the wrapped query.
-/// This is typically useful when building queries which do not produce
-/// meaningful scores and are mostly useful for filtering.
+/// Holds the constant score supplied by the caller, typically the query boost. Useful for
+/// filter-like queries whose individual matches have no meaningful score differences.
 #[derive(Clone, Default)]
 pub struct ConstantScoreWeight {
   score: f32,
@@ -32,7 +31,7 @@ impl ConstantScoreWeight {
   pub fn new(score: f32) -> Self {
     Self { score }
   }
-  /// Return the score produced by this Weight.
+  /// Returns the score assigned to every match.
   pub fn score(&self) -> f32 {
     self.score
   }
@@ -44,7 +43,8 @@ impl ConstantScoreWeight {
     self.explain_with(scorer, doc, || Ok(query_str.into()))
   }
 
-  /// Render the query only after the scorer has checked the document.
+  /// Defer rendering until the document has been checked. For two-phase scorers, first
+  /// align the approximation and then verify the match before explaining it.
   pub(crate) fn explain_with<S, F>(
     &self,
     scorer: Option<S>,

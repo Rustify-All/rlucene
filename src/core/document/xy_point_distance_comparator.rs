@@ -29,11 +29,13 @@ use crate::core::search::scorable::Scorable;
 use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::{CoreHelper, ToInt};
-/// Compares documents by distance from an origin point
+/// Compares the minimum Euclidean distance across each document's
+/// points. Missing values sort last.
 ///
-/// When the least competitive item on the priority queue changes (`set_bottom`), we recompute a
-/// bounding box representing competitive distance to the top-N. Then in `compare_bottom`, we can
-/// quickly reject hits based on bounding box alone without computing distance for every element.
+/// `set_bottom` updates the threshold on every call and periodically
+/// tightens the bounding box. As the threshold decreases, an older box
+/// can admit extra points. `compare_bottom` still checks their distances
+/// against the current threshold.
 pub struct XYPointDistanceComparator {
   field: String,
   x: f64,
@@ -45,15 +47,13 @@ pub struct XYPointDistanceComparator {
   bottom: f64,
   top_value: f64,
 
-  // Current competitive rectangle for the bottom hit in the priority queue.
-  // these are pre-encoded with XYPoint's encoding and
-  // used to exclude uncompetitive hits faster.
+  // Encoded Cartesian bounds from the latest rectangle update.
   min_x: i32,
   max_x: i32,
   min_y: i32,
   max_y: i32,
 
-  // the number of times set_bottom has been called (adversary protection)
+  // Count threshold updates to limit the cost of rebuilding the box.
   set_bottom_counter: i32,
 
   current_values: smallvec::SmallVec<i64, 4>,
@@ -206,7 +206,7 @@ where
 
     // Skip points outside the competitive rectangle. In reverse distance order the
     // bottom can change on every hit, so sample updates after the first 1,024 calls
-    // and build the rectangle only for radii that fit in f32.
+    // and rebuild only when the radius is strictly below f32::MAX.
     if comparator.bottom < f32::MAX as f64
       && (comparator.set_bottom_counter < 1024 || (comparator.set_bottom_counter & 0x3F) == 0x3F)
     {
@@ -215,8 +215,8 @@ where
         comparator.y as f32,
         comparator.bottom as f32,
       )?;
-      // pre-encode our box to our integer encoding, so we don't have to decode
-      // to `f64` values for uncompetitive hits. This has some cost!
+      // Encode the bounds once so points outside the box can be rejected
+      // without decoding their coordinates.
       comparator.min_x = XYEncodingUtils::encode(rectangle.min_x)?;
       comparator.max_x = XYEncodingUtils::encode(rectangle.max_x)?;
       comparator.min_y = XYEncodingUtils::encode(rectangle.min_y)?;
@@ -251,7 +251,7 @@ where
     for i in 0..num_values {
       let encoded = comparator.current_values[i];
 
-      // test bounding box
+      // Check the packed coordinates against the cached bounds.
       let x_bits = (encoded >> 32) as i32;
       if x_bits < comparator.min_x || x_bits > comparator.max_x {
         continue;
@@ -269,7 +269,7 @@ where
       let distance = (diff_x * diff_x + diff_y * diff_y).sqrt();
 
       cmp = cmp.max(CoreHelper::compare_f64(comparator.bottom, distance).to_int());
-      // once we compete in the PQ, no need to continue.
+      // One strictly closer point is enough. A tie may still be improved.
       if cmp > 0 {
         return Ok(cmp);
       }

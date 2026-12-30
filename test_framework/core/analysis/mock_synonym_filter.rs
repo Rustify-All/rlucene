@@ -22,7 +22,9 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::VecDeque;
 
-/// Adds the synonym "dog" for "dogs" and "cavy" for "guinea pig".
+/// Adds `dog` at the position of `dogs` and `cavy` across the two positions
+/// of `guinea pig`. Both synonyms have a zero position increment and span
+/// the source offsets of the text they replace.
 pub struct MockSynonymFilter<T> {
   base: TokenFilterBase<T>,
   token_queue: VecDeque<Attributes>,
@@ -110,6 +112,8 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for MockSynonymFilter<T> {
           let second_saved_token = self.get_attribute_source().clone_attributes()?;
           let second_end_offset = self.get_attribute_source().end_offset()?;
           first_saved_token.copy_to(self.get_attribute_source_mut())?;
+          // The caller receives "guinea" first. Queue "cavy" at that position,
+          // extending through "pig", then replay the saved second token.
           self.add_synonym("cavy", 2, second_end_offset)?;
           self.token_queue.push_back(second_saved_token);
         } else if self.term_equals("dogs")? {

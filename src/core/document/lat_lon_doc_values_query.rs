@@ -49,10 +49,11 @@ use std::fmt::{Debug, Formatter, Write};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-/// Finds all previously indexed geo points that comply the given [`QueryRelation`] with the
-/// specified array of [`LatLonGeometryEnum`].
-///
-/// The field must be indexed using LatLonDocValuesField added per document.
+/// Tests the points in a document's sorted numeric doc values against
+/// the specified [`LatLonGeometryEnum`] values. `Intersects` requires at
+/// least one matching point, `Within` requires all points to match and
+/// `Disjoint` requires none to match. `Contains` uses point geometries
+/// and checks their [`WithinRelation`] against the document's points.
 #[derive(Clone)]
 pub struct LatLonDocValuesQuery {
   id: Identity,
@@ -118,7 +119,7 @@ impl Debug for LatLonDocValuesQuery {
 
 impl PartialEq for LatLonDocValuesQuery {
   fn eq(&self, other: &Self) -> bool {
-    // Preserve the original shared-geometry equality fast path.
+    // Queries sharing the same data can skip the element-by-element geometry comparison.
     self.data.field == other.data.field
       && self.query_relation == other.query_relation
       && (Arc::ptr_eq(&self.data, &other.data) || self.data.geometries == other.data.geometries)
@@ -761,6 +762,8 @@ where
   S: SortedNumericDocValues,
 {
   fn matches(&mut self) -> Result<bool> {
+    // A candidate survives disjoint pairs. Any NotWithin result vetoes
+    // the document, so a candidate alone cannot end the scan early.
     let mut answer = WithinRelation::Disjoint;
     let count = self.values.doc_value_count()?;
     for _ in 0..count {

@@ -43,7 +43,7 @@ use rand::{Rng, RngExt};
 /// Tests
 /// [`Lucene90DocValuesFormat`](crate::core::codecs::lucene90::lucene90_doc_values_format::Lucene90DocValuesFormat)
 /// with a custom skipper interval size.
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Sets the skip interval for each test case.
 struct TestLucene90DocValuesFormatVariableSkipInterval {
   skip_index_interval_size: i32,
 }
@@ -114,7 +114,7 @@ impl TestLucene90DocValuesFormatVariableSkipInterval {
     directory.close()
   }
 
-  // Break on a different value.
+  // Each run of equal values gets its own level-zero interval in either sort order.
   fn test_skipper_few_values_sorted<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -220,7 +220,7 @@ impl TestLucene90DocValuesFormatVariableSkipInterval {
     directory.close()
   }
 
-  // Break on multi-values.
+  // A second value ends the preceding run even if both values equal the run value.
   fn test_skipper_all_equal_value_with_multi_values<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -285,7 +285,7 @@ where
 {
   let mut random = random();
   let case = TestLucene90DocValuesFormatVariableSkipInterval {
-    // Use a small interval so even short inputs span many skip entries.
+    // Pick a target interval of 4 to 15 documents so short runs can exceed it.
     skip_index_interval_size: random.random_range(4..16),
   };
   let codec_guard = case.set_up()?;

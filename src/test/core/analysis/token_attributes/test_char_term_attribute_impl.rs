@@ -208,7 +208,7 @@ fn test_appendable_interface() -> Result<()> {
     "123456789012341234567890123456123456789012341234567890123456",
     t.to_string()
   );
-  // Very weird, to test whether a subslice is handled correctly. :)
+  // Append just the character at index 1. The end of the range is exclusive.
   let buf = "34567";
   assert_eq!("34567", buf);
   t.set_empty().append_range(Some(buf), 1, 2)?;
@@ -255,7 +255,7 @@ fn test_appendable_interface_with_longsequences() -> Result<()> {
   let sequence = t.to_string();
   t.append_str(Some(&sequence))?;
   assert_eq!("567890123456567890123456", t.to_string());
-  // Very weird, to test whether a subslice is handled correctly. :)
+  // Append the 13 interior characters, omitting the first and last digits.
   let buf = "345678901234567";
   assert_eq!("345678901234567", buf);
   t.set_empty().append_range(Some(buf), 1, 14)?;

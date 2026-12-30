@@ -18,18 +18,15 @@ use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::{BYTE_BLOCK_SIZE, ByteBlockPool};
 
-/// struct that Posting and PostingVector use to write interleaved byte streams
-/// into shared fixed-size byte buffers. The idea is to allocate slices of
-/// increasing lengths. For example, the first slice is 5 bytes, the next slice
-/// is 14, etc. We start by writing our bytes into the first 5 bytes. When
-/// we hit the end of the slice, we allocate the next slice and then write the
-/// address of the new slice into the last 4 bytes of the previous slice (the
-/// "forwarding address").
+/// Allocates slices for interleaved postings and term-vector streams in shared
+/// fixed-size byte blocks. The first slice occupies five bytes, the next 14,
+/// and subsequent sizes follow the level table.
 ///
-/// Each slice is filled with 0's initially, and we mark the end with a non-zero
-/// byte. This way the methods that are writing into the slice don't need to
-/// record its length and instead allocate a new slice once they hit a non-zero
-/// byte.
+/// Each slice starts with zeroed space and ends in a nonzero level marker. A
+/// writer can detect the end by inspecting the next unwritten byte. On reaching
+/// the marker, move the last three data bytes to the next slice and replace
+/// those bytes and the marker with a four-byte forwarding address. This lets
+/// the writer continue without keeping a separate length for every stream.
 #[derive(Default)]
 pub(crate) struct ByteSlicePool;
 impl ByteSlicePool {
@@ -48,10 +45,8 @@ impl ByteSlicePool {
   /// The first level size for new slices.
   pub(crate) const FIRST_LEVEL_SIZE: i32 = Self::LEVEL_SIZE_ARRAY[0];
 
-  /// Allocates a new slice with the given size and level 0.
-  ///
-  /// # Returns
-  /// The position where the slice starts
+  /// Allocates a level-zero slice of the requested size and returns its starting
+  /// offset within the current block.
   #[inline]
   pub fn new_slice(&mut self, size: i32, pool: &mut ByteBlockPool) -> Result<i32> {
     if size > BYTE_BLOCK_SIZE {
@@ -72,16 +67,9 @@ impl ByteSlicePool {
     Ok(upto)
   }
 
-  /// Creates a new byte slice in continuation of the provided slice and
-  /// returns its offset into the pool.
-  ///
-  /// # Parameters
-  /// - `slice`: The current byte slice.
-  /// - `upto`: The offset into the current slice, which is expected to point
-  ///   to the last byte of the slice.
-  ///
-  /// # Returns
-  /// The offset of the new slice in the pool.
+  /// Extends the slice whose end marker is at `upto` in buffer `slice_index` of
+  /// `pool`. Returns the offset in the new buffer at which writing can resume,
+  /// after the three bytes displaced by the forwarding address.
   pub fn alloc_slice(
     &self,
     slice_index: usize,
@@ -90,17 +78,11 @@ impl ByteSlicePool {
   ) -> Result<usize> {
     Ok((self.alloc_known_size_slice(slice_index, upto, pool)? >> 8) as usize)
   }
-  /// Creates a new byte slice in continuation of the provided slice and
-  /// returns its length and offset into the pool.
-  ///
-  /// # Parameters
-  /// - `slice`: The current byte slice.
-  /// - `upto`: The offset into the current slice, which is expected to point
-  ///   to the last byte of the slice.
-  ///
-  /// # Returns
-  /// A value where the lower 8 bits represent the new slice's length, and the
-  /// other 24 bits represent the offset into the pool.
+  /// Links a new slice to the one ending at `upto` in block `slice_index`. The old
+  /// slice receives the absolute pool address of the new slice. The high 24 bits of
+  /// the result give the block-relative offset after the three relocated bytes. The
+  /// low eight bits count the remaining bytes, including the final level marker.
+  /// Subtract one from this length to get the space available for new data.
   pub fn alloc_known_size_slice(
     &self,
     slice_index: usize,
@@ -114,7 +96,7 @@ impl ByteSlicePool {
     }
     let new_level = Self::NEXT_LEVEL_ARRAY[level as usize];
     let new_size = Self::LEVEL_SIZE_ARRAY[new_level];
-    // Maybe allocate another block
+    // Switch blocks if the complete next slice would not fit.
     if pool.byte_upto > BYTE_BLOCK_SIZE - new_size {
       pool.next_buffer()?;
     }
@@ -140,13 +122,13 @@ impl ByteSlicePool {
       BitUtil::set_i32_le(current_buffer, new_upto, past3_bytes);
     }
 
-    // Write forwarding address at end of last slice:
+    // Write the absolute address in little-endian order over the old tail and marker.
     {
       let slice = pool.get_buffer_mut(slice_index);
       BitUtil::set_i32_le(slice, upto - 3, offset);
     }
 
-    // Write new level:
+    // Keep the marker nonzero and encode the new level in its low four bits.
     let byte_upto = pool.byte_upto as usize;
     let current_buffer = pool.get_buffer_mut(buffer_upto);
     current_buffer[byte_upto - 1] = (16 | new_level) as u8;

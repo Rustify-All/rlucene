@@ -69,7 +69,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Fixture for the shared and format-specific doc values tests.
 pub struct TestLucene90DocValuesFormat;
 impl BaseIndexFileFormatTestCase for TestLucene90DocValuesFormat {
   type Defaults = crate::test_framework::core::index::legacy_base_doc_values_format_test_case::LegacyBaseDocValuesFormatTestCaseDefaults;
@@ -1078,8 +1078,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     conf.set_merge_scheduler(SerialMergeScheduler::new());
     let writer = RandomIndexWriter::with_config(random, dir.clone(), conf);
 
-    // Target fewer than one document with a value per hundred documents to exercise sparse
-    // compression.
+    // Both inclusive ranges insert 1 to 201 empty documents per gap. On average,
+    // fewer than one document in a hundred has a value, exercising sparse compression.
     let avg_gap = 100;
     let num_docs = at_least(random, 200);
     for _ in (0..=random.random_range(0..(avg_gap * 2 + 1))).rev() {
@@ -1095,8 +1095,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
     for _ in 0..num_docs {
       let mut doc = Document::new();
 
-      // Store the same single value as numeric, sorted and binary doc values and as a
-      // stored reference field.
+      // Store the integer in numeric doc values and the reference field. Use
+      // its decimal bytes for sorted and binary doc values.
       let mut doc_value = values[random.random_range(0..values.len())];
       doc.add(NumericDocValuesField::new("numeric", doc_value));
       doc.add(SortedDocValuesField::new(
@@ -1402,8 +1402,8 @@ pub(super) trait TestLucene90DocValuesFormatTests:
   {
     // LUCENE-8585. Exercise constant-time jumps between IndexedDISI blocks, within dense
     // blocks and across numeric value blocks.
-    // IndexedDISI block skipping only activates if target >= current + 2, so
-    // we need at least 5 blocks to trigger consecutive block skips.
+    // The target block must be at least two blocks ahead for a jump. Use at
+    // least five blocks to allow consecutive jumps from block 0 to 2 to 4.
     let max_doc = at_least(random, 5 * 65_536);
 
     let dir = new_directory_shared(random)?;

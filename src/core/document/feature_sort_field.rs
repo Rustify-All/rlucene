@@ -91,7 +91,8 @@ impl Display for FeatureSortField {
   }
 }
 
-/// Reads feature values as floats and sorts them in descending order.
+/// Compares decoded `f32` values in natural order, using zero for a missing
+/// feature. The sort field reverses this order to rank larger values first.
 pub struct FeatureComparator {
   field: String,
   feature_name: BytesRef<Vec<u8>>,

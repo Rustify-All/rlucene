@@ -21,7 +21,7 @@ use crate::core::util::frequency_tracking_ring_buffer::FrequencyTrackingRingBuff
 use parking_lot::Mutex;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// the hash code that we use as a sentinel in the ring buffer.
+/// The hash value used to prefill the history before queries are recorded.
 const SENTINEL: i32 = i32::MAX;
 /// Tracks recent filter usage to decide which results are worth caching.
 ///
@@ -30,19 +30,20 @@ pub struct UsageTrackingQueryCachingPolicy {
   recently_used_filters: Mutex<FrequencyTrackingRingBuffer>,
 }
 impl UsageTrackingQueryCachingPolicy {
-  /// Creates a policy that tracks the last 256 uses.
+  /// Tracks the last 256 eligible filter uses.
   pub fn new() -> Result<Self> {
     Self::with_history_size(256)
   }
-  /// Creates a policy with space for `history_size` recent uses.
+  /// Tracks up to `history_size` eligible filter uses. The history must have at
+  /// least two slots.
   pub fn with_history_size(history_size: usize) -> Result<Self> {
     Ok(Self {
       recently_used_filters: Mutex::new(FrequencyTrackingRingBuffer::new(history_size, SENTINEL)?),
     })
   }
-  /// Returns the minimum usage count for caching. Costly multi-term and
-  /// point range queries require two uses, Boolean and disjunction-max
-  /// queries four, and other eligible filters five.
+  /// Requires two uses for multi-term queries, their constant-score wrappers
+  /// and point ranges. Other eligible Boolean and disjunction-max filters need
+  /// four uses, and remaining eligible filters need five.
   pub(crate) fn min_frequency_to_cache(&self, query: &Query) -> i32 {
     if is_costly(query) {
       2
@@ -50,11 +51,9 @@ impl UsageTrackingQueryCachingPolicy {
       // default: cache after the filter has been seen 5 times
       let mut min_frequency = 5;
       if matches!(query, Query::Boolean(_) | Query::DisjunctionMax(_)) {
-        // Say you keep reusing a boolean query that looks like "A OR B" and
-        // never use the A and B queries out of that context. 5 times after it
-        // has been used, we would cache both A, B and A OR B, which is
-        // wasteful. So instead we cache compound queries a bit earlier so that
-        // we would only cache "A OR B" in that case.
+        // Cache a compound filter such as A OR B one use earlier than its
+        // parts. If the parts are only used together, a cache hit on the
+        // compound query can spare us two redundant entries.
         min_frequency -= 1;
       }
       min_frequency
@@ -75,8 +74,7 @@ impl UsageTrackingQueryCachingPolicy {
         true
       },
       Query::MatchNoDocs(_) => {
-        // For the below queries, it's cheap to notice they cannot match any docs so
-        // we do not bother caching them.
+        // No-match queries and empty disjunctions are cheap to recognize.
         true
       },
       Query::Boolean(bq) => bq.clauses().is_empty(),
@@ -117,9 +115,9 @@ impl QueryCachingPolicy for UsageTrackingQueryCachingPolicy {
     let hash_code = hasher.finish();
     let hash_code = (hash_code & 0x7FFF_FFFF) as i32;
 
-    // we only track hash codes to avoid holding references to possible
-    // large queries; this may cause rare false positives, but at worse
-    // this just means we cache a query that was not in fact used enough:
+    // Store only the low 31 hash bits so the history retains no queries.
+    // A collision, including one with the initial sentinel, can raise the
+    // observed frequency and admit a filter earlier than intended.
     let mut recently_used_filters = self.recently_used_filters.lock();
     recently_used_filters.add(hash_code);
   }

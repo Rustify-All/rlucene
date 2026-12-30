@@ -25,8 +25,8 @@ pub trait Accountable {
   /// Returns the memory usage in bytes. The result must be nonnegative.
   fn ram_bytes_used(&self) -> Result<i64>;
 
-  /// Returns nested resources of this value. The result should be a
-  /// point-in-time snapshot (to avoid race conditions).
+  /// Returns a snapshot of references to child resources, empty by default.
+  /// The snapshot fixes membership. A child’s reported memory use can still change.
   fn get_child_resources(&self) -> Vec<&dyn Accountable> {
     vec![]
   }

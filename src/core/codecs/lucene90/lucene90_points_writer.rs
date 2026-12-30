@@ -358,6 +358,9 @@ where
     }
     self.finish = true;
 
+    // Terminate the fields, then include both footers in the file lengths
+    // stored in the checksummed metadata. The reader verifies these lengths
+    // without scanning all index and leaf data at open time.
     self.meta_out.write_int(-1)?;
     CodecUtil::write_footer(&mut self.index_out)?;
     CodecUtil::write_footer(&mut self.data_out)?;
@@ -394,6 +397,8 @@ where
       if field_info.get_point_dimension_count() == 0 {
         continue;
       }
+      // Only one-dimensional inputs are already ordered for a single merge
+      // sort in the BKD writer. Rebuild multidimensional fields separately.
       if field_info.get_point_dimension_count() != 1 {
         self.merge_one_field(merge_state, field_info, dir)?;
         continue;

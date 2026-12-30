@@ -24,15 +24,13 @@ const REFERENCE_MANAGER_IS_CLOSED_MSG: &str = "this ReferenceManager is closed";
 
 pub type RefreshListenerArc = Arc<dyn RefreshListener>;
 
-/// Utility struct for safely sharing instances of a certain type across multiple threads, while
-/// periodically refreshing them. This struct ensures each reference is closed only once all
-/// threads have finished using it. Consult the documentation of [`ReferenceManager`]
-/// implementations for their [`maybe_refresh`](Self::maybe_refresh) semantics.
+/// Shares a current `G` across threads and can replace it during refresh.
+/// An `Arc` keeps the handle alive. The implementation `B` separately manages
+/// references to the underlying resource, so each [`Self::acquire`] must have a
+/// matching [`Self::release`]. The resource can outlive a refresh or closure of
+/// the manager while clients still hold acquired references.
 ///
-/// `G` is the concrete type that will be [`acquire`](Self::acquire)d and
-/// [`release`](Self::release)d.
-///
-/// This API is experimental.
+/// The concrete implementation decides when a refresh is needed. This API is experimental.
 pub struct ReferenceManager<G, B> {
   current: RwLock<Option<Arc<G>>>,
   reference_lock: ReentrantMutex<()>,
@@ -79,12 +77,13 @@ where
     self.release(old_reference)
   }
 
-  /// Obtains the current reference. Call [`Self::release`] exactly once for each acquired
-  /// reference, including when returning an error. Stop using the reference after release.
+  /// Acquires the current handle and increments the managed reference count.
+  /// Call [`Self::release`] exactly once for each successful acquisition, including
+  /// on error paths. Cloning or dropping the `Arc` alone does not adjust that count.
+  /// Stop using the handle after release.
   ///
-  /// # Errors
-  ///
-  /// Returns an already-closed error if the reference manager has been closed.
+  /// Returns an already-closed error after closure, or an illegal-state error
+  /// if the same handle remains current with a zero reference count.
   pub fn acquire(&self) -> Result<Arc<G>> {
     loop {
       let reference =
@@ -101,15 +100,10 @@ where
           .as_ref()
           .is_some_and(|current| Arc::ptr_eq(current, &reference))
       {
-        /* if we can't increment the reader but we are
-        still the current reference the RM is in a
-        illegal state since we can't make any progress
-        anymore. The reference is closed but the RM still
-        holds on to it as the actual instance.
-        This can only happen if somebody outside of the RM
-        decrements the refcount without a corresponding increment
-        since the RM assigns the new reference before counting down
-        the reference. */
+        // The manager installs a replacement before releasing its old
+        // reference. If the same handle is still current with a zero count,
+        // retrying cannot succeed. An unmatched external release can leave
+        // the manager in this state.
         return Err(LuceneError::illegal_state(
           "The managed reference has already closed - this is likely a bug when the reference count is modified outside of the ReferenceManager",
         ));
@@ -117,21 +111,14 @@ where
     }
   }
 
-  /// Closes this [`ReferenceManager`] to prevent future acquiring. The managed resource might not
-  /// be released immediately if a user is holding a previously acquired reference. The resource
-  /// will be released once the last reference is released. Those references can still be used as
-  /// if the manager were active.
-  ///
-  /// Calling this method more than once has no effect.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the current reference could not be closed.
+  /// Prevents new acquisitions and releases the manager’s current reference.
+  /// Clients can keep using previously acquired handles until they release them.
+  /// After clearing the current handle, subsequent calls have no effect, even if
+  /// releasing the reference or the after-close hook returned an error.
   pub fn close(&self) -> Result<()> {
     let _reference_lock = self.reference_lock.lock();
     if self.current.read().is_some() {
-      // Make sure we can call this more than once. Closeable's contract says that invoking close
-      // on an already-closed resource has no effect.
+      // Only the call that clears the current handle releases it and runs cleanup.
       self.swap_reference(None)?;
       self.base.after_close()?;
     }
@@ -139,8 +126,9 @@ where
   }
 
   fn do_maybe_refresh(&self, _refresh_guard: &ReentrantMutexGuard<'_, ()>) -> Result<()> {
-    // Both callers retain the refresh lock through this operation. Borrow their guard rather
-    // than taking the same reentrant lock again.
+    // Both callers hold the refresh lock. Borrow their guard through the attempt.
+    // Release the acquired reference before notifying listeners of the outcome.
+    // Only a successful attempt and cleanup reach after_maybe_refresh.
     let reference = self.acquire()?;
     let mut refreshed = false;
     let refresh_result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
@@ -173,21 +161,15 @@ where
     self.base.after_maybe_refresh()
   }
 
-  /// Call this, or [`maybe_refresh_blocking`](Self::maybe_refresh_blocking), periodically if
-  /// [`acquire`](Self::acquire) should return refreshed instances.
-  ///
-  /// It is safe for more than one thread to call this at once. Only the first thread attempts the
-  /// refresh; subsequent threads return immediately. A return value of `true` means the calling
-  /// thread either refreshed or there were no changes to refresh. A return value of `false` means
-  /// another thread is currently refreshing.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if refreshing the resource fails or the reference manager has been closed.
+  /// Attempts a refresh without waiting for another thread to release the refresh
+  /// lock. Returns `false` on contention and `true` after a successful attempt, even
+  /// if the current reference was unchanged. Call periodically or use
+  /// [`Self::maybe_refresh_blocking`] to wait for the lock. Propagates closure,
+  /// refresh and listener errors.
   pub fn maybe_refresh(&self) -> Result<bool> {
     self.ensure_open()?;
 
-    // Ensure only one thread refreshes at once; other threads return immediately.
+    // Do not wait if another thread holds the refresh lock.
     let Some(refresh_lock) = self.refresh_lock.try_lock() else {
       return Ok(false);
     };
@@ -195,16 +177,10 @@ where
     Ok(true)
   }
 
-  /// Call this, or [`maybe_refresh`](Self::maybe_refresh), periodically if
-  /// [`acquire`](Self::acquire) should return refreshed instances.
-  ///
-  /// Unlike [`maybe_refresh`](Self::maybe_refresh), this method blocks until another thread's
-  /// refresh completes. It is useful when the next call to [`acquire`](Self::acquire) must return a
-  /// refreshed instance.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if refreshing the resource fails or the reference manager has been closed.
+  /// Waits for the refresh lock and then makes its own refresh attempt. Call
+  /// periodically to make changes visible to later [`Self::acquire`] calls. Unlike
+  /// [`Self::maybe_refresh`], contention does not skip the attempt. Propagates
+  /// closure, refresh and listener errors.
   pub fn maybe_refresh_blocking(&self) -> Result<()> {
     self.ensure_open()?;
 
@@ -240,12 +216,13 @@ where
     Ok(())
   }
 
-  /// Adds a listener to be notified when a reference is refreshed or swapped.
+  /// Registers a listener for refresh attempts, including attempts that find no changes.
+  /// Each notification pass uses a snapshot of the listeners.
   pub fn add_listener(&self, listener: RefreshListenerArc) {
     self.refresh_listeners.write().push(listener);
   }
 
-  /// Removes a listener added with [`add_listener`](Self::add_listener).
+  /// Removes the first registration pointing to the same listener allocation.
   pub fn remove_listener(&self, listener: &RefreshListenerArc) {
     let mut refresh_listeners = self.refresh_listeners.write();
     if let Some(index) = refresh_listeners
@@ -294,45 +271,35 @@ pub trait ReferenceManagerBase<G> {
   /// the refresh operation failed.
   fn refresh_if_needed(&self, reference_to_refresh: &G) -> Result<Option<G>>;
 
-  /// Tries to increment reference counting on the given reference. Returns `true` if the operation
-  /// was successful.
-  ///
-  /// # Errors
-  ///
-  /// Returns an already-closed error if the reference manager has been closed.
+  /// Tries to increment the managed reference count. Return `false` if the resource
+  /// can no longer be acquired so the manager can retry with a replacement.
+  /// Propagate errors from the underlying reference-count operation.
   fn try_inc_ref(&self, reference: &G) -> Result<bool>;
 
   /// Returns the current reference count of the given reference.
   fn get_ref_count(&self, reference: &G) -> i32;
 
-  /// Called after `close()`, so an implementation can free any resources.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the after-close operation in an implementation fails.
+  /// Runs after the manager successfully releases its reference during close.
+  /// Any cleanup error is returned to the caller.
   fn after_close(&self) -> Result<()> {
     Ok(())
   }
 
-  /// Called after a refresh was attempted, regardless of whether a new reference was in fact
-  /// created.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if a low-level I/O error occurs.
+  /// Runs after a successful refresh attempt and its cleanup, even if no replacement
+  /// was needed. Any error is returned to the caller.
   fn after_maybe_refresh(&self) -> Result<()> {
     Ok(())
   }
 }
 
-/// Use to receive notification when a refresh has finished. See
-/// [`ReferenceManager::add_listener`].
+/// Receives notifications before and after refresh attempts.
+/// See [`ReferenceManager::add_listener`].
 pub trait RefreshListener: Send + Sync {
   /// Called right before a refresh attempt starts.
   fn before_refresh(&self) -> Result<()>;
 
-  /// Called after the attempted refresh. If the refresh opened a new reference,
-  /// `did_refresh` is `true` and [`ReferenceManager::acquire`] is guaranteed to return the new
-  /// reference.
+  /// Called after releasing the handle acquired for the attempt. `did_refresh`
+  /// is true if the swap completed successfully. Another refresh or a concurrent
+  /// close may change what a later [`ReferenceManager::acquire`] observes.
   fn after_refresh(&self, did_refresh: bool) -> Result<()>;
 }

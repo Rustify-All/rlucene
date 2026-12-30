@@ -24,15 +24,10 @@ use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind};
 use std::borrow::Cow;
 use std::fmt::Debug;
 
-/// Struct for enumerating a subset of all terms.
-///
-/// Term enumerations are always ordered by [`BytesRef::cmp`] Each term in the
-/// enumeration is greater than all that precede it.
-///
-/// *Please note:* Consumers of this enum cannot call `seek()`, it is forward
-/// only; it will return
-/// [`UnsupportedOperationError`](LuceneError::unsupported_operation) when a
-/// seeking method is called.
+/// Enumerates a subset of the underlying terms in increasing byte order.
+/// Filtered iteration is forward-only. The filter can skip ahead internally,
+/// but explicit seeks return an unsupported-operation error. In pass-through
+/// mode, both iteration and seeks go directly to the underlying iterator.
 pub struct FilteredTermsEnum<T, F> {
   initial_seek_term: Option<BytesRef<Vec<u8>>>,
   do_seek: bool,
@@ -188,14 +183,14 @@ where
           return self.tenum.term().map(|term| Some(term.into_value()));
         },
         AcceptStatus::NoAndSeek => {
-          // invalid term, seek next time
+          // Reject this candidate and seek again within this call.
           self.do_seek = true;
         },
         AcceptStatus::End => {
-          // we are supposed to end the enum
+          // End this iteration without returning the candidate.
           return Ok(None);
         },
-        // we just iterate again
+        // Reject the term and advance sequentially in this loop.
         AcceptStatus::No => {},
       }
     }
@@ -225,6 +220,8 @@ where
     self.tenum.attributes_mut()
   }
 
+  /// Only the unfiltered variant forwards exact seeks. A filtered enumeration
+  /// rejects direct seeking so callers cannot bypass its acceptance test.
   fn seek_exact<BS: ByteSource>(&mut self, term: &BytesRef<BS>) -> Result<bool> {
     match &self.hook {
       FilteredTermsEnumHook::Default => self.tenum.seek_exact(term),
@@ -336,24 +333,22 @@ where
   }
 }
 
-/// Return value indicating whether the term should be accepted or the iteration
-/// should end. With `YesAndSeek` or `NoAndSeek`, after handling the current term,
-/// the enum should call [`next_seek_term`](FilteredTermsEnumBase::next_seek_term)
-/// and step forward.
+/// Tells the iterator whether to return this term and how to advance. Seeking
+/// uses [`next_seek_term`](FilteredTermsEnumBase::next_seek_term). A rejected
+/// term is skipped within the same call, while an accepted one defers the
+/// advance to the next call.
 ///
-/// See also:
-/// - [`accept`](FilteredTermsEnumBase::accept)
+/// See [`accept`](FilteredTermsEnumBase::accept).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AcceptStatus {
   /// Accept the term and continue.
   Yes,
-  /// Accept the term then seek to the next term returned by
-  /// `next_seek_term()`.
+  /// Return this term. On the next call, seek to the first term at or above
+  /// the next target.
   YesAndSeek,
   /// Reject the term and continue.
   No,
-  /// Reject the term then seek to the next term returned by
-  /// `next_seek_term()`.
+  /// Reject this term and seek to the first term at or above the next target.
   NoAndSeek,
   /// Reject the term and terminate enumeration.
   End,
@@ -361,12 +356,16 @@ pub enum AcceptStatus {
 pub trait FilteredTermsEnumBase {
   /// Decides whether to accept the term, seek forward or end iteration.
   fn accept(&mut self, term: &BytesRef<&[u8]>, ord: i64) -> Result<AcceptStatus>;
+  /// Chooses the next term to seek, or `None` to stop. The default reports an
+  /// unimplemented hook so the wrapper can consume its initial seek term once.
   fn next_seek_term(
     &mut self,
     _current: Option<&BytesRef<&[u8]>>,
   ) -> Result<Option<Cow<'_, BytesRef<Vec<u8>>>>> {
     Err(LuceneError::not_implemented(""))
   }
+  /// Request the underlying ordinal for `accept`. Otherwise `accept` receives zero,
+  /// so iterators that do not support ordinals can still be filtered.
   fn need_ord(&self) -> bool {
     false
   }

@@ -60,11 +60,12 @@ pub struct TermsIncludingScoreQuery {
   terms: Arc<JoinTerms>,
   scores: Arc<Vec<f32>>,
 
-  // These fields are used for equals() and hashCode() only.
+  // Include the source in equality and hashing, and pass it on to the unscored query.
   from_query: Box<Query>,
   from_field: String,
   // Keep only the context ID so the query does not retain index readers.
   top_reader_context_id: Identity,
+  // Cache the memory estimate, including the term and score storage.
   ram_bytes_used: i64,
   id: Identity,
 }
@@ -340,8 +341,8 @@ impl SVInOrderScorer {
         let mut doc = postings.next_doc()?;
         while doc != NO_MORE_DOCS {
           matching_docs.set(doc as usize)?;
-          // A score might be overwritten if this doc is related to another doc.
-          // I think this can only happen in a many-to-many relation.
+          // The single-valued path assumes one match per document. If several
+          // terms match, each later term overwrites the previous score.
           scores[doc as usize] = score;
           doc = postings.next_doc()?;
         }
@@ -482,8 +483,8 @@ impl MVInOrderScorer {
         let score = query.scores[ord as usize];
         let mut doc = postings.next_doc()?;
         while doc != NO_MORE_DOCS {
-          // Taking the maximum would be preferable, but keeping the first score
-          // behaves like MVInnerScorer and only then will the tests pass.
+          // For a multi-valued join the first matching term in sorted order
+          // supplies the score, even if a later term has a higher score.
           if !matching_docs.get_and_set(doc as usize)? {
             scores[doc as usize] = score;
           }

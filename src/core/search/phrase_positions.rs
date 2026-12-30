@@ -21,13 +21,14 @@ use crate::core::util::error::lucene_error::Result;
 /// Position of a term in a document that takes into account the term offset
 /// within the phrase.
 pub struct PhrasePositions {
-  /// Position in the document.
+  /// Document position minus the term’s offset in the phrase.
   pub(crate) position: i32,
-  /// Remaining positions in this document.
+  /// Positions still available before the next read. A failed read at zero
+  /// also decrements the counter, leaving it negative.
   pub(crate) count: i32,
   /// Position in the phrase.
   pub(crate) offset: i32,
-  /// Unique ordinal across all `PhrasePositions` instances.
+  /// Ordinal within this matcher, used to break ties in the position queue.
   pub(crate) ord: usize,
   // Index into the matcher's postings streams for document and position advances.
   pub(crate) postings_idx: usize,
@@ -54,16 +55,15 @@ impl PhrasePositions {
   }
 
   pub(crate) fn first_position<PE: PostingsEnum>(&mut self, postings: &mut PE) -> Result<()> {
-    // read first position
+    // Load the term frequency and consume the first position for this document.
     self.count = postings.freq()?;
     self.next_position(postings)?;
     Ok(())
   }
 
-  /// Go to next location of this term in the current document, and set
-  /// `position` as `location - offset`, so that a matching exact phrase is
-  /// easily identified when all `PhrasePositions` have exactly the same
-  /// `position`.
+  /// Reads the next occurrence and subtracts the term’s phrase offset from its
+  /// document position. All terms of an exact match have the same adjusted
+  /// position. Returns `false` once no positions remain.
   pub(crate) fn next_position<PE: PostingsEnum>(&mut self, postings: &mut PE) -> Result<bool> {
     let count = self.count;
     self.count = count.wrapping_sub(1);

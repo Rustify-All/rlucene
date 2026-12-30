@@ -305,7 +305,7 @@ where
     };
     let field_infos = reader.get_field_infos()?;
     let Some(field_info) = field_infos.field_info_by_name(&self.query.field)? else {
-      // No docs in this segment indexed this field at all
+      // A leaf without field metadata has no scorer for this query.
       return Ok(None);
     };
     LatLonPoint::check_compatible(field_info)?;
@@ -442,8 +442,9 @@ where
   {
     let reader = context.reader();
     let size = self.values.size()?;
-    // With exactly one point per document, clearing nonmatches is safe. It is cheaper when more
-    // than half the documents are expected to match.
+    // Clearing misses is safe only if every document has exactly one point.
+    // Prefer the inverse traversal when the estimated cost exceeds half
+    // the leaf's document count.
     if self.values.get_doc_count()? == reader.max_doc()?
       && self.values.get_doc_count()? as usize == size
       && self.cost(context, searcher)? > reader.max_doc()? as i64 / 2

@@ -52,12 +52,16 @@ use crate::test_framework::core::codecs::compressing::dummy::dummy_compressing_c
 pub struct CompressionMode;
 
 impl CompressionMode {
+  /// Uses the fast LZ4 encoder to favor compression speed.
   pub fn fast() -> CompressionModeEnum {
     CompressionModeEnum::Fast(LZ4FastCompressionMode)
   }
+  /// Uses a more thorough LZ4 search when writing. Reading uses the same fast
+  /// decompressor as [`Self::fast`].
   pub fn fast_decompression() -> CompressionModeEnum {
     CompressionModeEnum::High(LZ4HighCompressionMode)
   }
+  /// Uses DEFLATE to favor smaller stored fields when compression ratio matters more than speed.
   pub fn high_compression() -> CompressionModeEnum {
     CompressionModeEnum::Deflate(DeflateCompressionMode)
   }
@@ -128,10 +132,9 @@ impl CompressionModeBase for DeflateCompressionMode {
   }
 }
 
-/// This compression mode is similar to `FAST` but it spends more time
-/// compressing in order to improve the compression ratio. This compression mode
-/// is best used with indices that have a low update rate but should be able to
-/// load documents from disk quickly.
+/// Spends more time searching for LZ4 matches than [`CompressionMode::fast`]
+/// to improve compression while retaining the same decompressor. Use this
+/// mode when updates are infrequent and fast document retrieval matters.
 #[derive(Debug)]
 pub struct LZ4HighCompressionMode;
 
@@ -158,6 +161,7 @@ impl CompressionModeBase for LZ4HighCompressionMode {
 }
 #[derive(Debug)]
 pub enum CompressionModeEnum {
+  /// Fast LZ4 compression and decompression for frequently accessed fields.
   Fast(LZ4FastCompressionMode),
   High(LZ4HighCompressionMode),
   Deflate(DeflateCompressionMode),
@@ -264,8 +268,8 @@ impl Decompressor for LZ4Decompressor {
   {
     debug_assert!(offset + length <= original_length);
 
-    // Add 7 padding bytes, not necessary but helps with decompression
-    // performance
+    // Allow the decoder to finish a wide copy up to seven bytes past
+    // the logical end. The extra space is outside the returned range.
     let padded_length = (original_length + 7) as usize;
     if bytes.bytes.len() < padded_length {
       ArrayUtil::grow_no_copy(&mut bytes.bytes, padded_length, || 0)?;

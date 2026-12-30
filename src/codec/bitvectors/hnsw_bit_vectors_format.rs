@@ -56,7 +56,8 @@ use std::sync::{Arc, OnceLock};
 /// # Experimental
 /// This experimental API may change in future versions.
 pub struct HnswBitVectorsFormat {
-  /// Controls how many nearest-neighbor candidates connect to a new node. Defaults to
+  /// Upper-level neighbor limit per node. Level zero allows twice
+  /// as many neighbors. Defaults to
   /// [`DEFAULT_MAX_CONN`]. See [`HnswGraph`](crate::core::util::hnsw::hnsw_graph::HnswGraph)
   /// for details.
   max_conn: usize,
@@ -86,7 +87,8 @@ impl HnswBitVectorsFormat {
 
   /// Constructs a format using the given graph construction parameters.
   ///
-  /// - `max_conn` limits the number of connections to a node in the HNSW graph.
+  /// - `max_conn` limits each node's neighbors on upper levels. The limit
+  ///   on level zero is `2 * max_conn`.
   /// - `beam_width` sets the size of the queue maintained during graph construction.
   pub fn with_graph_para(max_conn: usize, beam_width: usize) -> Result<Self> {
     Self::with_graph_para_with_threads(max_conn, beam_width, DEFAULT_NUM_MERGE_WORKER, None)
@@ -95,11 +97,14 @@ impl HnswBitVectorsFormat {
   /// Constructs a format using the given graph construction parameters and merge workers.
   /// This format stores bit vectors directly, without scalar quantization.
   ///
-  /// - `max_conn` limits the number of connections to a node in the HNSW graph.
+  /// - `max_conn` limits each node's neighbors on upper levels. The limit
+  ///   on level zero is `2 * max_conn`.
   /// - `beam_width` sets the size of the queue maintained during graph construction.
-  /// - `num_merge_workers` sets the number of merge threads. For more than one worker,
-  ///   supply a thread pool in `merge_exec`. For a single worker, pass `None`.
-  /// - `merge_exec` is the thread pool shared by all vector writers this format creates for merges.
+  /// - `num_merge_workers` specifies the worker count for concurrent graph merges.
+  /// - `merge_exec` supplies the thread pool shared by this format's vector
+  ///   writers. A supplied pool takes precedence over the merge state's
+  ///   executor. With `None`, graph construction uses that executor.
+  ///   A supplied pool with `num_merge_workers == 1` is rejected.
   pub fn with_graph_para_with_threads(
     max_conn: usize,
     beam_width: usize,

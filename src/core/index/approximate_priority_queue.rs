@@ -16,17 +16,14 @@
  */
 use std::vec::Vec;
 
-/// An approximate priority queue, which attempts to poll items by decreasing
-/// log of the weight, though exact ordering is not guaranteed. This struct
-/// doesn't support None elements.
+/// An approximate priority queue that favors higher weight buckets without
+/// ensuring strict order. Each occupied slot holds `Some(entry)` and each
+/// vacant slot holds `None`.
 pub(crate) struct ApproximatePriorityQueue<T> {
-  /// Indexes between 0 and 63 are sparsely populated, and indexes that are
-  /// greater than or equal to 64 are densely populated
-  /// Items close to the beginning of this list are more likely to have a
-  /// higher weight.
+  /// The first 64 slots are sparse, with heavier entries tending to land
+  /// near the front. Overflow entries form a dense tail.
   pub(crate) slots: Vec<Option<T>>,
-  /// A bitset where ones indicate that the corresponding index in `slots` is
-  /// taken.
+  /// One bit per sparse slot. A set bit marks an occupied slot.
   used_slots: u64,
 }
 impl<T> ApproximatePriorityQueue<T> {
@@ -48,9 +45,8 @@ where
 {
   /// Add an entry to this queue that has the provided weight.
   pub(crate) fn add(&mut self, entry: T, weight: i64) {
-    // The expected slot of an item is the number of leading zeros of its
-    // weight, ie. the larger the weight, the closer an item is to
-    // the start of the array.
+    // For positive weights, the leading-zero count puts larger powers of two
+    // closer to the front. A zero weight starts at slot 64 in the dense tail.
     let expected_slot = weight.leading_zeros();
     // Invert the occupancy mask and count trailing zeros from the expected slot.
     // This finds the next free slot without scanning entries one by one.
@@ -66,15 +62,14 @@ where
       self.slots.push(Some(entry));
     }
   }
-  /// Return an entry matching the predicate. This will usually be one of the
-  /// available entries that have the highest weight, though this is not
-  /// guaranteed. This method returns `None` if no free entries are
-  /// available.
+  /// Removes the first entry that satisfies the predicate in scan order. This
+  /// usually favors a high weight. Returns `None` if no entry matches, even
+  /// when the queue still contains entries.
   pub(crate) fn poll<F>(&mut self, predicate: F) -> Option<T>
   where
     F: Fn(&T) -> bool,
   {
-    // Look at indexes 0..63 first, which are sparsely populated.
+    // Visit occupied slots in the sparse prefix in increasing index order.
     let mut next_slot = 0;
     while next_slot < Self::SPARSE_SLOTS {
       let next_used_slot = next_slot + (self.used_slots >> next_slot).trailing_zeros() as usize;
@@ -90,8 +85,8 @@ where
         }
       }
     }
-    // Scan the dense tail backwards so fewer indexing threads tend to reuse the
-    // same entry. Removing near the end also shifts fewer elements in the vector.
+    // Scan the dense tail backwards so a smaller set of indexing threads can
+    // reuse the same entries. Removing near the end also shifts fewer elements.
     for i in (Self::SPARSE_SLOTS..self.slots.len()).rev() {
       if let Some(ref entry) = self.slots[i]
         && predicate(entry)
@@ -102,7 +97,7 @@ where
     // No entry matching the predicate was found.
     None
   }
-  // Only used for assertions
+  // Check entry identity across both regions for assertions.
   pub(crate) fn contains(&self, o: &str) -> bool {
     self
       .slots

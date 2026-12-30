@@ -18,16 +18,13 @@ use crate::core::store::index_input::IndexInput;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 pub(crate) const SKIP_BUFFER_SIZE: usize = 1024;
-/// An extension of [`IndexInput`] that computes a checksum as it reads data.
-/// Callers can retrieve the checksum using the `get_checksum` method from the
-/// implemented trait.
+/// An [`IndexInput`] that updates a checksum as bytes are read. Retrieve the
+/// current value with [`Self::get_checksum`].
 pub trait ChecksumIndexInput: IndexInput {
   /// Returns the current checksum value.
   fn get_checksum(&mut self) -> i64;
-  /// Seeks forward while updating the checksum.
-  /// [`ChecksumIndexInput`] can only seek forward, and seeks are expensive
-  /// because they require reading the bytes between the current position
-  /// and the target position to update the checksum.
+  /// Seeks by reading the intervening bytes to update the checksum. Seeking
+  /// to the current position consumes nothing. A backward seek returns an error.
   fn seek(&mut self, pos: usize) -> Result<()> {
     let cur_fp = self.get_file_pointer()?;
     if pos < cur_fp {

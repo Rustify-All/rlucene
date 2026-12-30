@@ -37,7 +37,8 @@ use crate::core::util::{Counter, SharedCounter};
 use std::borrow::Borrow;
 use std::sync::Arc;
 
-/// Buffers up pending long per doc, then flushes when segment flushes.
+/// Buffers one `i64` norm per document containing this field, in increasing document
+/// ID order. Remaps the values at flush time if index sorting changed the order.
 pub(crate) struct NormValuesWriter {
   docs_with_field: DocsWithFieldSet,
   pending: Builder,
@@ -142,7 +143,7 @@ where
   }
 }
 
-/// iterates over the values we have in ram
+/// Walks the packed norms alongside the document IDs that supplied them.
 pub(crate) struct BufferedNorms<V = PackedLongValues> {
   iter: PackedLongValuesIterator<V>,
   doc_with_field: DocsWithFieldSetDISI,

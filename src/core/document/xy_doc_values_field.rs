@@ -57,43 +57,19 @@ pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   ft
 });
 
-/// An per-document location field.
+/// Stores one Cartesian point per field occurrence in sorted numeric doc
+/// values. Multiple occurrences let a document contribute several points
+/// to [`Self::new_distance_sort`] and the slow box, distance, polygon and
+/// geometry queries.
 ///
-/// Sorting by distance is efficient. Multiple values for the same field in one document is
-/// allowed.
-///
-/// The following associated functions cover common operations.
-///
-/// - `new_slow_box_query` for matching points within a bounding box.
-/// - `new_slow_distance_query` for matching points within a specified
-///   distance.
-/// - `new_slow_polygon_query` for matching points within an arbitrary
-///   polygon.
-/// - `new_slow_geometry_query` for matching points within an
-///   arbitrary geometry.
-/// - `new_distance_sort` for ordering documents by distance from a
-///   specified location.
-///
-/// If you also need query operations, you should add a separate [`XYPointField`](crate::core::document::xy_point_field::XYPointField) instance. If
-/// you also need to store the value, you should add a separate [`StoredField`](crate::core::document::stored_field::StoredField) instance.
-///
-/// See [`XYPointField`](crate::core::document::xy_point_field::XYPointField).
+/// For indexed filtering, also add an [`XYPointField`](crate::core::document::xy_point_field::XYPointField).
+/// To retrieve the original value, add a [`StoredField`](crate::core::document::stored_field::StoredField).
 pub struct XYDocValuesField {
   parent_field: Field,
 }
 
 impl XYDocValuesField {
-  /// Creates a new XYDocValuesField with the specified x and y
-  ///
-  /// # Parameters
-  ///
-  /// - `name`: field name
-  /// - `x`: x value.
-  /// - `y`: y values.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `x` or `y` is infinite or NaN.
+  /// Creates a doc value for `(x, y)`. Returns an error if either coordinate is nonfinite.
   pub fn new<T>(name: T, x: f32, y: f32) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -105,16 +81,8 @@ impl XYDocValuesField {
     Ok(field)
   }
 
-  /// Change the values of this field
-  ///
-  /// # Parameters
-  ///
-  /// - `x`: x value.
-  /// - `y`: y value.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if x or y are infinite or NaN.
+  /// Packs `x` into the high 32 bits and `y` into the low 32 bits. Both
+  /// coordinates must be finite. Invalid input leaves the old value intact.
   pub fn set_location_value(&mut self, x: f32, y: f32) -> Result<()> {
     let x_encoded = XYEncodingUtils::encode(x)?;
     let y_encoded = XYEncodingUtils::encode(y)?;
@@ -139,30 +107,13 @@ impl XYDocValuesField {
     Ok(())
   }
 
-  /// Creates a SortField for sorting by distance from a location.
+  /// Sorts documents by increasing Euclidean distance from `(x, y)`.
+  /// Each hit's [`FieldDoc`](crate::core::search::field_doc::FieldDoc) contains
+  /// the closest distance as an `f64` in the coordinate system's units.
+  /// Documents without a point have distance `f64::INFINITY` and sort last.
   ///
-  /// This sort orders documents by ascending distance from the location. The value returned in
-  /// [`FieldDoc`](crate::core::search::field_doc::FieldDoc) for the hits contains a Double instance with the distance in meters.
-  ///
-  /// If a document is missing the field, then by default it is treated as having
-  /// [`f64::INFINITY`] distance (missing values sort last).
-  ///
-  /// If a document contains multiple values for the field, the *closest* distance to the
-  /// location is used.
-  ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `x`: x at the center.
-  /// - `y`: y at the center.
-  ///
-  /// # Returns
-  ///
-  /// SortField ordering documents by distance
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the location has invalid coordinates.
+  /// Supply finite coordinates. This constructor passes the origin to the
+  /// sort field without validating it.
   pub fn new_distance_sort<T>(field: T, x: f32, y: f32) -> Result<XYPointSortField>
   where
     T: Into<String>,
@@ -170,10 +121,13 @@ impl XYDocValuesField {
     XYPointSortField::new(field, x, y)
   }
 
-  /// Create a query for matching a bounding box using doc values. This query is usually slow as it
-  /// does not use an index structure and needs to verify documents one-by-one in order to know
-  /// whether they match. It is best used wrapped in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery) alongside a
-  /// [`XYPointField::new_box_query`](crate::core::document::xy_point_field::XYPointField::new_box_query).
+  /// Matches documents with a point in the inclusive Cartesian rectangle.
+  /// Returns an error for a nonfinite coordinate or a minimum greater than
+  /// the corresponding maximum.
+  ///
+  /// This checks doc values for each candidate. For indexed points, pair
+  /// it with [`XYPointField::new_box_query`](crate::core::document::xy_point_field::XYPointField::new_box_query)
+  /// in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery).
   pub fn new_slow_box_query<T>(
     field: T,
     min_x: f32,
@@ -188,26 +142,13 @@ impl XYDocValuesField {
     Ok(XYDocValuesPointInGeometryQuery::new(field.into(), vec![rectangle.into()])?.into())
   }
 
-  /// Create a query for matching points within the specified distance of the supplied location. This
-  /// query is usually slow as it does not use an index structure and needs to verify documents
-  /// one-by-one in order to know whether they match. It is best used wrapped in an
-  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery) alongside a [`XYPointField::new_distance_query`](crate::core::document::xy_point_field::XYPointField::new_distance_query).
+  /// Matches documents with a point within `radius` of `(x, y)` in Cartesian
+  /// units. Returns an error unless the center coordinates are finite and
+  /// the radius is finite and strictly positive.
   ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `x`: x at the center.
-  /// - `y`: y at the center: must be within standard +/-180 coordinate bounds.
-  /// - `radius`: maximum distance from the center in cartesian distance: must be non-negative and
-  ///   finite.
-  ///
-  /// # Returns
-  ///
-  /// Query matching points within this distance
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the location or radius is invalid.
+  /// This checks doc values for each candidate. For indexed points, pair
+  /// it with [`XYPointField::new_distance_query`](crate::core::document::xy_point_field::XYPointField::new_distance_query)
+  /// in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery).
   pub fn new_slow_distance_query<T>(field: T, x: f32, y: f32, radius: f32) -> Result<Query>
   where
     T: Into<String>,
@@ -216,23 +157,13 @@ impl XYDocValuesField {
     Ok(XYDocValuesPointInGeometryQuery::new(field.into(), vec![circle.into()])?.into())
   }
 
-  /// Create a query for matching points within the supplied polygons. This query is usually slow as
-  /// it does not use an index structure and needs to verify documents one-by-one in order to know
-  /// whether they match. It is best used wrapped in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery) alongside a
-  /// [`XYPointField::new_polygon_query`](crate::core::document::xy_point_field::XYPointField::new_polygon_query).
+  /// Matches documents with a point inside at least one supplied
+  /// [`XYPolygon`]. An empty collection
+  /// returns an error.
   ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `polygons`: array of polygons. must not be empty.
-  ///
-  /// # Returns
-  ///
-  /// Query matching points within the given polygons.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `polygons` is empty.
+  /// This checks doc values for each candidate. For indexed points, pair
+  /// it with [`XYPointField::new_polygon_query`](crate::core::document::xy_point_field::XYPointField::new_polygon_query)
+  /// in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery).
   pub fn new_slow_polygon_query<T, I>(field: T, polygons: I) -> Result<Query>
   where
     T: Into<String>,
@@ -241,23 +172,13 @@ impl XYDocValuesField {
     Self::new_slow_geometry_query(field, polygons)
   }
 
-  /// Create a query for matching points within the supplied geometries. XYLine geometries are not
-  /// supported. This query is usually slow as it does not use an index structure and needs to verify
-  /// documents one-by-one in order to know whether they match. It is best used wrapped in an
-  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery) alongside a [`XYPointField::new_geometry_query`](crate::core::document::xy_point_field::XYPointField::new_geometry_query).
+  /// Matches documents with a point contained in any supplied XY geometry.
+  /// A line matches a point on one of its segments. An empty collection
+  /// returns an error.
   ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `geometries`: array of XY geometries. must not be empty.
-  ///
-  /// # Returns
-  ///
-  /// Query matching points within the given geometries.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `geometries` is empty or contains an unsupported [`XYLine`](crate::core::geo::xy_line::XYLine) geometry.
+  /// This checks doc values for each candidate. For indexed points, pair
+  /// it with [`XYPointField::new_geometry_query`](crate::core::document::xy_point_field::XYPointField::new_geometry_query)
+  /// in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery).
   pub fn new_slow_geometry_query<S, T, I>(field: S, geometries: I) -> Result<Query>
   where
     S: Into<String>,

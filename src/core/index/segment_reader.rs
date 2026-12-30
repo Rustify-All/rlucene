@@ -63,9 +63,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
-/// IndexReader implementation over a single segment.
-/// Instances pointing to the same segment
-/// (but with different deletes, etc.) may share the same core data
+/// Reads a single segment. Views with different live documents or DocValues
+/// generations can share the same immutable core.
 pub struct SegmentReader<D>
 where
   D: Directory,
@@ -77,13 +76,13 @@ where
   meta_data: Arc<LeafMetaData>,
   live_docs: Option<DocBits>,
   hard_live_docs: Option<DocBits>,
-  // Normally the segment's maximum document count minus committed deletions.
-  // For an NRT reader the writer supplies the live count, including pending changes.
+  // A reader opened from disk subtracts committed hard deletions from max_doc.
+  // A reopened reader uses the supplied count, which may include pending changes.
   num_docs: i32,
   core: Arc<SegmentCoreReaders<D::IndexInput>>,
   seg_doc_values: Arc<SegmentDocValues<D::IndexInput>>,
-  /// True if we are holding RAM only live-docs mask or DV updates,
-  /// i.e. the SegmentCommitInfo delGen doesn't match our live-docs mask.
+  /// Marks a near-real-time view that can include an in-memory live
+  /// document mask or doc values updates beyond the recorded commit.
   pub(crate) is_nrt: bool,
   doc_values_producer: Option<Arc<DocValuesProducers<D::IndexInput>>>,
   field_infos: Arc<FieldInfos>,
@@ -135,7 +134,7 @@ where
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
       let si = &segment_reader.si;
       let (hard_live_docs, live_docs) = if si.has_deletions() {
-        // NOTE: the bitvector is stored using the regular directory, not cfs
+        // The live-document file is separate from the compound file.
         let ld = Arc::new(si.info.get_codec()?.live_docs_format().read_live_docs(
           si.info.dir.as_ref(),
           si,
@@ -177,8 +176,9 @@ where
     unwrap_caught_result!(result)?;
     Ok(segment_reader)
   }
-  /// Creates a new [`SegmentReader`] sharing a core with a previous reader and using the provided `live_docs`.
-  /// and recording whether those live-docs mask were carried in ram (`is_nrt`=true).
+  /// Reopens a [`SegmentReader`] with shared core resources and a fresh reader cache key.
+  /// The caller supplies the live count, combined mask and hard-only mask. An NRT
+  /// view can include pending changes. A committed view uses identical masks.
   pub(crate) fn new_from_reader(
     si: &SegmentCommitInfo<D>,
     sr: &SegmentReader<D>,
@@ -269,7 +269,7 @@ where
     }
     Ok(true)
   }
-  /// init most recent DocValues for the current commit
+  /// Open the DocValues generations selected by this commit’s field metadata.
   fn init_doc_values_producer(
     si: &SegmentCommitInfo<D>,
     field_infos: &Arc<FieldInfos>,
@@ -289,7 +289,7 @@ where
         field_infos,
         seg_doc_values,
       )?),
-      // simple case, no DocValues updates
+      // All fields use the original producer at generation -1.
       false => DocValuesProducers::B(seg_doc_values.get_doc_values_producer(
         -1,
         si,
@@ -300,7 +300,7 @@ where
 
     Ok(Some(Arc::new(producer)))
   }
-  /// init most recent FieldInfos for the current commit
+  /// Uses the original FieldInfos unless the commit identifies an updated generation.
   fn init_field_infos(
     si: &SegmentCommitInfo<D>,
     core_field_infos: &Arc<FieldInfos>,
@@ -309,7 +309,7 @@ where
       return Ok(core_field_infos.clone());
     }
 
-    // updates always outside of CFS
+    // Open updated metadata in the segment directory using the base-36 generation suffix.
     let fis_format = si.info.get_codec()?.field_infos_format();
     let mut digits = [0; 14];
     let segment_suffix =
@@ -328,7 +328,7 @@ where
   pub fn get_segment_name(&self) -> &str {
     &self.si.info.name
   }
-  /// Return the SegmentInfoPerCommit of the segment this reader is reading.
+  /// Borrows this reader’s snapshot of the segment commit metadata.
   pub fn get_segment_info(&self) -> &SegmentCommitInfo<D> {
     &self.si
   }
@@ -342,9 +342,9 @@ where
     &self.original_si_id
   }
 
-  /// Experimental view excluding hard deletions while retaining soft-deleted
-  /// documents. Use it to distinguish hard deletions, such as aborted documents
-  /// or rolled-back tombstones, from soft deletions.
+  /// Returns the hard-only live-document mask. Soft-deleted documents that have
+  /// no hard deletion still have a set bit. `None` means there are no hard deletions.
+  /// This API is experimental.
   pub fn get_hard_live_docs(&self) -> Result<Option<DocBits>> {
     Ok(self.hard_live_docs.clone())
   }
@@ -449,8 +449,8 @@ where
   fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
     match self.si.info.max_doc() {
       Ok(max_doc) => {
-        // Subtract committed deletions from the total because the formatter expects only
-        // pending deletions.
+        // The formatter already adds the committed hard deletion count. Pass only
+        // the remaining difference between max_doc and this reader’s live count.
         let pending_del_count = max_doc - self.num_docs - self.si.get_del_count();
         write!(
           f,
@@ -571,7 +571,9 @@ where
     info: Option<&FieldInfo>,
     kind: FieldValueKind,
   ) -> Result<FieldValues<Self::Terms, Self::PointValues>> {
-    // The public name lookups check the reader before resolving metadata.
+    // Check that the reader is open before resolving metadata. Accept cached metadata
+    // only when the name matches and this reader’s field number resolves to the
+    // same FieldInfo. Otherwise resolve the name against this reader.
     self.ensure_open()?;
     self.ensure_open()?;
     let cached = if let Some(info) = info

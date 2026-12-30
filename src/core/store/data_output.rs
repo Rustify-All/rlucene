@@ -26,36 +26,18 @@ use crate::core::util::group_vint_util::GroupVIntUtil;
 /// Writes update state such as the current file position. Give one writer
 /// exclusive access at a time.
 pub trait DataOutput {
-  /// Writes a single byte.
-  ///
-  /// The most primitive data type is an eight-bit byte. Files are accessed as
-  /// sequences of bytes. All other data types are defined as sequences of
-  /// bytes, making file formats byte-order independent.
-  ///
-  /// # See Also
-  /// [`DataInput::read_byte`]
+  /// Writes one byte. The file formats specify byte sequences explicitly so
+  /// that readers and writers can agree across machines with different native
+  /// byte orders. See [`DataInput::read_byte`].
   fn write_byte(&mut self, b: u8) -> Result<()>;
 
-  /// Writes an array of bytes.
-  ///
-  /// # Arguments
-  /// * `b` - The bytes to write.
-  /// * `len` - The number of bytes to write.
-  ///
-  /// # See Also
-  /// [`DataInput::read_bytes`]
+  /// Writes the first `len` bytes of `b` with no length prefix.
+  /// See [`DataInput::read_bytes`].
   fn write_bytes_with_len(&mut self, b: &[u8], len: usize) -> Result<()> {
     self.write_bytes_range(b, 0, len)
   }
-  /// Writes an array of bytes.
-  ///
-  /// # Arguments
-  /// * `b` - The bytes to write.
-  /// * `offset` - The offset in the byte array.
-  /// * `length` - The number of bytes to write.
-  ///
-  /// # See Also
-  /// [`DataInput::read_bytes`].
+  /// Writes `length` bytes starting at `offset` in `b` without a length prefix.
+  /// See [`DataInput::read_bytes`].
   fn write_bytes_range(&mut self, b: &[u8], offset: usize, length: usize) -> Result<()>;
 
   /// Writes an `i32` as four bytes (little-endian byte order).
@@ -93,15 +75,13 @@ pub trait DataOutput {
     Ok(())
   }
 
-  /// Writes an `i32` in a variable-length format. Writes between one and five
-  /// bytes, with smaller values taking fewer bytes. Negative numbers are
-  /// supported but should be avoided.
+  /// Writes the bits of an `i32` as an unsigned variable-length integer in one
+  /// to five bytes. Negative values always take five bytes. Consider
+  /// [`Self::write_zint`] for small signed values.
   ///
   /// # Format
-  /// VByte is a variable-length format for positive integers, where the
-  /// high-order bit of each byte indicates whether more bytes remain to
-  /// be read. The low-order seven bits are appended as increasingly more
-  /// significant bits in the resulting integer value.
+  /// Emit groups of seven bits from least to most significant. The high bit
+  /// of each byte is set when another group follows.
   /// - Values from 0 to 127 are stored in a single byte.
   /// - Values from 128 to 16,383 are stored in two bytes, and so on.
   ///
@@ -126,8 +106,7 @@ pub trait DataOutput {
   /// This format provides compression while remaining efficient to decode.
   ///
   /// # Arguments
-  /// * `i` - The integer to write. Smaller values take fewer bytes. Negative
-  ///   numbers are supported but should be avoided.
+  /// * `i` - The integer whose 32-bit pattern is encoded.
   ///
   /// # Errors
   /// Returns [`LuceneErrorKind::Io`](crate::core::util::error::lucene_error::LuceneErrorKind::Io) if
@@ -218,7 +197,9 @@ pub trait DataOutput {
     self.write_bytes_range(bytes, 0, bytes.len())
   }
 
-  /// Copies `num_bytes` bytes from the input to this output.
+  /// Copies `num_bytes` from the input. The default implementation reads at
+  /// most 16 KiB at a time and writes each chunk before reading the next.
+  /// A failed write can leave the input ahead of the output.
   fn copy_bytes<I>(&mut self, input: &mut I, num_bytes: usize) -> Result<()>
   where
     Self: Sized,
@@ -227,14 +208,8 @@ pub trait DataOutput {
     copy_bytes_impl(self, input, num_bytes)
   }
 
-  /// Writes a `HashMap<String, String>`.
-  ///
-  /// First, the size is written with [`write_vint`](Self::write_vint),
-  /// followed by each key-value pair written as two consecutive
-  /// [`write_string`](Self::write_string) calls.
-  ///
-  /// # Arguments
-  /// * `map` - The input map.
+  /// Writes the number of entries with [`Self::write_vint`], then each key and
+  /// value with [`Self::write_string`] in the map’s iteration order.
   fn write_map_of_strings(&mut self, map: &HashMap<String, String>) -> Result<()> {
     self.write_vint(map.len() as i32)?;
     for (key, value) in map.iter() {
@@ -244,14 +219,8 @@ pub trait DataOutput {
     Ok(())
   }
 
-  /// Writes a `HashSet<String>`.
-  ///
-  /// First, the size is written with [`write_vint`](Self::write_vint),
-  /// followed by each value written as a
-  /// [`write_string`](Self::write_string).
-  ///
-  /// # Arguments
-  /// * `set` - The input set.
+  /// Writes the set size with [`Self::write_vint`], then each member with
+  /// [`Self::write_string`] in the set’s iteration order.
   fn write_set_of_strings(&mut self, set: &HashSet<String>) -> Result<()> {
     self.write_vint(set.len() as i32)?;
     for value in set.iter() {
@@ -276,17 +245,13 @@ where
 }
 pub(crate) const COPY_BUFFER_SIZE: usize = 16384;
 
-/// Encodes integers using group-varint encoding. Tail values that do not fit
-/// into a group are encoded using [`DataOutput::write_vint`]. An `i64` slice is
-/// used because it aligns with posting requirements, but every value is
-/// expected to fit in an `i32`.
+/// Encodes the first `limit` posting values in groups of four. Each group has
+/// a length flag and four little-endian values of one to four bytes each.
+/// Write the remaining one to three values using [`DataOutput::write_vint`].
+/// Although the input is `i64`, each value must lie in `0..=u32::MAX`. Values
+/// above `i32::MAX` keep their low 32 bits.
 ///
-/// # Arguments
-/// * `values` - The values to write.
-/// * `limit` - The number of values to write.
-///
-/// # Note
-/// This is an experimental API.
+/// This API is experimental.
 pub fn write_group_vints_i64<D>(data_output: &mut D, values: &mut [i64], limit: usize) -> Result<()>
 where
   D: DataOutput,
@@ -296,16 +261,11 @@ where
   Ok(())
 }
 
-/// Encodes integers using group-varint encoding. Tail values that do not fit
-/// into a group are encoded using [`DataOutput::write_vint`]. Values are
-/// supplied as an `i32` slice.
+/// Encodes the first `limit` values as groups of four 32-bit patterns with one
+/// length flag per group. Write the remaining one to three values using
+/// [`DataOutput::write_vint`].
 ///
-/// # Arguments
-/// * `values` - The values to write.
-/// * `limit` - The number of values to write.
-///
-/// # Note
-/// This is an experimental API.
+/// This API is experimental.
 pub fn write_group_vints_i32<D>(data_output: &mut D, values: &mut [i32], limit: usize) -> Result<()>
 where
   D: DataOutput,

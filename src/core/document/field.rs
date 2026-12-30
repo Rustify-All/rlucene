@@ -56,9 +56,9 @@ use std::sync::Arc;
 /// - [`DoubleField`](crate::core::document::double_field::DoubleField): `f64` indexed
 ///   for exact/range queries.
 /// - [`SortedDocValuesField`](crate::core::document::sorted_doc_values_field::SortedDocValuesField): `&[u8]` indexed column-wise for sorting/faceting.
-/// - [`SortedSetDocValuesField`](crate::core::document::sorted_set_doc_values_field::SortedSetDocValuesField): `SortedSet<&[u8]>` indexed column-wise for sorting/faceting.
+/// - [`SortedSetDocValuesField`](crate::core::document::sorted_set_doc_values_field::SortedSetDocValuesField): one byte sequence per occurrence, sorted and deduplicated per document.
 /// - [`NumericDocValuesField`](crate::core::document::numeric_doc_values_field::NumericDocValuesField): `i64` indexed column-wise for sorting/faceting.
-/// - [`SortedNumericDocValuesField`](crate::core::document::sorted_numeric_doc_values_field::SortedNumericDocValuesField): `SortedSet<i64>` indexed column-wise for sorting/faceting.
+/// - [`SortedNumericDocValuesField`](crate::core::document::sorted_numeric_doc_values_field::SortedNumericDocValuesField): one `i64` per occurrence, sorted per document with duplicates retained.
 /// - [`StoredField`](crate::core::document::stored_field::StoredField): Stored-only
 ///   value for retrieving in summary results.
 ///
@@ -67,30 +67,25 @@ use std::sync::Arc;
 ///
 /// A field is a section of a document. Each field has three parts: name, type,
 /// and value. Values may be text (`String`, [`ReaderEnum`], or a pre-analyzed
-/// [`TokenStream`]), binary (`&[u8]`), or numeric ([`Number`]). Fields are
+/// [`TokenStream`]), binary (owned bytes with an offset and length), or numeric ([`Number`]). Fields are
 /// optionally stored in the index so they can be returned with document hits.
 ///
 /// # Note
-/// The field type is an [`IndexableFieldType`]. Modifying the state of the
-/// [`IndexableFieldType`] will affect any field using it. It is strongly
-/// recommended not to make changes after field instantiation.
+/// Configure the [`FieldType`] before constructing a field. The field holds
+/// an `FT` from which it borrows that configuration. Freeze the type once
+/// configured to guard against accidental changes when reusing it.
 pub struct Field<FT = FieldType> {
   /// Field's type.
   indexable_field_type: FT,
-  /// Static names are borrowed; owned names retain the former tight allocation.
+  /// Static names are borrowed. Owned names are trimmed to their length.
   pub(crate) name: Cow<'static, str>,
   /// Field's value.
   pub(crate) fields_data: FieldDataEnum,
 }
 impl<FT: Borrow<FieldType>> Field<FT> {
-  /// Expert: creates a field with no initial value. This is intended to be
-  /// used by custom [`Field`] implementations with preconfigured
-  /// [`IndexableFieldType`].
-  ///
-  /// # Parameters
-  /// - `name`: Field name.
-  /// - `field_type`: Field type.
-  ///
+  /// Builds a field from `name`, `fields_data` and a preconfigured `indexable_field_type`.
+  /// For indexed, tokenized text, moves an owned string into shared storage so the
+  /// analyzer can use it without copying the text.
   pub fn new<T, FD>(name: T, fields_data: FD, indexable_field_type: FT) -> Self
   where
     T: Into<Cow<'static, str>>,
@@ -118,7 +113,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
   /// # Parameters
   /// - `name`: Field name.
   /// - `reader`: Reader value.
-  /// - `field_type`: Field type.
+  /// - `indexable_field_type` controls indexing and storage.
   ///
   /// # Errors
   /// - Returns an error if the field's type is `stored()`, or if
@@ -152,11 +147,10 @@ impl<FT: Borrow<FieldType>> Field<FT> {
   /// # Parameters
   /// - `name`: Field name.
   /// - `token_stream`: [`TokenStream`] value.
-  /// - `field_type`: Field type.
+  /// - `indexable_field_type` controls indexing and storage.
   ///
   /// # Errors
-  /// - Returns an error if the field's type is `stored()`, `tokenized()` is
-  ///   `false`, or `indexed()` is `false`.
+  /// The field must be tokenized and indexed. A token stream cannot be stored.
   pub fn from_token_stream<T, V>(name: T, token_stream: V, indexable_field_type: FT) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -193,10 +187,12 @@ impl<FT: Borrow<FieldType>> Field<FT> {
   /// # Parameters
   /// - `name`: Field name.
   /// - `value`: Binary content from a vector, array or slice.
-  /// - `field_type`: Field type.
+  /// - `indexable_field_type` controls indexing and storage.
   ///
   /// # Errors
-  /// - Returns an error if the field's type is `indexed()`.
+  /// Rejects offsets in postings or term vectors and rejects tokenization
+  /// when postings are enabled. The field must use at least one of postings,
+  /// points, doc values or stored fields.
   pub fn from_binary<T, V>(name: T, value: V, indexable_field_type: FT) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -217,10 +213,12 @@ impl<FT: Borrow<FieldType>> Field<FT> {
   /// - `value`: Binary content from a vector, array or slice.
   /// - `offset`: Starting position in the byte array.
   /// - `length`: Valid length of the byte array.
-  /// - `field_type`: Field type.
+  /// - `indexable_field_type` controls indexing and storage.
   ///
   /// # Errors
-  /// - Returns an error if the field's type is `indexed()`.
+  /// Rejects offsets in postings or term vectors and rejects tokenization
+  /// when postings are enabled. The field must use at least one of postings,
+  /// points, doc values or stored fields.
   pub fn from_binary_range<T, V>(
     name: T,
     value: V,
@@ -245,10 +243,12 @@ impl<FT: Borrow<FieldType>> Field<FT> {
   /// # Parameters
   /// - `name`: Field name.
   /// - `bytes`: Binary content convertible to `BytesRef<Vec<u8>>`.
-  /// - `field_type`: Field type.
+  /// - `indexable_field_type` controls indexing and storage.
   ///
   /// # Errors
-  /// - Returns an error if the field's type is `indexed()`.
+  /// Rejects offsets in postings or term vectors and rejects tokenization
+  /// when postings are enabled. The field must use at least one of postings,
+  /// points, doc values or stored fields.
   pub fn from_bytes_ref<T, B>(name: T, bytes: B, indexable_field_type: FT) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -296,13 +296,10 @@ impl<FT: Borrow<FieldType>> Field<FT> {
   /// - `name`: Field name.
   /// - `value`: Borrowed text or an owned string. Borrowed analyzed text uses
   ///   one immutable shared allocation; owned strings keep their buffer.
-  /// - `field_type`: Field type.
+  /// - `indexable_field_type` controls indexing and storage.
   ///
   /// # Errors
-  /// - Returns an error if the field's type is neither `indexed()` nor
-  ///   `stored()`.
-  /// - Returns an error if `indexed()` is `false` but `store_term_vectors()`
-  ///   is `true`.
+  /// Returns an error when the field is neither stored nor indexed.
   pub fn from_string<'a, T1, T2>(name: T1, value: T2, indexable_field_type: FT) -> Result<Self>
   where
     T1: Into<Cow<'static, str>>,
@@ -333,27 +330,22 @@ impl<FT: Borrow<FieldType>> Field<FT> {
       },
     })
   }
-  /// Returns the [`TokenStream`] for this field to be used when indexing, or
-  /// `None` if not set. If `None`, the [`ReaderEnum`] value or `String` value
-  /// is analyzed to produce the indexed tokens.
+  /// Borrows the explicitly supplied token stream, if any. This accessor
+  /// does not run the analyzer or construct a single-token stream.
   pub fn token_stream_value(&mut self) -> Result<Option<&mut FieldTokenStreamEnum>> {
     match self.fields_data {
       FieldDataEnum::TokenStream(ref mut token_stream) => Ok(Some(token_stream)),
       _ => Ok(None),
     }
   }
-  /// Expert: changes the value of this field. This can be used during
-  /// indexing to re-use a single [`Field`] instance to improve indexing
-  /// speed by reducing the overhead of allocating and dropping
-  /// [`Field`] instances. Typically, a single [`Document`](crate::core::document::document::Document) instance is also
-  /// re-used, which is especially beneficial for small documents.
+  /// Replaces a text value so that the field and its enclosing document can
+  /// be reused for successive documents. Reuse can save allocations, especially
+  /// for small documents. Use a separate field for each occurrence in one document.
   ///
-  /// # Note
-  /// Each [`Field`] instance should only be used once within a single
-  /// [`Document`](crate::core::document::document::Document) instance. See [ImproveIndexingSpeed](http://wiki.apache.org/lucene-java/ImproveIndexingSpeed) for details.
-  ///
-  /// Borrowed text reuses the current string's allocation. Owned strings are
-  /// moved into the field. Custom inputs must convert to [`Cow<'a, str>`](Cow).
+  /// Owned strings keep their buffer. Borrowed text can reuse a writable string
+  /// buffer. The first update of immutable shared text creates a new string,
+  /// as does replacing a string that a reader still shares. Existing readers
+  /// continue to see the previous text. Other value types return an error.
   pub fn set_string_value<'a, T>(&mut self, value: T) -> Result<()>
   where
     T: Into<Cow<'a, str>>,
@@ -386,8 +378,8 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     }
     Ok(())
   }
-  /// Expert: changes the value of this field. See
-  /// [`set_string_value`](Field::set_string_value).
+  /// Replaces an existing reader. Returns an error for other value kinds,
+  /// including a field whose reader has already been taken.
   pub fn set_reader_value<R>(&mut self, value: R) -> Result<()>
   where
     R: Into<ReaderEnum>,
@@ -441,8 +433,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     }
     Ok(())
   }
-  /// Expert: changes the value of this field. See
-  /// [`set_string_value`](Field::set_string_value).
+  /// Replaces an existing `u8` value. Other numeric types require their own setters.
   pub fn set_byte_value(&mut self, value: u8) -> Result<()> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::U8(_)) => {},
@@ -453,8 +444,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     self.fields_data = value.into();
     Ok(())
   }
-  /// Expert: changes the value of this field. See
-  /// [`set_string_value`](Field::set_string_value).
+  /// Replaces an existing `i16` value. Other numeric types require their own setters.
   pub fn set_short_value(&mut self, value: i16) -> Result<()> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::I16(_)) => {},
@@ -465,8 +455,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     self.fields_data = FieldDataEnum::Number(Number::I16(value));
     Ok(())
   }
-  /// Expert: changes the value of this field. See
-  /// [`set_string_value`](Field::set_string_value).
+  /// Replaces an existing `i32` value. Other numeric types require their own setters.
   pub fn set_int_value(&mut self, value: i32) -> Result<()> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::I32(_)) => {},
@@ -478,8 +467,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     self.fields_data = FieldDataEnum::Number(Number::I32(value));
     Ok(())
   }
-  /// Expert: changes the value of this field. See
-  /// [`set_string_value`](Field::set_string_value).
+  /// Replaces an existing `i64` value. Other numeric types require their own setters.
   pub fn set_long_value(&mut self, value: i64) -> Result<()> {
     match &mut self.fields_data {
       FieldDataEnum::Number(Number::I64(current)) => *current = value,
@@ -489,8 +477,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     }
     Ok(())
   }
-  /// Expert: changes the value of this field. See
-  /// [`set_string_value`](Field::set_string_value).
+  /// Replaces an existing `f32` value. Other numeric types require their own setters.
   pub fn set_float_value(&mut self, value: f32) -> Result<()> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::F32(_)) => {},
@@ -502,8 +489,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     self.fields_data = FieldDataEnum::Number(Number::F32(value));
     Ok(())
   }
-  /// Expert: changes the value of this field. See
-  /// [`set_string_value`](Field::set_string_value).
+  /// Replaces an existing `f64` value. Other numeric types require their own setters.
   pub fn set_double_value(&mut self, value: f64) -> Result<()> {
     match &self.fields_data {
       FieldDataEnum::Number(Number::F64(_)) => {},
@@ -515,7 +501,7 @@ impl<FT: Borrow<FieldType>> Field<FT> {
     self.fields_data = FieldDataEnum::Number(Number::F64(value));
     Ok(())
   }
-  /// Expert: sets the token stream to be used for indexing.
+  /// Replaces an explicit token stream. Other value kinds return an error.
   pub fn set_token_stream<S>(&mut self, token_stream: S) -> Result<()>
   where
     S: Into<FieldTokenStreamEnum>,
@@ -545,6 +531,10 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
   fn field_type(&self) -> Self::FieldType<'_> {
     self.indexable_field_type.borrow()
   }
+  /// Fields without postings return `None`. Untokenized text and binary
+  /// values use a reusable stream that emits one token. A tokenized field
+  /// supplies its own stream or passes a reader or text to the analyzer.
+  /// Taking a reader consumes the field value. Shared text stays in the field.
   fn token_stream<'a, A>(
     &'a mut self,
     analyzer: &'a A,
@@ -554,7 +544,7 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
     A: Analyzer,
   {
     if *self.field_type().index_options() == IndexOptions::None {
-      // Unindexed fields do not produce tokens.
+      // Points and doc values alone do not require an inverted token stream.
       return Ok(None);
     }
 
@@ -657,11 +647,8 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
     }
   }
 
-  /// Returns the value of the field as a `String`, or `None` if not set.
-  /// If `None`, the [`ReaderEnum`] value or binary value is used.
-  ///
-  /// Exactly one of `string_value()`, `reader_value()`, or `binary_value()`
-  /// must be set.
+  /// Borrows text or formats a numeric value into an owned string. Returns
+  /// `None` for other values, including a reader or an explicit token stream.
   fn string_value(&self) -> Result<Option<Cow<'_, str>>> {
     match &self.fields_data {
       FieldDataEnum::String(s) => Ok(Some(Cow::Borrowed(s))),
@@ -699,11 +686,8 @@ impl<FT: Borrow<FieldType>> IndexableField for Field<FT> {
     }
   }
 
-  /// Returns the value of the field as a [`ReaderEnum`], or `None` if not set.
-  /// If `None`, the `String` value or binary value is used.
-  ///
-  /// Exactly one of `string_value()`, `reader_value()`, or `binary_value()`
-  /// must be set.
+  /// Moves the reader out of the field, leaving a placeholder. Returns `None`
+  /// without changing the field if it no longer holds a reader.
   fn take_reader_value(&mut self) -> Result<Option<ReaderEnum>> {
     if !matches!(self.fields_data, FieldDataEnum::Reader(_)) {
       return Ok(None);
@@ -777,8 +761,8 @@ impl<FT: Borrow<FieldType>> Display for Field<FT> {
 }
 
 pub trait FieldBase {
-  /// Updates binary content from text, byte arrays, vectors, slices, or `BytesRef`.
-  /// Supporting fields move owned buffers and reuse storage for borrowed inputs.
+  /// Replaces binary content in implementations that support it. The default
+  /// implementation returns a not-implemented error.
   fn set_bytes_value<'a, B>(&mut self, _value: B) -> Result<()>
   where
     B: Into<BinaryValueEnum<'a>>,
@@ -827,7 +811,8 @@ pub trait FieldBase {
       "set_string_value not implement",
     ))
   }
-  /// Updates reader content from a concrete reader or another `ReaderEnum` input.
+  /// Replaces reader content in implementations that support it. The default
+  /// implementation returns a not-implemented error.
   fn set_reader_value<R>(&mut self, _value: R) -> Result<()>
   where
     R: Into<ReaderEnum>,
@@ -858,13 +843,13 @@ pub enum FieldDataEnum {
   Number(Number),
   Binary(BytesRef<Vec<u8>>),
   String(String),
-  /// Immutable string storage shared with readers by analyzed fields.
+  /// A string shared with readers and writable in place while uniquely owned.
   SharedString(Arc<String>),
   /// Borrowed analyzed input copied into one reference-counted allocation.
   SharedText(Arc<str>),
   Reader(ReaderEnum),
   TokenStream(FieldTokenStreamEnum),
-  // used to std::mem::replace(FieldDataEnum)
+  // Placeholder left by `mem::replace` when a value is moved out of the field.
   Dummy(()),
   VectorValue(VectorValueEnum),
 }
@@ -991,7 +976,7 @@ impl Display for FieldDataEnum {
     }
   }
 }
-/// Creates a new TokenStream that returns a BytesRef as single token
+/// Emits the selected byte range as one token after each reset.
 pub struct BinaryTokenStream {
   used: bool,
   value: Option<BytesRef<Vec<u8>>>,
@@ -999,7 +984,7 @@ pub struct BinaryTokenStream {
 }
 
 impl BinaryTokenStream {
-  /// Creates a new TokenStream that returns a BytesRef as single token.
+  /// Creates a stream to populate with `set_value` before tokenization.
   pub(crate) fn new() -> Self {
     Self {
       used: true,
@@ -1058,6 +1043,7 @@ impl TokenStream for BinaryTokenStream {
   }
 }
 
+/// Emits the entire string field value as one token, including any whitespace.
 pub struct StringTokenStream {
   used: bool,
   value: String,
@@ -1066,7 +1052,7 @@ pub struct StringTokenStream {
   token_stream_base: TokenStreamBase,
 }
 impl StringTokenStream {
-  /// Creates a new TokenStream that returns a String as single token.
+  /// Creates a reusable stream with an empty string and a zero end offset.
   pub(crate) fn new() -> Self {
     Self {
       used: true,

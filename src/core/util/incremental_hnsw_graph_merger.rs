@@ -387,9 +387,10 @@ impl<S> HnswGraphMerger for IncrementalHnswGraphMerger<S>
 where
   S: RandomVectorScorerSupplier,
 {
-  /// Adds a reader to the graph merger if it meets the following criteria: 1. Does not contain any
-  /// deleted docs 2. Is a HnswGraphProvider/PerFieldKnnVectorReader 3. Has the most docs of any
-  /// previous reader that met the above criteria
+  /// Consider a segment as the starting graph only if it has a graph provider
+  /// for this field and no deleted documents. Retain the candidate with the
+  /// most vectors for the field, keeping the earlier candidate on ties.
+  /// Save both indices so the merger can locate the reader and its document map.
   fn add_reader<R, B>(
     &mut self,
     reader_index: usize,

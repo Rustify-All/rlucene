@@ -47,12 +47,12 @@ impl LatLonShapeDocValuesField {
     })
   }
 
-  /// Returns the centroid of the geometry.
+  /// Borrows the centroid computed when the field was constructed.
   pub fn get_centroid(&self) -> &Point {
     ShapeDocValuesFieldBase::get_centroid(self)
   }
 
-  /// Returns the bounding box of the geometry.
+  /// Borrows the bounding box computed when the field was constructed.
   pub fn get_bounding_box(&self) -> &Rectangle {
     ShapeDocValuesFieldBase::get_bounding_box(self)
   }

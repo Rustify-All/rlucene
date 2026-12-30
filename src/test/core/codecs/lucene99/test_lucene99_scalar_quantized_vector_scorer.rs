@@ -100,7 +100,7 @@ fn test_non_zero_scores() -> Result<()> {
 fn vector_non_zero_scoring_test(bits: i32, compress: bool) -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
-  // keep vecs `0` so dot product is `0`
+  // Zero-valued stored vectors make the integer dot product zero.
   let mut vec1: Cow<'_, [u8]> = Cow::Borrowed(&[0_u8; 32]);
   let mut vec2: Cow<'_, [u8]> = Cow::Borrowed(&[0_u8; 32]);
   if compress && bits == 4 {
@@ -117,8 +117,8 @@ fn vector_non_zero_scoring_test(bits: i32, compress: bool) -> Result<()> {
       file_name,
       IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?,
     )?;
-    // large negative offset to override any query score correction and
-    // ensure negative values that need to be snapped to `0`
+    // Give each vector a large negative correction to outweigh the query
+    // correction. All four similarities must still return nonnegative scores.
     let negative_offset = (-50_f32).to_le_bytes();
     let mut bytes = Vec::with_capacity(vec1.len() + vec2.len() + 8);
     bytes.extend_from_slice(&vec1);
@@ -189,7 +189,8 @@ fn vector_scoring_test(bits: i32, compress: bool) -> Result<()> {
     stored_vectors.push(vector);
   }
 
-  // create lucene directory with codec
+  // Build a separate index for each similarity and compare quantized scores
+  // by vector ordinal with the raw scores, allowing an absolute error of 0.05.
   for similarity_function in [
     VectorSimilarityFunction::DotProduct,
     VectorSimilarityFunction::MaximumInnerProduct,
@@ -275,7 +276,8 @@ where
   let writer = IndexWriter::new(dir, config)?;
   for vector in vectors {
     if random.random_bool(0.5) {
-      // index a document without a vector
+      // Optionally add a second empty document before the vector so its
+      // ordinal and document ID can diverge by varying amounts.
       writer.add_document(Document::new())?;
     }
     writer.add_document(Document::new())?;

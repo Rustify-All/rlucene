@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// A document iterator wrapper delegates traversal to its inner iterator.
-// FilteredDocIdSetIterator provides the filtering behavior.
+// Marker for document iterator wrappers. Concrete wrappers implement traversal
+// on their own iterators. For on-demand filtering, see
+// [`FilteredDocIdSetIterator`](crate::core::search::filtered_doc_id_set_iterator::FilteredDocIdSetIterator).
 #[allow(dead_code)]
 pub struct FilterDocIdSetIterator;

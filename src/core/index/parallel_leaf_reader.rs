@@ -38,24 +38,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// A [`LeafReader`] which reads multiple, parallel indexes. Each index added
-/// must have the same number of documents, but typically each contains
-/// different fields. Deletions are taken from the first reader. Each document
-/// contains the union of the fields of all documents with the same document
-/// number. When searching, matches for a query term are from the first index
-/// added that has the field.
+/// Combines aligned leaves into one searchable view. Each input must have the same
+/// `max_doc`. Live counts and deletions come from the first main reader. The first
+/// main reader declaring a field supplies its indexed values, even if a later
+/// reader also declares it. Stored fields can come from separate readers.
 ///
-/// This is useful, for example, with collections that have large fields which
-/// change rarely and small fields that change more frequently. The smaller
-/// fields may be re-indexed in a new index and both indexes may be searched
-/// together.
-///
-/// # Warning
-///
-/// It is up to the caller to make sure all indexes are created and modified in
-/// the same way. For example, if documents are added to one index, the same
-/// documents need to be added in the same order to the other indexes. Failure
-/// to do so results in undefined behavior.
+/// A parallel index can keep frequently updated fields separate from larger,
+/// rarely changing ones. The caller must keep document order and deletions aligned.
+/// Equal `max_doc` values alone cannot prevent fields from unrelated documents
+/// being combined under one ID.
 #[derive(Clone)]
 pub struct ParallelLeafReader<R>
 where
@@ -80,8 +71,8 @@ where
 #[derive(Clone, Copy)]
 pub(crate) enum ParallelLeafReaderHook {
   Default,
-  // Represents the anonymous ParallelLeafReader in
-  // The synthetic leaf readers prepared by `ParallelCompositeReader` have a no-op close.
+  // A synthetic leaf forwards no close operation to its inputs. The enclosing
+  // parallel composite reader manages their lifetimes.
   ParallelCompositeReader,
 }
 
@@ -99,7 +90,8 @@ where
     Self::new_with_close_sub_readers(true, readers)
   }
 
-  /// Creates a [`ParallelLeafReader`] based on the provided readers.
+  /// Combines aligned leaves. When `close_sub_readers` is false, hold one additional
+  /// reference per distinct input and release it when this reader closes.
   pub fn new_with_close_sub_readers<Readers>(
     close_sub_readers: bool,
     readers: Readers,
@@ -208,7 +200,7 @@ where
       None => None,
     };
 
-    // Check compatibility.
+    // Validate max_doc for both indexed and stored-field inputs.
     for reader in &complete_reader_set {
       if reader.max_doc()? != max_doc {
         return Err(LuceneError::illegal_argument(format!(
@@ -241,7 +233,8 @@ where
     let mut field_to_reader = BTreeMap::new();
     let mut terms_field_to_reader = HashMap::with_capacity(complete_reader_set.len());
 
-    // Build FieldInfos and field-to-reader maps.
+    // Check the creation major and any declared sort orders while merging field
+    // metadata and selecting a source for each field.
     for (parallel_reader_index, complete_reader_index) in parallel_reader_indices.iter().enumerate()
     {
       let reader = &complete_reader_set[*complete_reader_index];
@@ -275,8 +268,8 @@ where
         if !field_to_reader.contains_key(field_info.name.as_str()) {
           builder.add_with_dv_gen(field_info.as_ref(), field_info.get_doc_values_gen())?;
           let field_name: Arc<str> = Arc::from(field_info.name.as_str());
-          // Only add these if the reader responsible for that field name is
-          // the current reader.
+          // Term vectors use the index in the parallel reader list. Other field lookups
+          // use the index in the deduplicated set of all readers.
           if field_info.has_term_vectors() {
             tv_field_to_reader.insert(Arc::clone(&field_name), parallel_reader_index);
           }
@@ -291,7 +284,7 @@ where
     }
 
     if created_version_major == -1 {
-      // Empty reader.
+      // Use the current creation major when there are no main readers.
       created_version_major = LATEST.major;
     }
 
@@ -324,7 +317,7 @@ where
     )?;
     let index_base = IndexReaderBase::new();
 
-    // Do this finally so errors above do not affect ref counts.
+    // Delay reference increments and parent registration until metadata validation succeeds.
     for reader in &complete_reader_set {
       if !close_sub_readers {
         reader.inc_ref()?;
@@ -374,7 +367,7 @@ where
   }
 }
 
-// Single instance of this per ParallelLeafReader term-vectors instance.
+// Collect the available term vectors for one document, keyed by field name.
 pub struct ParallelFields<T> {
   fields: BTreeMap<String, Arc<T>>,
 }
@@ -612,7 +605,7 @@ where
       };
       match result {
         Err(error) if error.is_io_error() => {
-          // Keep the first I/O failure while finishing cleanup.
+          // Remember the first I/O error and keep closing readers. Other errors return immediately.
           if first_error.is_none() {
             first_error = Some(error);
           }
@@ -673,9 +666,8 @@ where
   type CacheHelper = R::CacheHelper;
 
   fn get_core_cache_helper(&self) -> Result<Option<Self::CacheHelper>> {
-    // Parallel reader instances can be short-lived, which would make caching
-    // trappy, so do not cache on them unless they wrap a single reader, in
-    // which case delegate.
+    // Delegate core caching only when the same single reader supplies both indexed
+    // and stored fields. Other combinations have no shared core cache key.
     let stored_fields_reader_indices = self.stored_fields_reader_indices();
     if self.parallel_reader_indices.len() == 1
       && stored_fields_reader_indices.len() == 1
@@ -888,7 +880,7 @@ impl<R> ParallelLeafReader<R>
 where
   R: LeafReader,
 {
-  /// Returns the [`LeafReader`]s that were passed on initialization.
+  /// Borrows the main readers in input order, excluding stored-field-only readers.
   pub fn get_parallel_readers(&self) -> Result<Vec<&R>> {
     self.ensure_open()?;
     Ok(

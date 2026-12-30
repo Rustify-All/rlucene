@@ -28,18 +28,14 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Creates a [`TopFieldCollectorManager`] which uses a shared hit counter to maintain
-/// the number of hits, and a shared `MaxScoreAccumulator` to propagate the minimum
-/// score across segments when the primary sort is by relevancy.
+/// Creates field collectors for one search. Each collector counts its own hits.
+/// When descending relevance is the primary key and pruning is enabled, a
+/// shared `MaxScoreAccumulator` propagates competitive scores. Reduction merges
+/// the ordered hits and their counts. Use a new manager for each search.
 ///
-///
-/// Note:
-/// A new collector manager should be created for each search,
-/// since it maintains internal state that is not thread-safe or reusable.
-///
-/// [`new`](Self::new) creates a manager for the first page. For subsequent pages,
-/// [`with_after`](TopFieldCollectorManager::with_after) returns a manager that owns
-/// the required cursor and creates [`PagingFieldCollector`]s directly.
+/// [`Self::new`] creates a first-page manager. For subsequent pages,
+/// [`TopFieldCollectorManager::with_after`] stores the cursor and creates
+/// [`PagingFieldCollector`]s.
 pub struct TopFieldCollectorManager<A = ()> {
   sort: Arc<Sort>,
   num_hits: usize,
@@ -49,24 +45,14 @@ pub struct TopFieldCollectorManager<A = ()> {
 }
 
 impl TopFieldCollectorManager {
-  /// Creates a new [`TopFieldCollectorManager`] from the given arguments,
-  /// with thread-safe internal states.
+  /// Creates a first-page manager for `sort`. Each collector reserves space for
+  /// `num_hits` hits. The sort must have at least one criterion, `num_hits` must
+  /// be positive and both size arguments must fit in `i32`.
   ///
-  ///
-  /// **NOTE:**
-  /// The instances returned by this method pre-allocate a full array of length `num_hits`.
-  ///
-  /// # Arguments
-  ///
-  /// * `sort` – The sort criteria ([`SortField`](crate::core::search::sort_field_enum::SortFieldEnum)s).
-  /// * `num_hits` – The number of results to collect.
-  /// * `total_hits_threshold` – The number of documents to count accurately.
-  ///   If the query matches more than `total_hits_threshold` hits,
-  ///   then its hit count will be a lower bound.
-  ///   On the other hand, if the query matches less than or exactly `total_hits_threshold` hits,
-  ///   then the hit count of the result will be accurate.
-  ///   Use `i32::MAX` to make the hit count fully accurate,
-  ///   though this may make query processing slower.
+  /// Each collector raises `total_hits_threshold` to at least `num_hits`. Once
+  /// it exceeds this threshold, the count may be a lower bound. Check the
+  /// returned relation. Use `i32::MAX as usize` for exhaustive counting, which
+  /// can make the search slower.
   pub fn new<S>(sort: S, num_hits: usize, total_hits_threshold: usize) -> Result<Self>
   where
     S: Into<Arc<Sort>>,
@@ -113,25 +99,13 @@ impl TopFieldCollectorManager {
 }
 
 impl TopFieldCollectorManager<Arc<FieldDoc>> {
-  /// Creates a new [`TopFieldCollectorManager`] from the given arguments,
-  /// with thread-safe internal states.
+  /// Creates a manager for up to `num_hits` hits following `after` in `sort`
+  /// order. The cursor must contain one value for each sort criterion. Each
+  /// paging collector reserves space for `num_hits` and uses the document ID
+  /// to resolve ties at the cursor.
   ///
-  ///
-  /// **NOTE:**
-  /// The instances returned by this method pre-allocate a full array of length `num_hits`.
-  ///
-  /// # Arguments
-  ///
-  /// * `sort` – The sort criteria ([`SortField`](crate::core::search::sort_field_enum::SortFieldEnum)s).
-  /// * `num_hits` – The number of results to collect.
-  /// * `after` – The previous [`FieldDoc`] after which matching documents will be collected.
-  /// * `total_hits_threshold` – The number of documents to count accurately.
-  ///   If the query matches more than `total_hits_threshold` hits,
-  ///   then its hit count will be a lower bound.
-  ///   On the other hand, if the query matches less than or exactly `total_hits_threshold` hits,
-  ///   then the hit count of the result will be accurate.
-  ///   Use `i32::MAX` to make the hit count fully accurate,
-  ///   though this may make query processing slower.
+  /// The same size limits and counting rules as [`TopFieldCollectorManager::new`]
+  /// apply. Hits at or before the cursor still contribute to the total.
   pub fn with_after<S>(
     sort: S,
     num_hits: usize,

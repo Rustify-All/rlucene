@@ -18,12 +18,10 @@ use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::index::numeric_doc_values::{NumericDocValues, NumericDocValuesEnum2};
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-/// A list of per-document numeric values, sorted according to i64's cmp.
+/// Per-document `i64` values in nondecreasing signed order. Repeated values are retained.
 pub trait SortedNumericDocValues: DocValuesIterator {
-  /// Iterates to the next value in the current document. Do not call this
-  /// more than
-  /// [`doc_value_count`](SortedNumericDocValues::doc_value_count) times for
-  /// the document.
+  /// Reads the next value. Call at most [`Self::doc_value_count`] times while positioned
+  /// on a document with values.
   fn next_value(&mut self) -> Result<i64>;
 
   /// Retrieves the number of values for the current document. This must

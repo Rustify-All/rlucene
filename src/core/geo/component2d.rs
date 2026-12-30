@@ -37,7 +37,8 @@ pub trait Component2D {
   /// Returns `true` if the component contains the point.
   fn contains(&self, x: f64, y: f64) -> bool;
 
-  /// Returns the spatial relationship between the component and the bounding box.
+  /// Classifies the supplied box as inside, outside or crossing this component.
+  /// A crossing result can also mean that a more precise test is required.
   fn relate(&self, min_x: f64, max_x: f64, min_y: f64, max_y: f64) -> Result<Relation>;
 
   /// Returns `true` if this component intersects the line segment.
@@ -229,17 +230,18 @@ pub trait Component2D {
   }
 }
 
-/// The relationship between a triangle and the query shape returned by
-/// [`Component2D::within_triangle`].
+/// Evidence from an indexed point, segment or triangle about whether the
+/// indexed shape contains the query component. A candidate can still be
+/// ruled out by another part of the same shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WithinRelation {
-  /// The query shape is a candidate for being within. It is typically fully inside the
-  /// triangle or only intersects edges that do not belong to the original shape.
+  /// Supports containment, for example when the query lies inside a
+  /// triangle or meets only internal tessellation edges.
   Candidate,
-  /// The query shape intersects an edge of the original shape, or a triangle vertex is
-  /// inside the query shape.
+  /// Rules out containment, for example when a query area intersects an
+  /// original boundary edge or contains a triangle vertex.
   NotWithin,
-  /// The query shape is disjoint with the triangle.
+  /// This indexed component contributes no evidence of containment.
   Disjoint,
 }
 
@@ -278,7 +280,8 @@ pub fn contains_point(x: f64, y: f64, min_x: f64, max_x: f64, min_y: f64, max_y:
   x >= min_x && x <= max_x && y >= min_y && y <= max_y
 }
 
-/// Computes whether the point (`x`, `y`) is in the triangle using the winding order method.
+/// Checks the inclusive bounds first, then compares the orientation of the
+/// point against each directed edge. Points on the boundary are included.
 #[allow(clippy::too_many_arguments)]
 pub fn point_in_triangle(
   min_x: f64,

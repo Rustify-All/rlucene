@@ -27,9 +27,8 @@ pub(crate) trait FieldsIndex: TryClone + CloseableRef {
   /// Get the number of bytes of the block with the given ID.
   fn get_block_length(&self, block_id: i64) -> Result<usize>;
 
-  /// Get the start pointer of the block that contains the given docID.
-  /// This is a final method in the original struct, so it's implemented
-  /// directly here.
+  /// Locates the block containing `doc_id` and returns its start offset.
+  /// The default implementation uses the same block ID for both lookups.
   fn get_start_pointer(&self, doc_id: i32) -> Result<usize> {
     let block_id = self.get_block_id(doc_id)?;
     self.get_block_start_pointer(block_id)

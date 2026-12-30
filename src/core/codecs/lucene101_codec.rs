@@ -75,6 +75,9 @@ impl PerFieldPostingsFormatBase for Lucene101CodecPostingsFormatBase {
   type Format = DefaultPostingsFormat;
 
   /// Selects `Lucene101` for every field written to a new segment.
+  ///
+  /// This choice applies when writing a segment. Existing fields are read
+  /// using the format names recorded when their segments were written.
   fn get_postings_format_for_field(&self, _field: &str) -> Result<&Self::Format> {
     Ok(&self.default_postings_format)
   }
@@ -88,6 +91,9 @@ impl PerFieldDocValuesFormatBase for Lucene101CodecDocValuesFormatBase {
   type Format = DefaultDocValuesFormat;
 
   /// Selects `Lucene90` for every field written to a new segment.
+  ///
+  /// This choice applies when writing a segment. Existing fields are read
+  /// using the format names recorded when their segments were written.
   fn get_doc_values_format_for_field(&self, _field: &str) -> Result<&Self::Format> {
     Ok(&self.default_doc_values_format)
   }
@@ -101,6 +107,9 @@ impl PerFieldKnnVectorsFormatBase for Lucene101CodecKnnVectorsFormatBase {
   type Format = KnnVectorsFormats;
 
   /// Selects `Lucene99HnswVectorsFormat` for every field written to a new segment.
+  ///
+  /// This choice applies when writing a segment. Existing fields are read
+  /// using the format names recorded when their segments were written.
   fn get_knn_vectors_format_for_field(&self, _field: &str) -> Result<&Self::Format> {
     Ok(&self.default_knn_vectors_format)
   }

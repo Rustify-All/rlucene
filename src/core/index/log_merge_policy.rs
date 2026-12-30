@@ -31,69 +31,64 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 
-/// Defines the allowed range of log(size) for each level. A level is computed by taking the max
-/// segment log size, minus LEVEL_LOG_SPAN, and finding all segments falling within that range.
+/// Span below the maximum log size used to locate the right edge of a level.
+/// The span doubles when that maximum is at or below the configured floor.
 pub const LEVEL_LOG_SPAN: f64 = 0.75;
-/// Default merge factor, which is how many segments are merged at a time
+/// Default number of inputs in a full merge group.
 pub const DEFAULT_MERGE_FACTOR: usize = 10;
-/// Default maximum segment size. A segment of this size or larger will never be merged.
+/// Default document-count limit. Equality is allowed.
 /// See [`LogMergePolicy::set_max_merge_docs`].
 pub const DEFAULT_MAX_MERGE_DOCS: i32 = i32::MAX;
-/// Default noCFSRatio. If a merge's size is `>= 10%` of the index, then we disable compound
-/// file for it.
+/// A compound file ratio of 10% for logarithmic merge policies. At this
+/// ratio a segment of exactly 10% still qualifies, subject to the absolute
+/// size limit. The concrete policy constructors currently initialize
+/// their base with the general merge policy ratio of `1.0`.
 ///
 /// See [`MergePolicyBase::set_no_cfs_ratio`](crate::core::index::merge_policy::MergePolicyBase::set_no_cfs_ratio).
 pub const DEFAULT_NO_CFS_RATIO: f64 = 0.1;
 
-/// This struct implements a [`MergePolicy`] that tries to merge segments into levels of
-/// exponentially increasing size, where each level has fewer segments than the value of the merge
-/// factor. Whenever extra segments (beyond the merge factor upper bound) are encountered, all
-/// segments within the level are merged. You can get or set the merge factor using
-/// [`LogMergePolicy::get_merge_factor()`] and [`LogMergePolicy::set_merge_factor()`] respectively.
+/// Groups adjacent segments into levels of exponentially increasing size.
+/// A level with at least a merge factor’s worth of segments can supply one or
+/// more natural merges. Size and document budgets can shorten a group, and
+/// segments already merging can prevent a group from being selected.
 ///
-/// Implementations define the [`LogMergePolicy::size`] method,
-/// which specifies how a segment's size is determined. [`LogDocMergePolicy`](crate::core::index::log_doc_merge_policy::LogDocMergePolicy) is one implementation that
-/// measures size by document count in the segment. [`LogByteSizeMergePolicy`](crate::core::index::log_byte_size_merge_policy::LogByteSizeMergePolicy) is another
-/// implementation that measures size as the total byte size of the segment's files.
+/// [`LogDocMergePolicy`](crate::core::index::log_doc_merge_policy::LogDocMergePolicy)
+/// measures documents and [`LogByteSizeMergePolicy`](crate::core::index::log_byte_size_merge_policy::LogByteSizeMergePolicy)
+/// measures bytes. Both can discount deletions. Use [`Self::set_merge_factor`]
+/// and [`Self::get_merge_factor`] to configure the group size.
 ///
-/// **NOTE**: This policy returns natural merges whose size is below the [`LogByteSizeMergePolicy::set_min_merge_mb`](crate::core::index::log_merge_policy::LogMergePolicy::set_min_merge_mb)
-/// minimum merge size for [`LogMergePolicy::find_full_flush_merges`] full-flush merges.
+/// [`MergePolicy::find_full_flush_merges`] filters natural merges by testing each
+/// input against `max_merge_size`. The minimum size controls level grouping.
 #[derive(Clone)]
 pub struct LogMergePolicy<T> {
-  /// How many segments to merge at a time.
+  /// Number of inputs in a full group.
   pub(crate) merge_factor: usize,
-  /// Any segments whose size is smaller than this value will be candidates for full-flush merges and
-  /// merged more aggressively.
+  /// Floor at or below which the allowed log-size span doubles.
   pub(crate) min_merge_size: i64,
-  /// If the size of a segment exceeds this value then it will never be merged.
+  /// Inclusive limit on the combined size of a natural merge.
   pub(crate) max_merge_size: i64,
-  /// Although the core MPs set it explicitly, we must default in case someone
-  /// out there wrote his own LMP ...
-  /// If the size of a segment exceeds this value then it will never be merged during
-  /// [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge).
+  /// Inclusive size limit for each input to a forced merge.
   pub(crate) max_merge_size_for_forced_merge: i64,
-  /// If a segment has more than this many documents then it will never be merged.
+  /// Document limit per natural merge or per input to a forced merge.
   pub(crate) max_merge_docs: i32,
-  /// If true, we pro-rate a segment's size by the percentage of non-deleted documents.
+  /// Whether size estimates discount deletions that a merge can reclaim.
   pub(crate) calibrate_size_by_deletes: bool,
-  /// Target search concurrency. This merge policy will avoid creating segments that have more than
-  /// `max_doc / target_search_concurrency` documents.
+  /// Divisor used to derive the document budget for a natural merge.
   pub(crate) target_search_concurrency: i32,
   pub(crate) base: MergePolicyBase,
   pub(crate) sub: T,
 }
 
 impl<T> LogMergePolicy<T> {
-  /// Returns the number of segments that are merged at once and also controls the total number of
-  /// segments allowed to accumulate in the index.
+  /// Returns the number of segments in a full group. It controls how many
+  /// segments can accumulate in a level before natural merging begins.
   pub fn get_merge_factor(&self) -> usize {
     self.merge_factor
   }
-  /// Determines how often segments are merged when adding documents. With smaller values, less RAM
-  /// is used while indexing, and searches are faster, but indexing speed is slower. With larger
-  /// values, more RAM is used during indexing, and while searches is slower, indexing is faster.
-  /// Thus larger values (`> 10`) are best for batch index creation, and smaller values (`< 10`)
-  /// for indices that are interactively maintained.
+  /// Sets the merge factor, which must be at least two. Smaller values trigger
+  /// merges sooner and tend to reduce the number of segments searched, at the cost
+  /// of more merging during indexing. Larger values allow more segments to build
+  /// up and can improve throughput during batch indexing.
   pub fn set_merge_factor(&mut self, merge_factor: usize) -> Result<()> {
     if merge_factor < 2 {
       return Err(LuceneError::illegal_argument(
@@ -113,13 +108,10 @@ impl<T> LogMergePolicy<T> {
   pub fn get_calibrate_size_by_deletes(&self) -> bool {
     self.calibrate_size_by_deletes
   }
-  /// Sets the target search concurrency. This prevents creating segments that are bigger than
-  /// `max_doc / target_search_concurrency`, which lets searches run in parallel across
-  /// `target_search_concurrency` slices of similar doc counts.
-  ///
-  /// **NOTE:** Configuring a value greater than 1 will increase the number of segments in the
-  /// index linearly with the value of `target_search_concurrency` and also increase write
-  /// amplification.
+  /// Sets the desired search concurrency, at least one. Natural merges are limited
+  /// to the total estimated document count divided by this value, rounded up,
+  /// or the configured document limit if smaller. Higher concurrency can leave more
+  /// segments available for parallel search and increase write amplification.
   pub fn set_target_search_concurrency(&mut self, target_search_concurrency: i32) -> Result<()> {
     if target_search_concurrency < 1 {
       return Err(LuceneError::illegal_argument(format!(
@@ -136,8 +128,8 @@ impl<T> LogMergePolicy<T> {
     self.target_search_concurrency
   }
 
-  /// Returns true if the number of segments eligible for merging is less than or equal to the
-  /// specified `max_num_segments`.
+  /// Checks the target count among segments marked for this forced merge. A sole
+  /// original segment must also satisfy the deletion and compound-file checks.
   pub(crate) fn is_merged<D, MC>(
     &self,
     infos: &SegmentInfos<D>,
@@ -179,11 +171,9 @@ impl<T> LogMergePolicy<T> {
     )
   }
 
-  /// Returns the merges necessary to merge the index, taking the max merge size or max merge docs
-  /// into consideration. This method attempts to respect the `max_num_segments` parameter,
-  /// however it might be, due to size constraints, that more than that number of segments will
-  /// remain in the index. Also, this method does not guarantee that exactly `max_num_segments`
-  /// will remain, but <= that number.
+  /// Plans a round of forced merges when some inputs exceed the size or document
+  /// limit. Oversized segments split the eligible runs, so the requested segment
+  /// count may be unattainable. This path groups runs independently of that count.
   pub(crate) fn find_forced_merges_size_limit<D, MC>(
     &self,
     infos: &SegmentInfos<D>,
@@ -209,8 +199,8 @@ impl<T> LogMergePolicy<T> {
         || size_docs(info, merge_context, self.calibrate_size_by_deletes)?
           > self.max_merge_docs as i64
       {
-        // need to skip that segment + add a merge for the 'right' segments,
-        // unless there is only 1 which is merged.
+        // Skip this oversized input and close the run to its right. A single input
+        // needs rewriting only when it fails the merged-state check.
         if last - start - 1 > 1
           || (start != last - 1 && {
             let info = infos
@@ -219,8 +209,7 @@ impl<T> LogMergePolicy<T> {
             !self.has_merged(infos, info, merge_context)?
           })
         {
-          // there is more than 1 segment to the right of
-          // this one, or a mergeable single segment.
+          // Merge the eligible half-open range immediately to the right.
           spec.add(OneMerge::try_from_segments(Self::segment_metadata(
             start_idx + 1,
             last as usize,
@@ -229,7 +218,7 @@ impl<T> LogMergePolicy<T> {
         }
         last = start;
       } else if last - start == self.merge_factor as i32 {
-        // merge_factor eligible segments were found, add them as a merge.
+        // Schedule this full group, then continue to its left.
         spec.add(OneMerge::try_from_segments(Self::segment_metadata(
           start_idx,
           last as usize,
@@ -240,8 +229,7 @@ impl<T> LogMergePolicy<T> {
       start -= 1;
     }
 
-    // Add any left-over segments, unless there is just 1
-    // already fully merged
+    // Include the leftmost remainder unless it is a single fully merged segment.
     start += 1;
     if last > 0
       && (start + 1 < last || {
@@ -264,8 +252,8 @@ impl<T> LogMergePolicy<T> {
       Ok(Some(spec))
     }
   }
-  /// Finds forced merges constrained only by `max_num_segments` and guarantees that
-  /// exactly that number of segments remains in the index.
+  /// Plans a round of forced merges when all inputs meet the limits. Schedule full
+  /// groups first. A final partial group can reduce the original prefix to the target.
   pub(crate) fn find_forced_merges_max_num_segments<D, MC>(
     &self,
     infos: &SegmentInfos<D>,
@@ -281,8 +269,7 @@ impl<T> LogMergePolicy<T> {
     let mut spec = MergeSpecification::new();
     let segments = infos.iter();
 
-    // First, enroll all "full" merges (size
-    // merge_factor) to potentially be run concurrently:
+    // Schedule disjoint full groups from right to left for possible parallel execution.
     while last + 1 >= self.merge_factor + max_num_segments {
       let start = last - self.merge_factor;
       spec.add(OneMerge::try_from_segments(Self::segment_metadata(
@@ -291,12 +278,10 @@ impl<T> LogMergePolicy<T> {
       last -= self.merge_factor;
     }
 
-    // Only if there are no full merges pending do we
-    // add a final partial (< merge_factor segments) merge:
+    // Wait for the full groups to finish before choosing a final partial group.
     if spec.merges.is_empty() {
       if max_num_segments == 1 {
-        // Since we must merge down to 1 segment, the
-        // choice is simple:
+        // Merge the entire eligible prefix, unless its sole segment is already complete.
         if last > 1 || {
           let info = infos
             .info(0)
@@ -308,18 +293,14 @@ impl<T> LogMergePolicy<T> {
           ))?);
         }
       } else if last > max_num_segments {
-        // Take care to pick a partial merge that is
-        // least cost, but does not make the index too
-        // lopsided.  If we always just picked the
-        // partial tail then we could produce a highly
-        // lopsided index over time:
+        // Start with the leftmost window. Prefer a smaller window of the same length
+        // only if its combined size is less than twice the preceding segment’s size.
+        // Repeatedly taking the tail could make the index increasingly unbalanced.
 
-        // We must merge this many segments to leave
-        // max_num_segments in the index (from when
-        // the forced merge started):
+        // Replacing this many segments with one leaves the requested count.
         let final_merge_size = last - max_num_segments + 1;
 
-        // Consider all possible starting points:
+        // Compare all contiguous windows of this length.
         let mut best_size = 0;
         let mut best_start = 0;
 
@@ -368,20 +349,15 @@ impl<T> LogMergePolicy<T> {
       Ok(Some(spec))
     }
   }
-  /// Determines the largest segment (measured by document count) that may be merged with other
-  /// segments. Small values (e.g., less than 10,000) are best for interactive indexing, as this
-  /// limits the length of pauses while indexing to a few seconds. Larger values are best for batched
-  /// indexing and speedier searches.
-  ///
-  /// The default value is [`i32::MAX`].
-  ///
-  /// The default merge policy ([`LogByteSizeMergePolicy`](crate::core::index::log_byte_size_merge_policy::LogByteSizeMergePolicy)) also allows you to set this limit
-  /// by net size (in MB) of the segment, using [`LogMergePolicy::set_max_merge_mb`](crate::core::index::log_merge_policy::LogMergePolicy::set_max_merge_mb).
+  /// Sets the inclusive document limit. Natural merges check the sum across inputs.
+  /// Forced merges check each input separately. The default is [`i32::MAX`]. Smaller
+  /// limits can shorten merges during interactive indexing, while larger limits
+  /// allow more consolidation during batch indexing. The byte-based policy also
+  /// checks its size limit independently.
   pub fn set_max_merge_docs(&mut self, max_merge_docs: i32) {
     self.max_merge_docs = max_merge_docs;
   }
-  /// Returns the largest segment (measured by document count) that may be merged with other
-  /// segments.
+  /// Returns the configured document limit before any search concurrency adjustment.
   pub fn get_max_merge_docs(&self) -> i32 {
     self.max_merge_docs
   }
@@ -411,9 +387,7 @@ impl<T> LogMergePolicy<T> {
     })
   }
 }
-/// Return the number of documents in the provided [`SegmentCommitInfo`], pro-rated by
-/// percentage of non-deleted documents if [`LogMergePolicy::set_calibrate_size_by_deletes`]
-/// is set.
+/// Returns `max_doc`, subtracting the deletions to be reclaimed when calibration is enabled.
 pub(crate) fn size_docs<D, MC>(
   info: &SegmentCommitInfo<D>,
   merge_context: &MC,
@@ -498,10 +472,10 @@ where
   fn get_base_mut(&mut self) -> &mut MergePolicyBase {
     &mut self.base
   }
-  /// Checks if any merges are now necessary and returns a [`MergeSpecification`] if
-  /// so. A merge is necessary when there are more than [`LogMergePolicy::set_merge_factor`] segments
-  /// at a given level. When multiple levels have too many segments, this method will return multiple
-  /// merges, allowing the [`MergeScheduler`](crate::core::index::merge_scheduler::MergeScheduler) to use concurrency.
+  /// Selects natural merges in segment order. A level must contain at least
+  /// `merge_factor` remaining inputs to start a group. Stop a group before it exceeds
+  /// either budget, and skip singleton groups or groups with a merge in progress.
+  /// The scheduler can run independent groups concurrently.
   fn find_merges<MC>(
     &self,
     _merge_trigger: MergeTrigger,
@@ -514,8 +488,7 @@ where
   {
     let num_segments = infos.size();
 
-    // Compute levels, which is just log (base merge_factor)
-    // of the size of each segment
+    // Measure levels as the logarithm of segment size in base merge_factor.
 
     let norm: f32 = (self.merge_factor as f64).ln() as f32;
 
@@ -533,7 +506,7 @@ where
       total_doc_count += size_docs(info, merge_context, self.calibrate_size_by_deletes)?;
       let mut size = self.size(info, merge_context)?;
 
-      // Floor tiny segments
+      // Clamp to one before taking the logarithm, even for a fully deleted segment.
       if size < 1 {
         size = 1;
       }
@@ -560,7 +533,7 @@ where
     // the case where there are no mergeable segments.
     let mut max_levels: smallvec::SmallVec<f32, 16> =
       smallvec::SmallVec::from_iter(std::iter::repeat_n(0.0, num_mergeable_segments + 1));
-    // -1 is definitely the minimum value, because ln(1) is 0.
+    // All levels are nonnegative, so -1 is a sentinel below every real level.
     max_levels[num_mergeable_segments] = -1.0;
     for i in (0..num_mergeable_segments).rev() {
       max_levels[i] = CoreHelper::max_f32(levels[i].level, max_levels[i + 1]);
@@ -568,12 +541,10 @@ where
 
     let mut start = 0;
     while start < num_mergeable_segments {
-      // Find max level of all segments not already
-      // quantized.
+      // Take the maximum over the unassigned suffix.
       let max_level = max_levels[start];
 
-      // Now search backwards for the rightmost segment that
-      // falls into this level:
+      // Find the cutoff for the backward search for the rightmost qualifying segment.
       let level_bottom: f32 = if max_level > level_floor {
         // With a merge factor of 10 the cutoff is about 1/5.6 of the largest remaining size.
         (max_level as f64 - LEVEL_LOG_SPAN) as f32
@@ -597,7 +568,7 @@ where
         (self.max_merge_docs as i64).min(ceil_div)
       };
 
-      // Finally, record all merges that are viable at this level:
+      // Consider full windows in this level. A budget can shorten the current window.
       let mut end = start + self.merge_factor;
       while end <= 1 + upto {
         let mut any_merging = false;
@@ -620,12 +591,12 @@ where
           if merge_size + segment_size > self.max_merge_size
             || merge_docs + segment_docs > max_merge_docs
           {
-            // This merge is full, stop adding more segments to it
+            // Adding this segment would exceed the size or document budget.
             if i == start {
               // Skip this oversized segment by advancing past a one-segment candidate.
               end = i + 1;
             } else {
-              // Previous segments are under the max merge size, return them
+              // Leave this input for the next window and consider the prefix that fits.
               end = i;
             }
             break;
@@ -638,8 +609,7 @@ where
         }
 
         if any_merging || end - start <= 1 {
-          // skip: there is an ongoing merge at the current level or the computed merge has a single
-          // segment and this merge policy doesn't do singleton merges
+          // Skip only this window. Natural merges require at least two available inputs.
         } else {
           let v = spec.get_or_insert_with(MergeSpecification::new);
 
@@ -663,12 +633,11 @@ where
 
     Ok(spec)
   }
-  /// Returns the merges necessary to merge the index down to a specified number of segments. This
-  /// respects the [`LogMergePolicy::set_max_merge_mb_for_forced_merge`](crate::core::index::log_merge_policy::LogMergePolicy::set_max_merge_mb_for_forced_merge) setting. By default, and assuming
-  /// `max_num_segments=1`, only one segment will be left in the index, where that segment has no
-  /// deletions pending nor separate norms, and it is in compound file format if the current
-  /// compound file setting is enabled. This method returns multiple merges (`merge_factor` at a time) so
-  /// the [`MergeScheduler`](crate::core::index::merge_scheduler::MergeScheduler) in use may make use of concurrency.
+  /// Plans forced merges up to the newest segment included in the original request.
+  /// If any input exceeds the forced size or document limit, merge eligible runs
+  /// around those inputs. Otherwise work toward the requested segment count.
+  /// A single original segment can still need rewriting to reclaim deletions or
+  /// match the compound-file policy. Disjoint groups can run concurrently.
   fn find_forced_merges<MC>(
     &self,
     segment_infos: &SegmentInfos<D>,
@@ -682,8 +651,7 @@ where
   {
     debug_assert!(max_segment_count > 0);
 
-    // If the segments are already merged (e.g. there's only 1 segment), or
-    // there are fewer segments than `max_num_segments`.
+    // Check both the target count and the special case of a single original segment.
     if self.is_merged(
       segment_infos,
       max_segment_count,
@@ -693,9 +661,7 @@ where
       return Ok(None);
     }
 
-    // Find the newest (rightmost) segment that needs to
-    // be merged (other segments may have been flushed
-    // since merging started):
+    // Exclude newer segments flushed after the forced merge began.
     let mut last = segment_infos.size();
     while last > 0 {
       last -= 1;
@@ -722,7 +688,7 @@ where
       return Ok(None);
     }
 
-    // Check if there are any segments above the threshold
+    // A single oversized input switches selection to the size-limited strategy.
     let mut any_too_large = false;
     let mut i = 0;
     while i < last {
@@ -750,8 +716,9 @@ where
       )
     }
   }
-  /// Finds merges necessary to force-merge all deletes from the index.
-  /// We simply merge adjacent segments that have deletes, up to `merge_factor` at a time.
+  /// Groups consecutive segments with reclaimable deletions in runs of at most
+  /// `merge_factor`. A run can consist of just one segment. Returns a specification
+  /// even when no segment needs rewriting.
   fn find_forced_deletes_merges<MC>(
     &self,
     segment_infos: &SegmentInfos<D>,
@@ -784,7 +751,7 @@ where
           },
           Some(first) => {
             if i == first + merge_factor {
-              // We've seen merge_factor segments in a row with deletions, so force a merge now:
+              // Close the preceding full group. This input starts the next group.
               spec.add(OneMerge::try_from_segments(Self::segment_metadata(
                 first, i, segments,
               ))?);
@@ -793,9 +760,7 @@ where
           },
         }
       } else if let Some(first) = first_segment_with_deletions {
-        // End of a sequence of segments with deletions, so,
-        // merge those past segments even if it's fewer than
-        // merge_factor segments
+        // A clean segment ends the preceding run, even if that run is short.
         spec.add(OneMerge::try_from_segments(Self::segment_metadata(
           first, i, segments,
         ))?);
@@ -825,6 +790,8 @@ where
       .size(info, merge_context, self.calibrate_size_by_deletes)
   }
 
+  // Lucene 10.1 uses the minimum here. This implementation uses the natural merge
+  // maximum as a strict per-input cutoff during a full flush.
   fn max_full_flush_merge_size(&self) -> i64 {
     self.max_merge_size
   }
@@ -835,7 +802,7 @@ pub(crate) struct SegmentInfoAndLevel<'a, D> {
   pub(crate) level: f32,
 }
 impl<'a, D> SegmentInfoAndLevel<'a, D> {
-  /// Pairs a segment with its merge level for sorting.
+  /// Pairs a segment with its logarithmic size while preserving segment order.
   fn new(info: &'a SegmentCommitInfo<D>, level: f32) -> Self {
     Self { info, level }
   }

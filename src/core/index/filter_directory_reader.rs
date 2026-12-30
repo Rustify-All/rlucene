@@ -44,17 +44,16 @@ pub trait FilterDirectoryReader: DirectoryReader {
   }
 }
 
-/// Wraps sub readers.
+/// Wraps the leaves of a directory reader.
 pub trait SubReaderWrapper<LR>
 where
   LR: LeafReader,
 {
   type LeafReader1: LeafReader;
-  /// Wraps a list of [`LeafReader`]s.
-  ///
-  /// Returns an array of wrapped [`LeafReader`]s. The returned array might contain fewer elements
-  /// compared to the given reader list if an entire reader is filtered out.
+  /// Wraps borrowed leaves. Implementations may exclude entire leaves from the result.
   fn wrap_readers(&self, readers: &[LR]) -> Result<Vec<Self::LeafReader1>>;
+  /// Consumes the input leaves in order, calling [`Self::wrap`] once per leaf.
+  /// Stops on the first error. On success every input has a corresponding wrapper.
   fn default_wrap_readers(&self, readers: Vec<LR>) -> Result<Vec<Self::LeafReader2>> {
     let mut wrapped = Vec::with_capacity(readers.len());
     for reader in readers {
@@ -65,11 +64,7 @@ where
   }
 
   type LeafReader2: LeafReader;
-  /// Wrap one of the parent [`DirectoryReader`]'s sub readers.
-  ///
-  /// * `reader` - the sub reader to wrap
-  ///
-  /// Returns a wrapped/filtered [`LeafReader`].
+  /// Takes ownership of one leaf and returns its wrapper.
   fn wrap(&self, reader: LR) -> Result<Self::LeafReader2>;
 }
 /// Supports long-lived caches for filtering readers. Close notifications

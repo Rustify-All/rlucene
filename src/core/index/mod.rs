@@ -21,8 +21,8 @@
 //! ## Writing
 //!
 //! [`IndexWriter`](index_writer::IndexWriter) creates an index and adds, updates
-//! and deletes documents. The writer is thread-safe. A write lock allows one
-//! writer per index. [`IndexWriterConfig`](index_writer_config::IndexWriterConfig)
+//! and deletes documents. A shared writer coordinates concurrent updates.
+//! A write lock allows one writer per index. [`IndexWriterConfig`](index_writer_config::IndexWriterConfig)
 //! determines whether opening the writer creates a new index or opens an
 //! existing one for writing. A [`Directory`](crate::core::store::directory::Directory)
 //! usually represents a local filesystem directory, but it can also represent
@@ -142,6 +142,7 @@
 //!             if doc == NO_MORE_DOCS { break; }
 //!             println!("{doc} frequency = {}", docs.freq()?);
 //!         }
+//!         if !terms.has_positions() && !terms.has_offsets() { return Ok(()); }
 //!         let flags = if terms.has_payloads() || terms.has_offsets() {
 //!             PAYLOADS | OFFSETS
 //!         } else {
@@ -197,14 +198,16 @@
 //! from [`FieldInvertState`](field_invert_state::FieldInvertState) in a field's
 //! per-document norm. The encoding may lose precision.
 //!
-//! * `get_length` counts tokens, one for each successful `increment_token`
-//!   returning true, independently of position increments.
+//! * `get_length` sums term frequencies on the token-stream path. A token can
+//!   contribute more than one occurrence regardless of its position increment.
+//!   The direct binary path currently increments length twice for one term.
 //! * `num_overlap` counts tokens with a zero position increment. Subtract it to
 //!   discount artificial tokens such as synonyms when computing field length.
-//! * `position` accumulates token position increments and the analyzer's
-//!   position increment gaps between values of a multivalued field.
-//! * `get_offset` accumulates the final character offsets reported by
-//!   `TokenStream::end` and the analyzer's offset gaps between values.
+//! * `position` starts at -1 and includes token increments and the final
+//!   increment published by `TokenStream::end`. Analyzed values also advance
+//!   by the analyzer’s position gap to prepare for the next value.
+//! * `get_offset` accumulates the final offsets reported at the end of each
+//!   stream and the offset gap applied after each analyzed value.
 //! * `get_unique_term_count` counts distinct terms in the field in this document.
 //! * `get_max_term_frequency` is the highest frequency of any of those terms.
 //!

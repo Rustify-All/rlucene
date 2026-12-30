@@ -109,16 +109,15 @@ impl TestLucene99HnswQuantizedVectorsFormat {
   }
 }
 
-// Verifies it's fine to change your mind on the number of bits quantization you want for the same
-// field in the same index by changing up the Codec. This is allowed because at merge time we
-// requantize the vectors.
+// A merge can requantize an existing field when the writer changes codecs.
+// Verify that both vectors are searchable after switching from four to seven bits.
 #[test]
 fn test_mixed_quantized_bits() -> Result<()> {
   let mut random = random();
   let case = TestLucene99HnswQuantizedVectorsFormat::new(&mut random)?;
   let dir = new_directory_shared(&mut random)?;
 
-  // add first vector using 4 bit quantization, then close index:
+  // Close the first writer to commit a segment with four-bit quantization.
   let mut config = new_index_writer_config(&mut random)?;
   config.set_codec(TestUtil::always_knn_vectors_format(
     TestLucene99HnswQuantizedVectorsFormat::get_knn_format(
@@ -137,7 +136,7 @@ fn test_mixed_quantized_bits() -> Result<()> {
   writer.add_document(doc)?;
   writer.close()?;
 
-  // create another writer using 7 bit quantization and add 2nd vector
+  // Add the second vector and merge both segments with the seven-bit codec.
   let mut config = new_index_writer_config(&mut random)?;
   config.set_codec(TestUtil::always_knn_vectors_format(
     TestLucene99HnswQuantizedVectorsFormat::get_knn_format(
@@ -157,7 +156,7 @@ fn test_mixed_quantized_bits() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
-  // confirm searching works: we find both vectors
+  // Reopen the merged index and check the hit count for a query between the two vectors.
   {
     let searcher = new_searcher_with_reader(directory_reader::open(dir.clone())?)?;
     let query = KnnFloatVectorQuery::new("f", vec![0.7, 0.7], 10)?;
@@ -168,15 +167,15 @@ fn test_mixed_quantized_bits() -> Result<()> {
   Ok(())
 }
 
-// Verifies you can change your mind and enable quantization on a previously indexed vector field
-// without quantization.
+// Enable quantization for a field that already has an unquantized segment.
+// The merged field must still return both hits.
 #[test]
 fn test_mixed_quantized_un_quantized() -> Result<()> {
   let mut random = random();
   let case = TestLucene99HnswQuantizedVectorsFormat::new(&mut random)?;
   let dir = new_directory_shared(&mut random)?;
 
-  // add first vector using no quantization
+  // Write the first segment with unquantized HNSW vectors.
   let mut config = new_index_writer_config(&mut random)?;
   config.set_codec(TestUtil::always_knn_vectors_format(
     crate::core::codecs::lucene99::lucene99_hnsw_vectors_format::Lucene99HnswVectorsFormat::new()?,
@@ -191,7 +190,7 @@ fn test_mixed_quantized_un_quantized() -> Result<()> {
   writer.add_document(doc)?;
   writer.close()?;
 
-  // create another writer using (7 bit) quantization and add 2nd vector
+  // Add the second vector and force a merge with seven-bit quantization enabled.
   let mut config = new_index_writer_config(&mut random)?;
   config.set_codec(TestUtil::always_knn_vectors_format(
     TestLucene99HnswQuantizedVectorsFormat::get_knn_format(
@@ -211,7 +210,7 @@ fn test_mixed_quantized_un_quantized() -> Result<()> {
   writer.force_merge(1)?;
   writer.close()?;
 
-  // confirm searching works: we find both vectors
+  // Reopen the merged index and check the hit count for a query between the two vectors.
   {
     let searcher = new_searcher_with_reader(directory_reader::open(dir.clone())?)?;
     let query = KnnFloatVectorQuery::new("f", vec![0.7, 0.7], 10)?;
@@ -391,8 +390,8 @@ fn test_to_string() -> Result<()> {
 
 #[test]
 fn test_limits() -> Result<()> {
-  // TODO: Negative maxConn and beamWidth cases cannot be represented by usize
-  // constructor parameters.
+  // Both graph parameters are `usize`, so zero is the smallest input
+  // that can exercise each lower-bound check.
   assert!(matches!(
     (Lucene99HnswScalarQuantizedVectorsFormat::with_graph_para(0, 20))
       .as_ref()
@@ -475,11 +474,11 @@ fn test_limits() -> Result<()> {
   Ok(())
 }
 
-// Ensures that all expected vector similarity functions are translatable in the format.
+// Check the HNSW mapping from stored ordinals to similarity functions.
 #[test]
 fn test_vector_similarity_funcs() {
-  // This does not necessarily have to be all similarity functions, but differences should be
-  // considered carefully.
+  // The format need not support every function. The order of supported
+  // functions determines how previously written ordinals are decoded.
   let expected_values = [
     VectorSimilarityFunction::Euclidean,
     VectorSimilarityFunction::DotProduct,

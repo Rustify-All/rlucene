@@ -52,14 +52,9 @@ pub trait NormsConsumer: Closeable {
   fn add_norms_field<T>(&mut self, field: &Arc<FieldInfo>, norms_producer: &mut T) -> Result<()>
   where
     T: NormsProducer;
-  /// Merges in the fields from the readers in `merge_state`.
-  ///
-  /// The default implementation calls
-  /// [`merge_norms_field`](NormsConsumer::merge_norms_field) for each field
-  /// with norms. The merged iterator includes only segments with norms for that field.
-  ///
-  /// Implementations can provide this method for more sophisticated merging.
-  /// (e.g. bulk-byte copying).
+  /// Checks each available norms producer, then calls [`Self::merge_norms_field`]
+  /// for every merged field with norms. Codecs can override this default to
+  /// copy encoded values in bulk.
   fn merge<D, CR>(&mut self, merge_state: &MergeState<D, CR>) -> Result<()>
   where
     CR: CodecReader,
@@ -76,11 +71,10 @@ pub trait NormsConsumer: Closeable {
 
     Ok(())
   }
-  /// Merges the norms for `merge_field_info` from `merge_state`.
-  ///
-  /// The default implementation calls
-  /// [`add_norms_field`](NormsConsumer::add_norms_field), passing an iterator
-  /// that merges and filters deleted documents on the fly.
+  /// Adapts the sources in `merge_state` to a producer for `merge_field_info`.
+  /// [`Self::add_norms_field`] may request several iterators. Each request
+  /// opens fresh cursors only for sources with norms for this field and
+  /// merges them through the document maps, skipping deleted documents.
   fn merge_norms_field<D, CR>(
     &mut self,
     merge_field_info: &Arc<FieldInfo>,

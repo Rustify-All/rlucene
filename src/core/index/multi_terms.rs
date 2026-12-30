@@ -31,7 +31,8 @@ use crate::core::util::automation::compiled_automaton::CompiledAutomaton;
 use crate::core::util::error::lucene_error::Result;
 use std::borrow::Cow;
 
-/// Exposes flex API, merged from flex API of sub-segments.
+/// Combines term dictionaries from multiple leaves in lexicographic order.
+/// The corresponding reader slices locate their postings in the composite reader.
 pub struct MultiTerms<T> {
   subs: Box<[T]>,
   sub_slices: Box<[ReaderSlice]>,
@@ -44,11 +45,8 @@ impl<T> MultiTerms<T>
 where
   T: Terms,
 {
-  /// Creates a new instance. Use [`get_terms`] instead if possible.
-  ///
-  /// # Parameters
-  /// * `subs` – The [`Terms`] instances of all sub-readers.
-  /// * `sub_slices` – A parallel array (matching `subs`) describing the sub-reader slices.
+  /// Pairs each contributing dictionary in `subs` with the corresponding entry in
+  /// `sub_slices`. Prefer [`get_terms`] when starting from an index reader.
   pub fn new(subs: Vec<T>, sub_slices: Vec<ReaderSlice>) -> Result<Self> {
     debug_assert!(
       !subs.is_empty(),
@@ -67,7 +65,7 @@ where
       has_payloads_any |= t.has_payloads();
     }
 
-    // if all subs have pos, and at least one has payloads
+    // Expose payloads only if every input has positions and at least one has payloads.
     let has_payloads = has_positions && has_payloads_any;
 
     Ok(Self {
@@ -343,7 +341,8 @@ where
 pub type TermsType<IR> =
   MultiTermsType<<IRCLeafReader<IndexReaderContextType<IR>> as LeafReader>::Terms>;
 pub type TermsPostingType<IR> = <<TermsType<IR> as Terms>::TermsEnum as TermsEnum>::PostingsEnum;
-/// This method may return `None` if the field does not exist or if it has no terms.
+/// Returns the field’s term dictionary, or `None` when no leaf supplies one.
+/// A single leaf is used directly.
 pub fn get_terms<IR>(reader: IR, field: &str) -> Result<Option<TermsType<IR>>>
 where
   IR: IndexReader,
@@ -385,11 +384,9 @@ pub(crate) fn get_terms_from_context<IRC: IndexReaderContext>(
     )?)))
   }
 }
-/// Returns [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum) for the specified field and term.
-///
-/// This returns `None` if the field or term does not exist, or if positions were not indexed.
-///
-/// See [`get_term_postings_enum_with_flag`] to control the requested postings features.
+/// Requests postings with all features for this field and term. Returns `None`
+/// if either is absent. Available features depend on what was indexed.
+/// See [`get_term_postings_enum_with_flag`] to request a subset.
 pub fn get_term_postings_enum<IR>(
   reader: IR,
   field: &str,

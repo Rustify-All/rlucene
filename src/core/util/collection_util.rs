@@ -41,6 +41,7 @@ impl CollectionUtil {
     ListIntroSorter::new(list, comp).sort(0, size)?;
     Ok(())
   }
+  /// Sorts the slice in natural order using introsort. Equal elements may change order.
   pub fn intro_sort<T>(list: &mut [T]) -> Result<()>
   where
     T: Ord,
@@ -64,6 +65,7 @@ impl CollectionUtil {
     ListTimSorter::new(list, comp, size / 64).sort(0, size)?;
     Ok(())
   }
+  /// Stably sorts the slice in natural order using TimSort.
   pub fn tim_sort<T>(list: &mut [T]) -> Result<()>
   where
     T: Copy + Ord,

@@ -31,87 +31,58 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
 
-/// Provides a trait for accessing a point-in-time view of an index.
+/// A point-in-time view of an index. Changes made through an
+/// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) become visible
+/// through a new reader. Open an on-disk commit with
+/// [`directory_reader::open`](crate::core::index::directory_reader::open), or use
+/// [`open_from_writer`](crate::core::index::directory_reader::open_from_writer)
+/// for a near-real-time view of an in-process writer. To refresh, use
+/// [`open_if_changed`](crate::core::index::directory_reader::open_if_changed)
+/// so unchanged resources can be shared.
 ///
-/// Any changes made to the index via an
-/// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) will not be
-/// visible until a new [`IndexReader`] is opened. If the
-/// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) is
-/// in-process, it is best to obtain an [`IndexReader`] with
-/// [`directory_reader::open_from_writer`](crate::core::index::directory_reader::open_from_writer).
-/// When reopening is needed in order to see changes to the index, it is best to
-/// use [`directory_reader::open_if_changed`](crate::core::index::directory_reader::open_if_changed),
-/// since the new reader will share resources with the previous one when
-/// possible. Searching an index is done entirely through this trait, so that
-/// any implementation is searchable.
+/// Search operates on two kinds of readers.
 ///
-/// There are two different types of index readers:
-///
-/// - [`LeafReader`]: atomic readers
-///   that do not consist of several sub-readers.
-///   They support retrieval of stored fields, doc values, terms, and postings.
-/// - [`CompositeReader`]:
-///   instances, such as
+/// - A [`LeafReader`] provides direct access to terms, postings, doc values,
+///   stored fields and term vectors.
+/// - A [`CompositeReader`], such as a
 ///   [`DirectoryReader`](crate::core::index::directory_reader::DirectoryReader),
-///   can only be used to get stored fields from the underlying
-///   [`LeafReader`]s. It is not
-///   possible to directly retrieve postings from a composite reader; to do that,
-///   get the sub-readers via
-///   [`CompositeReader::get_sequential_sub_readers`].
+///   combines sub-readers. It can retrieve stored fields and term vectors
+///   and aggregate statistics. Access postings through its leaves, reachable
+///   via the reader context or [`CompositeReader::get_sequential_sub_readers`].
 ///
-/// [`IndexReader`] instances for indexes on disk are usually constructed with a
-/// call to one of the [`directory_reader::open`](crate::core::index::directory_reader::open) methods, for example
-/// [`directory_reader::open`](crate::core::index::directory_reader::open).
-/// [`DirectoryReader`](crate::core::index::directory_reader::DirectoryReader)
-/// implements the
-/// [`CompositeReader`]
-/// trait, so it is not possible to directly get postings from it.
-///
-/// For efficiency, this API often refers to documents via document numbers:
-/// non-negative integers that each name a unique document in the index. These
-/// document numbers are ephemeral and may change as documents are added to and
-/// deleted from an index. Clients should not rely on a document having the same
-/// number between sessions.
+/// Document IDs are nonnegative and local to a reader. They may change when
+/// an index is updated or merged. Do not persist them as document identifiers.
 ///
 /// Multiple threads can call shared methods concurrently when the concrete
-/// reader is `Sync`. If operations need additional coordination, use a
-/// separate application lock and keep it independent of reader internals.
+/// reader is `Sync`. Use a separate application lock for any additional
+/// coordination, independent of reader internals.
 pub trait IndexReader: Display {
   type TermVectors: TermVectors;
 
   /// Returns a [`TermVectors`] reader for the term vectors of this index.
   ///
-  /// This call never returns `None`, even if no term vectors were indexed. The
-  /// returned instance should only be used by a single thread.
+  /// The reader is available even if no term vectors were indexed.
+  /// Use each returned reader from a single thread.
   fn term_vectors(&self) -> Result<Self::TermVectors>;
 
-  /// Returns one greater than the largest possible document number.
-  ///
-  /// This may be used, for example, to determine how big to allocate an array
-  /// that will have an element for every document number in an index.
+  /// Returns one past the largest possible document ID, including slots for
+  /// deleted documents. Use it to size arrays indexed by document ID.
   fn max_doc(&self) -> Result<i32>;
 
-  /// Returns the number of documents in this index.
-  ///
-  /// NOTE: This operation may run in `O(max_doc)`. Implementations that cannot
-  /// return this number in constant time should cache it.
+  /// Returns the number of live documents. Computing it can take `O(max_doc)`
+  /// time. Implementations should cache the count if it is expensive.
   fn num_docs(&self) -> Result<i32>;
 
-  /// Returns the number of deleted documents.
-  ///
-  /// NOTE: This operation may run in `O(max_doc)`.
+  /// Returns the number of deleted document slots. The default subtracts
+  /// [`Self::num_docs`] from [`Self::max_doc`] and may take `O(max_doc)` time.
   fn num_deleted_docs(&self) -> Result<i32> {
     Ok(self.max_doc()? - self.num_docs()?)
   }
 
-  /// Expert: increments the ref count of this [`IndexReader`] instance.
-  ///
-  /// Ref counts are used to determine when a reader can be closed safely, as
-  /// soon as there are no more references. Be sure to always call a
-  /// corresponding [`Self::dec_ref`], otherwise the reader may never be closed.
-  /// [`Self::close`] simply calls [`Self::dec_ref`], which means the reader will
-  /// not really be closed until [`Self::dec_ref`] has been called for all
-  /// outstanding references.
+  /// Acquires an explicit reader reference. Pair each successful call with
+  /// [`Self::dec_ref`] so the last release can close the reader. This count is
+  /// separate from the number of `Arc` handles. A call to [`Self::close`]
+  /// releases the initial reference at most once.
   fn inc_ref(&self) -> Result<()> {
     if !self.try_inc_ref() {
       self.ensure_open()?;
@@ -119,13 +90,12 @@ pub trait IndexReader: Display {
     Ok(())
   }
 
-  /// Expert: decreases the ref count of this [`IndexReader`] instance.
-  ///
-  /// If the ref count drops to `0`, then this reader is closed. If an error is
-  /// hit, the ref count is unchanged.
+  /// Releases one reader reference. The last release marks the reader closed,
+  /// then attempts resource cleanup, listener notification and propagation to
+  /// parents. A cleanup error does not restore the reference count.
   fn dec_ref(&self) -> Result<()> {
-    // only check ref_count here (don't call ensure_open()),
-    // so we can still close the reader if it was made invalid by a child.
+    // Check the count directly so a reader invalidated by a child can still
+    // release its own resources.
     let base = self.index_base();
     let count = base.state.ref_count.load(Ordering::SeqCst);
     if count <= 0 {
@@ -152,8 +122,8 @@ pub trait IndexReader: Display {
     Ok(())
   }
 
-  /// Returns an error if this [`IndexReader`] or any of its child readers is
-  /// closed; otherwise returns `Ok(())`.
+  /// Returns an already-closed error if the reference count is no longer positive
+  /// or a registered child has invalidated this reader.
   fn ensure_open(&self) -> Result<()> {
     let base = self.index_base();
     if base.state.ref_count.load(Ordering::SeqCst) <= 0 {
@@ -162,8 +132,8 @@ pub trait IndexReader: Display {
       ));
     }
 
-    // The "happens-before" rule on reading ref_count after a fake write
-    // ensures visibility of closed_by_child state.
+    // The preceding sequentially consistent count load pairs with the zero-delta
+    // update that publishes a child closure before we read this flag.
     if base.state.closed_by_child.load(Ordering::Relaxed) {
       return Err(LuceneError::already_closed(
         "this IndexReader cannot be used anymore as one of its child readers was closed"
@@ -177,8 +147,8 @@ pub trait IndexReader: Display {
   type StoredFields: StoredFields;
   /// Returns a [`StoredFields`] reader for the stored fields of this index.
   ///
-  /// This call never returns `None`, even if no stored fields were indexed. The
-  /// returned instance should only be used by a single thread.
+  /// The reader is available even if no stored fields were indexed.
+  /// Use each returned reader from a single thread.
   fn stored_fields(&self) -> Result<Self::StoredFields>;
 
   /// Returns `true` if any documents have been deleted.
@@ -189,9 +159,9 @@ pub trait IndexReader: Display {
     Ok(self.num_deleted_docs()? > 0)
   }
 
-  /// Closes files associated with this index.
-  ///
-  /// No other methods should be called after this has been called.
+  /// Releases the initial reader reference once, serializing concurrent close
+  /// calls. Other acquired references defer final cleanup until their matching
+  /// [`Self::dec_ref`] calls. Stop using the reference released by this call.
   fn close(&self) -> Result<()> {
     let base = self.index_base();
     let _close_guard = base.state.close_lock.lock();
@@ -202,7 +172,8 @@ pub trait IndexReader: Display {
     Ok(())
   }
 
-  /// Implements close.
+  /// Releases reader-specific resources on the final reference. The default
+  /// implementation has no resources to release.
   fn do_close(&self) -> Result<()> {
     Ok(())
   }
@@ -212,16 +183,12 @@ pub trait IndexReader: Display {
   where
     Self: Sized;
 
-  /// Expert: returns the root [`IndexReaderContext`] for this [`IndexReader`]'s
-  /// sub-reader tree.
-  ///
-  /// If this reader is composed of sub-readers, this method returns a
-  /// [`CompositeReaderContext`] holding a view of the reader tree's atomic leaf
-  /// contexts. All contexts referenced from this reader's top-level context are
-  /// private to this reader and are not shared with another context tree. For
-  /// example, [`IndexSearcher`](crate::core::search::index_searcher::IndexSearcher) uses this API to drive searching one atomic leaf
-  /// reader at a time. If this reader is not composed of child readers, this
-  /// method returns a [`LeafReaderContext`].
+  /// Builds the root context for this reader handle after checking that it is open.
+  /// A leaf creates its own [`LeafReaderContext`]. A composite reader creates a
+  /// [`CompositeReaderContext`] with a flat list of leaf contexts, each carrying
+  /// its document base and ordinal. [`IndexSearcher`](crate::core::search::index_searcher::IndexSearcher)
+  /// uses these contexts to search one leaf at a time. Context identities belong
+  /// to this tree even when readers share underlying resources.
   fn get_context(self) -> Result<IndexReaderContextType<Self>>
   where
     Self: Sized,
@@ -230,19 +197,18 @@ pub trait IndexReader: Display {
     Self::ContextKind::create(self)
   }
 
-  /// Expert: called by readers that wrap other readers to register the parent
-  /// at the child on construction of the parent.
-  ///
-  /// When this reader is closed, it marks all registered parents as closed,
-  /// too. Parent reader states are held weakly so that they can be dropped once
-  /// they are no longer in use.
+  /// Registers a wrapping parent with this child. On final release the child
+  /// invalidates its registered parents and their ancestors, leaving each parent
+  /// responsible for releasing its own references. Weak links avoid keeping
+  /// unused parent states alive.
   fn register_parent_reader(&self, reader: &IndexReaderBase) -> Result<()> {
     self.ensure_open()?;
     self.index_base().register_parent_reader(reader);
     Ok(())
   }
 
-  /// Internal hook for the test framework to notify listeners when the reader closes.
+  /// Notifies registered listeners on the final release. Readers with no
+  /// listeners can use the default no-op.
   fn notify_reader_closed_listeners(&self) -> Result<()> {
     Ok(())
   }
@@ -255,64 +221,40 @@ pub trait IndexReader: Display {
   /// Cache helper type returned by [`Self::get_reader_cache_helper`].
   type ReaderCacheHelper: CacheHelper;
 
-  /// Optional method: returns a [`CacheHelper`] that can be used to cache based
-  /// on the content of this reader.
-  ///
-  /// Two readers that have different data or different sets of deleted
-  /// documents will be considered different.
-  ///
-  /// A return value of `None` indicates that this reader is not suited for caching, which
-  /// is typically the case for short-lived wrappers that alter the content of the wrapped reader.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Returns a cache helper for this view of the index. Readers exposing different
+  /// data or different sets of deleted documents must use different keys.
+  /// Short-lived wrappers that change the view can return `Ok(None)` to opt out.
+  /// This API is experimental.
   fn get_reader_cache_helper(&self) -> Result<Option<Self::ReaderCacheHelper>>;
 
-  /// Returns the number of documents containing the `term`.
-  /// This method returns `0` if the term or field does not exist.
-  /// This method does not take into account deleted documents that
-  /// have not yet been merged away.
-  ///
-  /// See [`TermsEnum::doc_freq`](crate::core::index::terms_enum::TermsEnum::doc_freq).
+  /// Returns the number of documents containing `term`, or zero for a missing
+  /// term or field. Postings can still include deleted documents until a merge
+  /// removes them. See [`TermsEnum::doc_freq`](crate::core::index::terms_enum::TermsEnum::doc_freq).
   fn doc_freq(&self, term: &Term) -> Result<i32>;
 
-  /// Returns the total number of occurrences of `term` across all documents
-  /// (the sum of the `freq()` for each doc that has this term).
-  /// Note that, like other term measures, this measure does not take
-  /// deleted documents into account.
+  /// Sums the indexed frequency of `term` over all matching documents. Postings
+  /// for deleted documents can still contribute until merged away.
   fn total_term_freq(&self, term: &Term) -> Result<i64>;
-  /// Returns the sum of [`TermsEnum::doc_freq`](crate::core::index::terms_enum::TermsEnum::doc_freq) for all terms in this field.
-  /// Note that, just like other term measures, this measure does not take
-  /// deleted documents into account.
-  ///
+  /// Sums [`TermsEnum::doc_freq`](crate::core::index::terms_enum::TermsEnum::doc_freq)
+  /// across all terms in the field. Deleted documents can still contribute.
   /// See [`Terms::get_sum_doc_freq`](crate::core::index::terms::Terms::get_sum_doc_freq).
   fn get_sum_doc_freq(&self, field: &str) -> Result<i64>;
-  /// Returns the number of documents that have at least one term for this field.
-  /// Note that, just like other term measures, this measure does not take
-  /// deleted documents into account.
-  ///
-  /// See [`Terms::get_doc_count`](crate::core::index::terms::Terms::get_doc_count).
+  /// Counts documents containing at least one term for this field. Deleted
+  /// documents can still contribute. See
+  /// [`Terms::get_doc_count`](crate::core::index::terms::Terms::get_doc_count).
   fn get_doc_count(&self, field: &str) -> Result<i32>;
 
-  /// Returns the sum of [`TermsEnum::total_term_freq`](crate::core::index::terms_enum::TermsEnum::total_term_freq) for all terms in this field.
-  /// Note that, just like other term measures, this measure does not take
-  /// deleted documents into account.
-  ///
+  /// Sums [`TermsEnum::total_term_freq`](crate::core::index::terms_enum::TermsEnum::total_term_freq)
+  /// across all terms in the field. Deleted documents can still contribute.
   /// See [`Terms::get_sum_total_term_freq`](crate::core::index::terms::Terms::get_sum_total_term_freq).
   fn get_sum_total_term_freq(&self, field: &str) -> Result<i64>;
 
   fn index_base(&self) -> &IndexReaderBase;
 
-  /// Expert: increments the ref count only if this [`IndexReader`] has not been
-  /// closed yet.
-  ///
-  /// Returns `true` if the ref count was successfully incremented, otherwise
-  /// `false`. If this method returns `false`, the reader is either already
-  /// closed or is currently being closed, and should not be used by an
-  /// application.
-  ///
-  /// Ref counts are used to determine when a reader can be closed safely. Be
-  /// sure to always call a corresponding [`Self::dec_ref`] when this method
-  /// returns `true`.
+  /// Atomically increments a positive reference count. Pair every `true` result
+  /// with [`Self::dec_ref`]. A `false` result means no reference was acquired and
+  /// the reader must no longer be used. This operation checks only the count.
+  /// [`Self::ensure_open`] also checks for invalidation by a child.
   fn try_inc_ref(&self) -> bool {
     let base = self.index_base();
     base
@@ -328,7 +270,7 @@ pub trait IndexReader: Display {
       .is_ok()
   }
 
-  /// Expert: returns the current ref count for this reader.
+  /// Returns the current explicit reader reference count.
   fn get_ref_count(&self) -> i32 {
     // Skip the open check so callers can observe the count reaching zero.
     let base = self.index_base();
@@ -381,10 +323,10 @@ impl IndexReaderBase {
     parent_readers.retain(|parent| parent.strong_count() > 0);
     for parent in parent_readers.iter().filter_map(Weak::upgrade) {
       parent.closed_by_child.store(true, Ordering::Relaxed);
-      // Cross the memory barrier with a fake write, matching
-      // A zero delta performs an atomic read without changing the count.
+      // Publish the relaxed flag store through a sequentially consistent
+      // read-modify-write without changing the reference count.
       parent.ref_count.fetch_add(0, Ordering::SeqCst);
-      // Propagate closure through the parent chain.
+      // Invalidate ancestors without decrementing their reference counts.
       Self { state: parent }.report_close_to_parent_readers();
     }
   }
@@ -397,10 +339,8 @@ impl IndexReaderBase {
 ///
 /// Experimental: this API follows the original Lucene experimental status.
 pub trait CacheHelper {
-  /// Gets a key that the resource can be cached on.
-  ///
-  /// The returned key can be compared by identity: equality is implemented as
-  /// identity equality and hashing is implemented from the identity hash.
+  /// Returns the cache identity of this resource. Cloned keys compare equal
+  /// and hash alike, independently of the address of the reader or helper.
   fn get_key(&self) -> CacheKey;
 
   /// Adds a [`ClosedListener`] that will be called when the resource guarded by
@@ -757,8 +697,9 @@ impl Identity {
 
     const IDS_PER_RESERVATION: u64 = 1024;
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    // Each thread owns its reserved interval. Publishing or cloning an
-    // identity never accesses the allocator for that interval.
+    // Each thread reserves a disjoint range of 1,024 values. If thread-local
+    // storage is unavailable, reserve one value directly. Cloning an existing
+    // identity never allocates a new value.
     std::thread_local! {
       static REMAINING: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
     }

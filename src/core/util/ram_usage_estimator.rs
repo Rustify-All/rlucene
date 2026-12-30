@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Estimates memory use in bytes. Primitive sizes follow the target
+//! architecture. Buffer estimates account for retained capacity. See
+//! each helper for whether it includes the container or its contents.
 use std::collections::{HashMap, VecDeque};
 use std::mem;
 
@@ -47,13 +50,13 @@ pub enum PrimitiveType {
   Long,
 }
 
-/// One kilobyte bytes.
+/// Number of bytes in one kibibyte.
 pub const ONE_KB: i64 = 1024;
 
-/// One megabyte bytes.
+/// Number of bytes in one mebibyte.
 pub const ONE_MB: i64 = ONE_KB * ONE_KB;
 
-/// One gigabyte bytes.
+/// Number of bytes in one gibibyte.
 pub const ONE_GB: i64 = ONE_KB * ONE_MB;
 
 /// Sizes of primitive types.

@@ -22,21 +22,17 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 // Check for timeouts between chunks to avoid a check on every scored document.
 pub(crate) const INTERVAL: i32 = 100;
-/// The [`TimeLimitingBulkScorer`] is used to timeout search requests that take longer than the
-/// maximum allowed search time limit. After this time is exceeded, the search thread is stopped by
-/// return a [`TimeLimitingBulkError`](crate::core::util::error::TimeExceededError).
+/// Checks the timeout before delegating each range of document IDs. A request
+/// to exit returns a [`TimeExceededError`](crate::core::util::error::TimeExceededError)
+/// from scoring. A range already in progress runs until the delegate returns.
 pub struct TimeLimitingBulkScorer<'a, BS, QT> {
   in_: BS,
   query_timeout: &'a QT,
 }
 impl<'a, BS, QT> TimeLimitingBulkScorer<'a, BS, QT> {
-  /// Create a [`TimeLimitingBulkScorer`] wrapper over another [`BulkScorer`] with a specified timeout.
-  ///
-  /// # Arguments
-  ///
-  /// * `bulk_scorer` — the wrapped [`BulkScorer`]
-  /// * `query_timeout` — max time allowed for collecting hits after which
-  ///   [`TimeExceededError`](crate::core::util::error::TimeExceededError) is returned
+  /// Wraps the bulk scorer `in_` and checks `query_timeout` before each scoring
+  /// interval. If the timeout requests an exit, scoring returns a
+  /// [`TimeExceededError`](crate::core::util::error::TimeExceededError).
   pub fn new(in_: BS, query_timeout: &'a QT) -> Self {
     Self { in_, query_timeout }
   }
@@ -56,8 +52,9 @@ where
     let mut interval = INTERVAL;
     while min < max {
       let new_max = ((min as i64 + interval as i64).min(max as i64)) as i32;
-      let new_interval = interval + (interval >> 1); // increase the interval by 50% on each iteration
-      // Keep the previous interval if the sum wraps to a smaller value.
+      let new_interval = interval + (interval >> 1); // Grow the next interval by half, rounded down.
+      // If unchecked arithmetic wraps, retain the previous interval.
+      // With overflow checks enabled the addition itself can panic.
       if interval < new_interval {
         interval = new_interval;
       }

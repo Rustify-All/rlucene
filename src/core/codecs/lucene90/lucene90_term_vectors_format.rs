@@ -28,82 +28,53 @@ use crate::core::util::error::lucene_error::Result;
 use std::fmt::Display;
 use std::sync::Arc;
 
-/// Lucene 9.0 TermVectorsFormat.
+/// Lucene 9.0 term vectors format.
 ///
-/// Very similarly to Lucene90StoredFieldsFormat, this format is based on compressed
-/// chunks of data with document-level granularity so that a document can never span across
-/// distinct chunks. Moreover, data is made as compact as possible:
-/// - Textual data is compressed using the very light [LZ4](http://code.google.com/p/lz4/) algorithm
-/// - Binary data is written using fixed-size blocks of [`PackedInts`](crate::core::util::packed::PackedInts)
+/// Term vectors for a document stay together in one chunk. The writer flushes
+/// after a document when it has buffered at least 4 KiB of term suffixes and
+/// payloads or reached 128 documents. A forced flush may happen sooner.
+/// Numeric streams use [packed integers](crate::core::util::packed::PackedInts)
+/// and [block packing](crate::core::util::packed::block_packed_writer::BlockPackedWriter).
+/// Term suffixes and payload bytes are compressed together with LZ4.
 ///
-/// Term vectors are stored using two files:
-/// - A data file where terms, frequencies, positions, offsets and payloads are stored
-/// - An index file, loaded into memory, used to locate specific documents in the data file
+/// # Files
 ///
-/// Looking up term vectors for any document requires at most one disk seek.
+/// Each file has an [index header](crate::core::codecs::codec_util::CodecUtil::write_index_header)
+/// and a [footer](crate::core::codecs::codec_util::CodecUtil::write_footer).
 ///
-/// **File formats**
+/// - `.tvm` stores the packed-integer version and chunk size as variable-length
+///   integers, then the chunk index metadata. Three variable-length longs
+///   count all chunks, forced chunks and documents in forced chunks.
+/// - `.tvx` holds the [chunk index](crate::core::codecs::lucene90::fields_index_writer::FieldsIndexWriter).
+///   The reader uses the first document IDs to look up the start of the
+///   corresponding chunk in `.tvd`.
+/// - `.tvd` holds the chunks in document order.
 ///
-/// 1. **Vector metadata file** (`.tvm`):
-///    - VectorMeta (.tvm) → Header, PackedIntsVersion, ChunkSize, ChunkIndexMetadata, ChunkCount, DirtyChunkCount, DirtyDocsCount, Footer
-///    -  Header → [IndexHeader](crate::core::codecs::codec_util::CodecUtil::write_index_header)
-///    -  PackedIntsVersion, ChunkSize → [`VInt`](crate::core::store::data_output::DataOutput::write_vint)
-///    -  ChunkCount, DirtyChunkCount, DirtyDocsCount → [`Vlong`](crate::core::store::data_output::DataOutput::write_vlong)
-///    -  ChunkIndexMetadata → [`FieldsIndexWriter`](crate::core::codecs::lucene90::fields_index_writer::FieldsIndexWriter)
-///    -  Footer → [`CodecFooter`](crate::core::codecs::codec_util::CodecUtil::write_footer)
-///    - **Notes:**
-///      -  PackedIntsVersion is [`PackedInts::VERSION_CURRENT`](crate::core::util::packed::PackedInts::VERSION_CURRENT)
-///      - ChunkSize is the number of bytes of terms to accumulate before flushing
-///      - ChunkCount is not known in advance and is the number of chunks necessary for the segment
-///      - DirtyChunkCount is the number of prematurely flushed chunks in the `.tvd` file
+/// # Chunk layout in `.tvd`
 ///
-/// 2. **Vector data file** (`.tvd`):
-///    - Stores terms, frequencies, positions, offsets and payloads for every document
-///    - Accumulates data in memory until the buffer grows beyond 4 KB, then flushes using LZ4 for terms/payloads and [`BlockPackedWriter`](crate::core::util::packed::block_packed_writer::BlockPackedWriter) for positions
-///    - **Detailed format**:
-///      - VectorData (.tvd) → Header, Chunk^ChunkCount, Footer
-///      - Header → [IndexHeader](crate::core::codecs::codec_util::CodecUtil::write_index_header)
-///      - Chunk → DocBase, ChunkDocs, NumFields, FieldNums, FieldNumOffs, Flags, NumTerms, TermLengths, TermFreqs, Positions, StartOffsets, Lengths, PayloadLengths, TermAndPayloads
-///      - NumFields → DocNumFields^ChunkDocs
-///      - FieldNums → FieldNumDelta^TotalDistinctFields
-///      - Flags → Bit FieldFlags
-///      - FieldFlags → either Flag^TotalDistinctFields or Flag^TotalFields
-///      - NumTerms → FieldNumTerms^TotalFields
-///      - TermLengths → PrefixLength^TotalTerms, SuffixLength^TotalTerms
-///      - TermFreqs → TermFreqMinus1^TotalTerms
-///      - Positions → PositionDelta^TotalPositions
-///      - StartOffsets → (AvgCharsPerTerm^TotalDistinctFields), StartOffsetDelta^TotalOffsets
-///      - Lengths → LengthMinusTermLength^TotalOffsets
-///      - PayloadLengths → PayloadLength^TotalPayloads
-///      - TermAndPayloads → LZ4-compressed representation of FieldTermsAndPayloads^TotalFields
-///      - FieldTermsAndPayloads → Terms (Payloads)
-///      - DocBase, ChunkDocs, DocNumFields → [`VInt`](crate::core::store::data_output::DataOutput::write_vint)
-///      - AvgCharsPerTerm → [`Int`](crate::core::store::data_output::DataOutput::write_int)
-///      - DocNumFields (≥1), FieldNumOffs → PackedInts array
-///      - FieldNumTerms, PrefixLength, SuffixLength, TermFreqMinus1, PositionDelta, StartOffsetDelta, LengthMinusTermLength, PayloadLength
-///      - Footer → [`CodecFooter`](crate::core::codecs::codec_util::CodecUtil::write_footer)
-///    - **Notes:**
-///      - DocBase is the ID of the first doc in the chunk
-///      - ChunkDocs is the number of documents in the chunk
-///      - DocNumFields is the number of fields per document
-///      - FieldNums is a delta-encoded list of sorted unique field numbers in the chunk
-///      - FieldNumOffs is the array of offsets into FieldNums
-///      - FieldNumTerms is the number of terms per field
-///      - PrefixLength is 0 for the first term of a field, otherwise the shared prefix length with the previous term
-///      - SuffixLength = term length – PrefixLength
-///      - TermFreqMinus1 = frequency – 1
-///      - PositionDelta = absolute for first position, delta thereafter
-///      - StartOffsetDelta = startOffset – previousStartOffset – AvgCharsPerTerm × PositionDelta
-///      - LengthMinusTermLength = endOffset – startOffset – termLength
-///      - AvgCharsPerTerm is encoded as a 4-byte float (only if positions & offsets are enabled)
-///      - PayloadLength encodes payload length
-///      - TotalPayloads is sum of payload counts across fields
-///
-/// 3. **Vector index file** (`.tvx`):
-///    -  VectorIndex (.tvx) → Header, ChunkIndex, Footer
-///    -  Header → [IndexHeader](crate::core::codecs::codec_util::CodecUtil::write_index_header)
-///    -  ChunkIndex → [`FieldsIndexWriter`](crate::core::codecs::lucene90::fields_index_writer::FieldsIndexWriter)
-///    -  Footer → [`CodecFooter`](crate::core::codecs::codec_util::CodecUtil::write_footer)
+/// 1. The first document ID and `(document_count << 1) | dirty` are written
+///    as variable-length integers. The low bit marks a forced flush.
+/// 2. Field counts are stored as a single variable-length integer for one
+///    document or as a packed sequence for multiple documents. If no document
+///    has vector fields, the chunk ends here.
+/// 3. The writer packs the sorted distinct field numbers themselves, followed
+///    by each field occurrence's index in that list. Flags indicate positions,
+///    offsets and payloads. They are stored once per distinct field if stable
+///    across documents, otherwise once per occurrence.
+/// 4. Packed term counts are followed by shared prefix lengths, suffix
+///    lengths and frequencies minus one. The first term of a field has no
+///    shared prefix. Each subsequent prefix refers to the preceding term.
+/// 5. Positions are delta-encoded within each term, starting from zero.
+/// 6. If any field stores offsets, one 32-bit floating-point predictor is
+///    written per distinct field. It estimates the change in start offset
+///    per position from occurrences with both positions and offsets. Missing
+///    or zero totals give a predictor of zero. Start offsets are encoded as
+///    the change from the preceding start minus the predicted change, with
+///    the prediction truncated to an integer. The first occurrence starts
+///    from position and offset zero. Without positions the prediction is zero.
+///    The next stream stores `end_offset - start_offset - prefix_length - suffix_length`.
+/// 7. Payload lengths precede the compressed bytes. Each document contributes
+///    its term suffixes followed by its payload bytes.
 #[derive(Clone)]
 pub struct Lucene90TermVectorsFormat {
   base: Lucene90CompressingTermVectorsFormat,

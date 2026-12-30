@@ -59,8 +59,8 @@ impl ByteBuffersDataOutput {
   pub const LIMIT_MIN_BITS_PER_BLOCK: i32 = 1;
   /// Largest `max_bits_per_block` allowed
   pub const LIMIT_MAX_BITS_PER_BLOCK: i32 = 31;
-  /// Maximum number of blocks at the current `block_bits` block size before we
-  /// increase the block size (and thus decrease the number of blocks).
+  /// On a request for another block, grow the block size if the number already
+  /// allocated exceeds this threshold and the size is still below its limit.
   pub const MAX_BLOCKS_BEFORE_BLOCK_EXPANSION: usize = 100;
   /// Default maximum block size exponent, giving 64 MiB.
   pub const DEFAULT_MAX_BITS_PER_BLOCK: i32 = 26;
@@ -83,8 +83,9 @@ impl ByteBuffersDataOutput {
       true,
     )
   }
-  /// Creates an output with block capacities ranging from `2^min_bits_per_block`
-  /// to `2^max_bits_per_block` bytes. Set `reuse` to keep blocks on reset.
+  /// Uses block sizes from `2^min_bits_per_block` to `2^max_bits_per_block`
+  /// bytes. The exponents must satisfy `1 <= min <= max <= 31`. Set `reuse` to
+  /// retain allocations on reset.
   pub fn with_reuse(min_bits_per_block: i32, max_bits_per_block: i32, reuse: bool) -> Result<Self> {
     if min_bits_per_block < Self::LIMIT_MIN_BITS_PER_BLOCK {
       return Err(LuceneError::illegal_argument(format!(
@@ -123,14 +124,9 @@ impl ByteBuffersDataOutput {
       observed_size: None,
     }
   }
-  /// Creates a new output, suitable for writing a file of approximately
-  /// `expected_size` bytes.
-  ///
-  /// Memory allocation will be optimized based on the `expected_size` hint to
-  /// reduce overhead for larger files.
-  ///
-  /// # Arguments
-  /// * `expected_size` - Estimated size of the output file.
+  /// Uses `expected_size` to choose the initial block size. Divide the estimate
+  /// by the expansion threshold, round up to a power of two and clamp to the
+  /// default size range. Blocks are allocated on demand.
   pub fn with_size(expected_size: i64) -> Result<Self> {
     let block_bits = compute_block_size_bits_for(expected_size);
     Self::with_reuse(block_bits, Self::DEFAULT_MAX_BITS_PER_BLOCK, false)
@@ -168,9 +164,9 @@ impl ByteBuffersDataOutput {
     self.rewrite_blocks(target_block_bits)?;
     Ok(())
   }
-  /// Rewrites the data using larger blocks. Consume old blocks from the front
-  /// so their storage can be released or reused as copying proceeds. When
-  /// possible, grow an old block in place and append the following blocks.
+  /// Repacks full blocks into larger blocks. This reads the entire storage of
+  /// each source block, so call it only when all allocated blocks are full.
+  /// Consume blocks from the front and reuse their allocations where possible.
   pub fn rewrite_blocks(&mut self, target_block_bits: i32) -> Result<()> {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
     debug_assert!(target_block_bits > self.block_bits);
@@ -183,8 +179,8 @@ impl ByteBuffersDataOutput {
       old_block.set_position(0);
       if new_block.remain()? == 0 && old_block.get_ref().len() <= block_size {
         self.blocks.push_back(new_block);
-        // This block has a unique owner. Grow it into the next destination
-        // instead of copying its existing bytes into a newly allocated block.
+        // Reuse the owned vector as the next destination. Reserving space
+        // for the following blocks can still reallocate the vector.
         let old_length = old_block.get_ref().len();
         let mut bytes = old_block.into_inner();
         bytes.reserve_exact(block_size - old_length);
@@ -292,11 +288,10 @@ impl ByteBuffersDataOutput {
   fn block_size(&self) -> usize {
     1 << self.block_bits
   }
-  /// Resets the written length to zero. When reuse is enabled, rewind the
-  /// allocated blocks for later writes. Otherwise release them.
-  ///
-  /// A reset can overwrite data on later writes. Use an owned copy if a reader
-  /// needs the old contents after the output is reused.
+  /// Resets the written length to zero. With reuse enabled, rewind the blocks
+  /// through the current write block. Otherwise release all blocks. The block
+  /// size does not change. Keep an owned copy if the previous contents must
+  /// remain accessible after reset.
   #[inline]
   pub fn reset(&mut self) {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
@@ -333,8 +328,10 @@ impl ByteBuffersDataOutput {
     }
     (self.size(), data)
   }
-  /// Transfers ownership of the blocks and returns the written length alongside them.
-  /// Set `init_blocks` to preallocate replacement blocks so the output can be reused.
+  /// Transfers all allocated blocks with their cursors rewound. Only the first
+  /// returned `size` bytes belong to the output. With `init_blocks`, replace each
+  /// allocation with a zeroed block. This leaves the current block index
+  /// unchanged, so reset before reusing the output.
   pub fn to_buffer_list_owner(&mut self, init_blocks: bool) -> (usize, Vec<Cursor<Vec<u8>>>) {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
     let size = self.size();
@@ -404,13 +401,15 @@ impl ByteBuffersDataOutput {
     self.get_array_copy()
   }
 
-  /// Takes the sole block when possible or copies the written bytes from multiple
-  /// blocks. Use [`Self::get_array_copy`] to leave the output intact.
+  /// With a single block, replace the storage with a zeroed block and return
+  /// the written prefix of the old vector. The write position is unchanged.
+  /// With multiple blocks, copy the written bytes. Use [`Self::get_array_copy`]
+  /// to preserve the contents in either case.
   pub fn try_get_array_ownership(&mut self) -> Vec<u8> {
     self.cached_ram_bytes.store(-1, Ordering::Relaxed);
     match self.blocks.len() {
       0 => Vec::new(),
-      // If the number of blocks is 1, take ownership to avoid copying.
+      // Take the vector and keep only its written prefix.
       1 => {
         let cursor = expect_invariant!(
           self.blocks.front_mut(),
@@ -433,21 +432,17 @@ impl ByteBuffersDataOutput {
     }
   }
 
-  /// Returns a [`ByteBuffersDataInput`] backed by references to internal
-  /// buffers.
-  ///
-  /// This method borrows the internal buffer data as `&[u8]`,
-  /// and constructs a read-only view over the current written content.
-  ///
-  /// The returned input is only valid as long as `self` is not mutated.
+  /// Borrows the output’s bytes as a read-only [`ByteBuffersDataInput`]. Its
+  /// logical length excludes unused space and blocks retained after a reset.
+  /// The borrow prevents mutation of the output while the view is in use.
   pub fn get_data_input_ref(&self) -> Result<ByteBuffersDataInput<&[u8]>> {
     let (length, data) = self.to_buffer_list_ref();
     ByteBuffersDataInput::new(data, length)
   }
 
-  /// Transfers the written blocks into an owned [`ByteBuffersDataInput`] that
-  /// can outlive this output. Set `init_blocks` to allocate replacement blocks
-  /// for reuse.
+  /// Moves the blocks into a [`ByteBuffersDataInput`] that can outlive this
+  /// output. As in [`Self::to_buffer_list_owner`], `init_blocks` replaces the
+  /// allocations. Reset before writing a new file.
   pub fn get_data_input_owner(&mut self, init_blocks: bool) -> Result<ByteBuffersDataInputOwned> {
     let (length, data) = self.to_buffer_list_owner(init_blocks);
     ByteBuffersDataInput::new(data, length)
@@ -505,8 +500,8 @@ impl ByteBuffersDataOutput {
   }
 }
 
-// Specialized writes use the current block when the value fits and fall back
-// to the general path when a value spans a block boundary.
+// Single-byte writes and contiguous integer chunks can write into the
+// current block. Range writes split encoded bytes across blocks as needed.
 impl DataOutput for ByteBuffersDataOutput {
   #[inline]
   fn write_byte(&mut self, b: u8) -> Result<()> {

@@ -56,8 +56,10 @@ use std::sync::LazyLock;
 /// Store factors positively correlated with the score. For an inverse factor
 /// such as URL length, store its reciprocal.
 ///
-/// Only the top 9 significant bits are retained, giving a relative precision
-/// of 2^-8 (0.00390625).
+/// The term frequency retains the exponent and the top eight fraction
+/// bits of a positive normal `f32`. Including the implicit leading bit,
+/// this gives nine significant bits and a relative error below 2^-8
+/// (0.00390625) for a single occurrence.
 ///
 /// A feature value `S > 0` with weight `w > 0` can contribute to the score in four ways.
 ///
@@ -148,7 +150,8 @@ impl FeatureField {
     Ok(field)
   }
 
-  /// Updates the feature value of this field.
+  /// Updates the value used to compute the next token's frequency. Rejects
+  /// nonpositive, subnormal and nonfinite inputs before changing the field.
   pub fn set_feature_value(&mut self, feature_value: f32) -> Result<()> {
     if !feature_value.is_finite() {
       return Err(LuceneError::illegal_argument(format!(
@@ -260,8 +263,8 @@ impl FieldBase for FeatureField {
 }
 
 impl FeatureField {
-  /// Returns the feature value, for example when deduplicating features
-  /// that share a name.
+  /// Returns the full input value before frequency encoding. This can be
+  /// used to deduplicate features with the same name before indexing.
   pub fn get_feature_value(&self) -> f32 {
     self.feature_value
   }
@@ -336,11 +339,11 @@ impl FeatureField {
 
   pub(crate) fn decode_feature_value(freq: f32) -> f32 {
     if freq > Self::MAX_FREQ as f32 {
-      // This never happens in practice, but SimScorer callers may pass f32::MAX
-      // to compute the maximum score, so we need to be consistent.
+      // A scorer can request an upper bound with f32::MAX. Clamp frequencies
+      // above the encodable range before shifting the bits back into place.
       return f32::MAX;
     }
-    let tf = freq as i32; // Encoded feature frequencies are integral and fit in i32.
+    let tf = freq as i32; // The average used for pivot estimation can have a fractional part. Truncate it.
     let feature_bits = (tf as u32) << 15;
     f32::from_bits(feature_bits)
   }
@@ -688,7 +691,7 @@ impl SimScorer for SigmoidScorer {
 
 impl FeatureField {
   // IDF grows logarithmically, and term frequency and length contributions usually saturate.
-  // Limit the weight so a static feature cannot overwhelm the query-dependent score.
+  // Cap the multiplier to limit the influence of a static feature on the score.
   const MAX_WEIGHT: f32 = i64::BITS as f32;
 
   /// Scores documents as `weight * S` for the value S of `feature_name` in `field_name`.
@@ -790,8 +793,8 @@ impl FeatureField {
 
   /// Scores documents as `weight * S^exp / (S^exp + pivot^exp)`.
   /// The weight must be in `(0, 64]`. The pivot and exponent must be positive and finite.
-  /// At the pivot the score is half the weight. Increasing the exponent slows growth
-  /// before the pivot and accelerates it afterwards.
+  /// At the pivot the score is half the weight. Increasing the exponent lowers
+  /// scores below the pivot and raises them above it.
   pub fn new_sigmoid_query(
     field_name: &str,
     feature_name: &str,
@@ -826,8 +829,13 @@ impl FeatureField {
     Ok(q)
   }
 
-  /// Average the encoded bits before decoding. The high bits contain the
-  /// exponent, so this approximates the geometric mean of the feature values.
+  /// Estimates a pivot for the saturation function from documents that have
+  /// this feature. The average encoded frequency is the total term frequency
+  /// divided by the document frequency. Decoding that average approximates
+  /// the geometric mean because the upper bits encode the exponent.
+  ///
+  /// An absent feature never contributes a score. Use `1.0` as a positive
+  /// pivot in that case to avoid dividing by zero.
   pub(crate) fn compute_pivot_feature_value<IRC: IndexReaderContext, SIM: Similarity>(
     searcher: &IndexSearcher<IRC, SIM>,
     feature_field: &str,
@@ -852,7 +860,9 @@ impl FeatureField {
     FeatureSortField::new(field.into(), feature_name.into())
   }
 
-  /// Creates a value source for reading a feature from this field.
+  /// Creates a value source for the named feature. It reads term frequencies
+  /// from postings and decodes them as feature values without using document
+  /// scores. In a leaf without this feature the source returns no values.
   pub fn new_double_values<F: Into<String>, N: AsRef<str>>(
     field: F,
     feature_name: N,

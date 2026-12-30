@@ -576,7 +576,7 @@ fn test_force_merge_deletes() -> Result<()> {
     // expunges deletes.
     writer.flush_with_apply_merge_deletes(false, true)?;
     // Now we have two segments, both having soft-deleted documents. We expect any merge policy to
-    // merge these segments into one segment when calling forceMergeDeletes.
+    // combine them into a single segment when forced to expunge deletions.
     writer.force_merge_deletes_with_wait(true)?;
     assert_eq!(1, writer.clone_segment_infos()?.size());
     assert_eq!(1, writer.get_doc_stats()?.num_docs);
@@ -722,11 +722,9 @@ fn test_soft_delete_while_merge_survives() -> Result<()> {
   IOUtils::use_or_suppress_result(body_result, close_result)
 }
 
-/*
- * This test is trying to hard-delete a particular document while the segment is merged which is
- * already soft-deleted. This requires special logic in `IndexWriter::carry_over_hard_deletes` since
- * doc maps are not created for this document.
- */
+// Hard-delete a previously soft-deleted document during a merge.
+// The merge may already have omitted it, leaving no output document
+// ID for `IndexWriter::carry_over_hard_deletes` to update.
 #[test]
 fn test_delete_doc_while_merge_that_is_soft_deleted() -> Result<()> {
   let mut random = random();

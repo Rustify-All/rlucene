@@ -92,7 +92,7 @@ pub fn read_object<R: Read + ?Sized>(input_stream: &mut R) -> Result<SpatialObje
 }
 
 /// Selects a decoder that takes both `planet_model` and `input_stream`.
-/// The caller has already read the class header.
+/// The caller has already decoded the type tag.
 pub fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
   planet_model: Arc<PlanetModel>,
   input_stream: &mut R,
@@ -129,7 +129,7 @@ pub fn read_object_of_class_with_planet_model<R: Read + ?Sized>(
 }
 
 /// Selects the decoder that needs only `input_stream`.
-/// The caller has already read the class header.
+/// The caller has already decoded the type tag.
 pub fn read_object_of_class<R: Read + ?Sized>(
   input_stream: &mut R,
   class: StandardObjects,
@@ -178,8 +178,8 @@ fn invoke_constructor<T, F: FnOnce() -> Result<T>>(
   )
 }
 
-/// Writes a class header. A standard class uses its one-byte code.
-/// Other classes use their fully qualified name.
+/// Writes the type tag used by the spatial3d stream format. A true flag precedes
+/// a one-byte registry code. A false flag precedes a fully qualified Java class name.
 pub fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass) -> Result<()> {
   match class {
     ObjectClass::Standard(index) => {
@@ -194,10 +194,10 @@ pub fn write_class<W: Write + ?Sized>(output_stream: &mut W, class: ObjectClass)
   }
 }
 
-/// Reads a class header without consuming the object's fields.
+/// Reads the type tag without consuming the serialized fields.
 ///
 /// A missing or unknown standard code has no registry entry and returns `None`.
-/// A class name must resolve to a registered class.
+/// A name must match a registered type, otherwise decoding fails with an invalid-data error.
 pub fn read_class<R: Read + ?Sized>(input_stream: &mut R) -> Result<Option<StandardObjects>> {
   if read_boolean(input_stream)? {
     let mut index = [0];

@@ -170,7 +170,10 @@ where
 
     Ok(&self.ids)
   }
-  /// Returns the value IDs ordered by their referenced bytes.
+  /// Compacts the IDs and sorts the first [`Self::size`] entries in place by
+  /// unsigned byte order. The unused half of the table provides scratch space.
+  /// After sorting, all slots beyond the active IDs contain `-1`. Sorting
+  /// destroys the lookup table. Call [`Self::clear`] before reusing the hash.
   pub fn sort(&mut self, byte_block_pool: &ByteBlockPool) -> Result<()> {
     let compact = self.compact()?;
     let mut length = compact.len();

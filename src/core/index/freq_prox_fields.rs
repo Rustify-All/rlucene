@@ -45,8 +45,8 @@ use crate::core::util::iterator::IteratorExt;
 use crate::core::util::{ByteBlockPool, ToInt};
 use std::borrow::Cow;
 
-/// Provides a limited [`Fields`] implementation (iterators only, no statistics) over the in-memory buffered
-/// fields/terms/postings, to flush postings through the PostingsFormat.
+/// Exposes buffered fields, sorted terms and postings to the postings format at flush.
+/// Term iteration and lookup are supported. Aggregate and per-term statistics are unavailable.
 pub(crate) struct FreqProxFields {
   fields: Vec<FreqProxTermsWriterPerField>,
   int_pool: IntBlockPool,
@@ -58,7 +58,7 @@ impl FreqProxFields {
     int_pool: IntBlockPool,
     byte_pool: ByteBlockPool,
   ) -> Self {
-    // NOTE: fields are already sorted by field name
+    // The caller has already sorted the fields by name.
     Self {
       fields: field_list,
       int_pool,
@@ -165,9 +165,7 @@ impl<'data> Terms for FreqProxTerms<'data> {
   }
 
   fn has_offsets(&self) -> bool {
-    // NOTE: the in-memory buffer may have indexed offsets
-    // because that's what FieldInfo said when we started,
-    // but during indexing this may have been downgraded:
+    // Report the offset setting captured when the per-field writer was created.
     self
       .terms
       .base
@@ -178,9 +176,7 @@ impl<'data> Terms for FreqProxTerms<'data> {
   }
 
   fn has_positions(&self) -> bool {
-    // NOTE: the in-memory buffer may have indexed positions
-    // because that's what FieldInfo said when we started,
-    // but during indexing this may have been downgraded:
+    // Positions are determined by the same captured index options as offsets.
     self
       .terms
       .base
@@ -318,8 +314,8 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
 
     let sorted_term_ids = self.terms.base.get_sorted_term_ids();
 
-    // Binary-search the sorted terms. Keeping the original term hash intact could allow a
-    // direct lookup instead.
+    // Binary-search the sorted term IDs, comparing the bytes in the pool.
+    // An intact term hash could accelerate exact lookups, but we also need the ceiling.
     let mut lo = 0;
     let mut hi = self.num_terms as i32 - 1;
     let mut last_position = None;
@@ -358,7 +354,7 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
       self.current_term_position = Some(position);
     }
 
-    // not found
+    // The insertion point identifies the next greater term or the end of the dictionary.
     self.ord = Some(lo_index);
     if lo_index >= self.num_terms {
       Ok(SeekStatus::End)
@@ -417,16 +413,13 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
   }
 
   fn doc_freq(&mut self) -> Result<i32> {
-    // We do not store this per-term, and we cannot
-    // implement this at merge time w/o an added pass
-    // through the postings:
+    // The buffer keeps the last document per term. Counting all matching documents
+    // would require an extra pass over the postings.
     Err(LuceneError::unsupported_operation(""))
   }
 
   fn total_term_freq(&mut self) -> Result<i64> {
-    // We do not store this per-term, and we cannot
-    // implement this at merge time w/o an added pass
-    // through the postings:
+    // Computing the total would require an extra pass over the postings.
     Err(LuceneError::unsupported_operation(""))
   }
 
@@ -450,13 +443,11 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
     };
     if feature_requested(flags, POSITIONS) {
       if !has_prox {
-        // Caller wants positions but we didn't index them;
-        // don't lie:
+        // A positions request cannot be satisfied by the docs-only iterator.
         return Err(LuceneError::illegal_argument("did not index positions"));
       }
       if !has_offsets && feature_requested(flags, OFFSETS) {
-        // Caller wants offsets but we didn't index them;
-        // don't lie:
+        // Positions alone cannot supply the requested offsets.
         return Err(LuceneError::illegal_argument("did not index offsets"));
       }
 
@@ -477,8 +468,7 @@ impl<'data> TermsEnum for FreqProxTermsEnum<'data> {
     }
 
     if !has_freq && feature_requested(flags, FREQS) {
-      // Caller wants freqs but we didn't index them;
-      // don't lie:
+      // Reject the request instead of synthesizing frequencies.
       return Err(LuceneError::illegal_argument("did not index freq"));
     };
     macro_rules! docs_postings {
@@ -641,8 +631,8 @@ impl<'data, const READ_TERM_FREQ: bool> DocIdSetIterator
 
 impl<'data, const READ_TERM_FREQ: bool> PostingsEnum for FreqProxDocsEnum<'data, READ_TERM_FREQ> {
   fn freq(&mut self) -> Result<i32> {
-    // Don't lie here ... don't want codecs writings lots
-    // of wasted 1s into the index:
+    // Reporting a synthetic frequency of one could cause the codec to write
+    // redundant frequencies for a docs-only field.
     if !READ_TERM_FREQ {
       return Err(LuceneError::illegal_state("freq was not indexed"));
     }
@@ -823,7 +813,7 @@ impl<'data> PostingsEnum for FreqProxPostingsEnum<'data> {
 
     if (code & 1) != 0 {
       self.has_payload = true;
-      // has a payload
+      // The low bit signals a length-prefixed payload following the position code.
       let payload_len = self.pos_reader.read_vint()? as usize;
       self.payload.set_length(payload_len);
       self.payload.grow_no_copy(payload_len)?;

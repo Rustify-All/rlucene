@@ -51,9 +51,9 @@ fn test_term_enum() -> Result<()> {
     let iwc = new_index_writer_config_with_analyzer(&mut random, mock)?;
     let writer = IndexWriter::new(dir.clone(), iwc)?;
 
-    // ADD 100 documents with term : aaa
-    // ADD 100 documents with terms: aaa bbb
-    // => term "aaa" docFreq = 200, term "bbb" docFreq = 100
+    // Add 100 documents containing only `aaa`.
+    // Add 100 documents containing both terms. Together with the first
+    // batch, this gives 200 documents for `aaa` and 100 for `bbb`.
     for _ in 0..100 {
       add_doc(&mut random, &writer, "aaa", &mut field_types)?;
       add_doc(&mut random, &writer, "aaa bbb", &mut field_types)?;

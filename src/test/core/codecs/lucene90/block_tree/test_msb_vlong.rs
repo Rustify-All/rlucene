@@ -19,7 +19,7 @@ use crate::core::codecs::block_tree::lucene90_block_tree_terms_writer::write_msb
 use crate::core::store::{ByteArrayDataInput, ByteArrayDataOutput};
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::util::lucene_test_case::{at_least, random};
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // The MSB-first VLong round trip is tested below.
 struct TestMSBVLong;
 
 #[test]

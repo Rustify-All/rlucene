@@ -116,9 +116,8 @@ impl LongBitSet {
     debug_assert!(bit_set.verify_ghost_bits_clear());
     bit_set
   }
-  /// Returns `true` if the bits past `num_bits` are clear. Some methods
-  /// rely on this invariant and are marked with
-  /// "Depends on the ghost bits being clear!".
+  /// Checks that all bits outside the logical length are zero. Whole-word
+  /// operations rely on this invariant to avoid masking the final word.
   fn verify_ghost_bits_clear(&self) -> bool {
     for &word in &self.bits[self.num_words..] {
       if word != 0 {
@@ -150,7 +149,7 @@ impl LongBitSet {
   ///
   /// This relies on ghost bits being clear.
   pub fn cardinality(&self) -> usize {
-    // Depends on the ghost bits being clear!
+    // Count only words belonging to this set, even if the backing buffer is larger.
     let words = &self.bits[..self.num_words];
     if words.len() >= 8 {
       words.iter().map(|v| v.count_ones() as usize).sum()
@@ -185,6 +184,7 @@ impl LongBitSet {
     (self.bits[i] & bitmask) != 0
   }
 
+  /// Sets the bit at `index`.
   pub fn set(&mut self, index: usize) {
     debug_assert!(
       index < self.num_bits,
@@ -211,6 +211,7 @@ impl LongBitSet {
     self.bits[word_num] |= bitmask;
     val
   }
+  /// Clears the bit at `index`.
   pub fn clear(&mut self, index: usize) {
     debug_assert!(
       index < self.num_bits,
@@ -238,10 +239,9 @@ impl LongBitSet {
     val
   }
 
-  /// Returns the index of the first set bit starting at the given `index`.
-  /// Returns -1 if no such bit is found.
+  /// Returns the index of the first set bit at or after `index`, or `None` if there is none.
   ///
-  /// Depends on ghost bits being clear!
+  /// Unused bits in the last word must be clear so they cannot appear in the result.
   pub fn next_set_bit(&self, index: usize) -> Option<usize> {
     debug_assert!(
       index < self.num_bits,
@@ -269,8 +269,7 @@ impl LongBitSet {
     }
     None
   }
-  /// Returns the index of the last set bit before or on the given `index`.
-  /// Returns -1 if there are no more set bits.
+  /// Returns the index of the last set bit at or before `index`, or `None` if there is none.
   pub fn prev_set_bit(&self, index: usize) -> Option<usize> {
     debug_assert!(
       index < self.num_bits,
@@ -330,9 +329,8 @@ impl LongBitSet {
     }
   }
 
-  /// Returns true if the sets have any elements in common.
-  ///
-  /// Depends on the ghost bits being clear!
+  /// Returns `true` if the sets have a bit in common. Scan only their
+  /// overlapping words. Unused bits in the shorter set must be clear.
   pub fn intersects(&self, other: &LongBitSet) -> bool {
     let pos = std::cmp::min(self.num_words, other.num_words);
     if pos == 0 {

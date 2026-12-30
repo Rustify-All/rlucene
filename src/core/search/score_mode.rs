@@ -14,26 +14,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/// Different modes of search.
+/// Specifies whether a search needs scores and whether it must visit every match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd)]
 pub enum ScoreMode {
-  /// Produced scorers will allow visiting all matches and get their score.
+  /// Visits every match and makes its score available.
   Complete,
 
-  /// Produced scorers will allow visiting all matches but scores won't be available.
+  /// Visits every match without requiring scores.
   CompleteNoScores,
 
-  /// Produced scorers will optionally allow skipping over non-competitive hits
-  /// using the [`Scorable::set_min_competitive_score`](crate::core::search::scorable::Scorable::set_min_competitive_score) API.
+  /// Requests scores and permits skipping noncompetitive hits using
+  /// [`Scorable::set_min_competitive_score`](crate::core::search::scorable::Scorable::set_min_competitive_score).
   TopScores,
 
-  /// ScoreMode for top field collectors that can provide their own iterators,
-  /// to optionally allow to skip for non-competitive docs.
+  /// Collects top field-sorted hits without scores. A collector can supply an
+  /// iterator to skip documents that cannot compete.
   TopDocs,
 
-  /// ScoreMode for top field collectors that can provide their own iterators,
-  /// to optionally allow to skip for non-competitive docs.
-  /// This mode is used when there is a secondary sort by `_score`.
+  /// Collects top field-sorted hits with scores, for example when score is a
+  /// secondary key. The collector can still supply a competitive iterator.
   TopDocsWithScores,
 }
 
@@ -49,8 +48,8 @@ impl ScoreMode {
     }
   }
 
-  /// Returns `true` if for this [`ScoreMode`] it is necessary to process all documents,
-  /// or `false` if it is enough to go through top documents only.
+  /// Returns `true` if every matching document must be visited. The top-hit modes
+  /// permit skipping noncompetitive matches.
   pub fn is_exhaustive(&self) -> bool {
     match self {
       ScoreMode::Complete => true,

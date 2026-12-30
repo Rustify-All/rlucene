@@ -27,7 +27,8 @@ pub struct TokenFilterBase<T> {
   pub input: T,
 }
 impl<T> TokenFilterBase<T> {
-  /// Constructs a stream that filters the given input.
+  /// Stores the input stream. The enclosing filter implements token
+  /// selection or transformation and shares the input's attributes.
   pub fn new(input: T) -> Self {
     TokenFilterBase { input }
   }

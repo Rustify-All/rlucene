@@ -78,8 +78,8 @@ impl Display for NIOFSDirectory {
 
 impl FSDirectoryBase for NIOFSDirectory {
   type Output = BufferedIndexInput<NIOFSIndexInput>;
-  /// Opens an input after the filesystem directory has checked that the file
-  /// is readable and its deletion is not pending.
+  /// Opens `name` under the supplied directory path. When called through
+  /// [`FSDirectory`], pending deletions have already been excluded.
   fn open_input(&self, name: &str, context: &IOContext, path: &Path) -> Result<Self::Output> {
     let file_path = path.join(name);
     let file = match File::open(&file_path) {
@@ -113,11 +113,13 @@ fn read_at(file: &File, buf: &mut [u8], pos: u64) -> std::io::Result<usize> {
   file.seek_read(buf, pos)
 }
 
-/// Reads at explicit offsets in a file shared with other clones and slices.
+/// Reads at explicit offsets in a file shared by clones and slices. Closing
+/// the original removes the shared handle. Subsequent backend reads through
+/// any view report that the file is closed.
 pub struct NIOFSIndexInput {
   /// The shared file we will read from.
   shared: Arc<NIOFSIndexInputShared>,
-  /// Whether this input is a clone or slice and hence does not own the file to close it.
+  /// Clones and slices share the handle but their close method leaves it open.
   is_clone: bool,
   /// First visible byte in the file. A slice may begin at a nonzero offset.
   off: usize,
@@ -245,10 +247,10 @@ impl BufferedIndexInputBase for NIOFSIndexInput {
     let mut pos = self.off + file_pointer;
     let mut read_length = len;
     while read_length > 0 {
-      // Determine the size of the current chunk to read
+      // Cap each positional read at CHUNK_SIZE, including retries after short reads.
       let to_read = CHUNK_SIZE.min(read_length);
 
-      // Prepare the buffer slice for writing
+      // Write into the destination at its current cursor position.
       let buffer_start = buffer.position() as usize;
       let buffer_end = buffer_start + to_read;
       let buffer_slice = &mut buffer.get_mut()[buffer_start..buffer_end];
@@ -263,14 +265,15 @@ impl BufferedIndexInputBase for NIOFSIndexInput {
         )));
       }
 
-      // Update the position and remaining length
+      // Advance by the actual number of bytes returned, which may be smaller
+      // than the requested chunk.
       pos += bytes_read;
       read_length -= bytes_read;
-      // Update the buffer cursor position for next read
+      // Preserve destination progress even if a later read fails.
       buffer.set_position(buffer.position() + bytes_read as u64);
     }
 
-    // Ensure the entire requested length was read
+    // A successful return requires the entire requested range.
     debug_assert_eq!(
       read_length, 0,
       "Unexpected remaining length after read: {read_length}"

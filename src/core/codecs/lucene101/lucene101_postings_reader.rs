@@ -140,11 +140,9 @@ where
         unwrap_caught_result!(result)?;
       },
     }
-    // NOTE: these data files are too costly to verify checksum against all
-    // the bytes on open, but for now we at least verify proper
-    // structure of the checksum footer: which looks
-    // for FOOTER_MAGIC + algorithmID. This is cheap and can detect some
-    // forms of corruption such as file truncation.
+    // The metadata checksum was checked above. For the larger data files,
+    // verify the expected lengths and footer structure on open to catch
+    // truncation. Leave full checksum validation to check_integrity.
     // Document postings are read forward. Use ReadAdvice::Normal to allow read-ahead.
     let mut doc_in_opt = None;
     let mut pos_in_opt: Option<I> = None;
@@ -456,15 +454,16 @@ pub struct BlockPostingsEnum<I> {
   level1_last_doc_id: i32,
   level1_doc_end_fp: i64,
   level1_doc_count_upto: i32,
-  /// number of docs in this posting list
+  /// Number of documents containing the term.
   doc_freq: i32,
-  /// Sum of `freq_buffer` in this postings list, or the document frequency if omitted.
+  /// Sum of all frequencies for this term, or the document frequency
+  /// when the field omits frequencies.
   total_term_freq: i64,
-  /// docid when there is a single pulsed posting, otherwise -1
+  /// Document ID stored in the dictionary for a singleton, or `-1`.
   singleton_doc_id: i32,
-  /// number of remaining docs in this postings list
+  /// Number of documents still to load or skip, excluding the current buffer.
   doc_count_left: i32,
-  /// last doc ID of the previous block
+  /// Base for the next gap, initially `-1` and then the previous block’s last ID.
   prev_doc_id: i32,
 
   doc_buffer_size: usize,
@@ -507,18 +506,18 @@ pub struct BlockPostingsEnum<I> {
   pub(crate) needs_impacts: bool,
   pub(crate) needs_docs_and_freqs_only: bool,
 
-  /// offset of the freq block
+  /// Start of a packed frequency block awaiting lazy decoding, if any.
   freq_fp: Option<usize>,
   /// current position
   position: i32,
-  /// value of `doc_buffer_upto` on the last doc ID when positions have been read
+  /// First document slot whose frequency has yet to be added to the pending count.
   pos_doc_buffer_upto: usize,
-  /// Number of pending positions. `next_position` must
-  /// skip these to "catch up":
+  /// Positions still to consume, including those for the current document
+  /// once its frequency has been added. Skip only the preceding documents.
   pos_pending_count: i32,
-  /// File pointer where the last (vInt encoded) pos delta
-  /// block is.  We need this to know whether to bulk
-  /// decode vs vInt decode the block:
+  /// Boundary between packed positions and the VInt tail. For fewer than
+  /// 128 occurrences this is the start of the term. For exactly one full
+  /// block it is `-1`. Larger lists use the offset from the term metadata.
   last_pos_block_fp: i64,
   /// level 0 skip data
   level0_pos_end_fp: i64,
@@ -732,8 +731,8 @@ where
       .map_err(|_| LuceneError::illegal_state("term_state should be IntBlockTermState"))?;
     self.doc_freq = term_state.base.doc_freq;
     self.singleton_doc_id = term_state.singleton_doc_id;
-    // Singleton IDs live in the term dictionary. Lazily open a postings input only for longer
-    // lists.
+    // Singleton IDs live in the dictionary. Clone the document input on
+    // the first longer list and reuse the cursor across subsequent terms.
     if self.doc_freq > 1 {
       let doc_in_util = match &mut self.doc_in_util {
         Some(doc_in_util) => doc_in_util,
@@ -875,8 +874,8 @@ where
         .as_deref_mut()
         .map(|buffer| &mut buffer[..])
         .unwrap_or_default();
-      // Decode the short final block as variable-length integers before reconstructing the
-      // document IDs.
+      // Decode groups of four and any remaining VInts, then add the gaps
+      // to the last document ID of the preceding block (initially -1).
       PostingsUtil::read_vint_block(
         doc_in,
         &mut self.doc_buffer,
@@ -1045,7 +1044,8 @@ where
     self.prev_doc_id = self.level0_last_doc_id;
 
     if self.needs_docs_and_freqs_only && (self.doc_count_left as usize) >= ForUtil::BLOCK_SIZE {
-      // Optimize the common path for exhaustive evaluation
+      // Sequential reads of documents and frequencies need no position
+      // pointers or impacts. Skip the whole header using its byte count.
       {
         let doc_in = &mut self
           .doc_in_util
@@ -1150,7 +1150,8 @@ where
                 IndexInput::skip_bytes(&mut *doc_in, num_impact_bytes as i64)?;
               }
               if self.needs_pos {
-                // self.read_level0_pos_data()?;
+                // Read the position pointers here while the document input is
+                // borrowed. Deltas accumulate even across skipped blocks.
                 self.level0_pos_end_fp += doc_in.read_vlong()?;
                 self.level0_block_pos_upto = doc_in.read_byte()? as i32;
                 if self.index_has_offsets_or_payloads {
@@ -1373,8 +1374,8 @@ where
           .input
           .read_bytes(&mut self.payload_bytes, 0, num_bytes)?;
       } else if let Some(ref mut pay_in) = self.pay_in_util {
-        // this works, because when writing a vint block we always force
-        // the first length to be written
+        // A later VInt tail always supplies its first length explicitly,
+        // so it cannot depend on the lengths skipped here.
         let pay_in = &mut pay_in.input;
         // Skip the packed payload lengths, then read the total byte count to locate the next
         // block.
@@ -1400,8 +1401,8 @@ where
         pfor_util.decode(pay_in_util, &mut self.offset_start_delta_buffer)?;
         pfor_util.decode(pay_in_util, &mut self.offset_length_buffer)?;
       } else if let Some(ref mut pay_in) = self.pay_in_util {
-        // this works, because when writing a vint block we always force
-        // the first length to be written
+        // A later VInt tail always supplies its first length explicitly,
+        // so it cannot depend on the lengths skipped here.
         let input = &mut pay_in.input;
         // When only payloads are needed, skip both packed offset blocks, first start deltas and
         // then lengths.
@@ -1928,13 +1929,9 @@ where
 {
   debug_assert!(state.base.doc_freq > 1);
   if doc_in.get_file_pointer()? as i64 != state.doc_start_fp {
-    // Don't prefetch if the input is already positioned at the right
-    // offset, which suggests that the caller is streaming
-    // the entire inverted index (e.g. for merging), let the read-ahead
-    // logic do its work instead. Note that this heuristic doesn't work
-    // for terms that have skip data, since skip data is
-    // stored after the last term, but handling all terms that have <128
-    // docs is a good start already.
+    // Hint at the term's first byte only when the cursor is elsewhere.
+    // An exact match suggests sequential access, as in a merge, where
+    // ordinary read-ahead can supply the next block. Skip data is inline.
     doc_in.prefetch(state.doc_start_fp as usize, 1)?;
   }
   // Note: we don't prefetch positions or offsets, which are less likely

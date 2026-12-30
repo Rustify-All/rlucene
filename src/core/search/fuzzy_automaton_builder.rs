@@ -19,9 +19,10 @@ use crate::core::util::automation::levenshtein_automata::LevenshteinAutomata;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use std::borrow::Cow;
 
-/// Builds a set of [`CompiledAutomaton`] for fuzzy matching on a given term,
-/// with specified maximum edit distance, fixed prefix and whether or not to
-/// allow transpositions.
+/// Builds a [`CompiledAutomaton`] for the maximum edit distance or one for each
+/// distance from zero through that maximum. Count the exact prefix in Unicode
+/// scalar values and clamp it to the term length. Apply edits, including optional
+/// adjacent transpositions, only to the remaining suffix.
 pub(crate) struct FuzzyAutomatonBuilder<'a> {
   term: Cow<'a, str>,
   max_edits: usize,

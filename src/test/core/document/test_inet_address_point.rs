@@ -30,20 +30,20 @@ use std::net::IpAddr;
 #[allow(dead_code)] // for quick search
 struct TestInetAddressPoint;
 
-/// Add a single address and search for it
+/// Checks exact, /24 prefix, range and set queries against a single IPv4 address.
 #[test]
 fn test_basics() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // add a doc with an address
+  // Index one address under the field used by every query.
   let mut document = Document::new();
   let address = "1.2.3.4".parse::<IpAddr>().expect("valid IP literal");
   document.add(InetAddressPoint::new("field", address)?);
   writer.add_document(&mut random, document)?;
 
-  // search and verify we found our doc
+  // The exact address, its network prefix and the surrounding range must all match.
   let reader = writer.get_reader(&mut random)?;
   let searcher = new_searcher_with_reader(reader)?;
   assert_eq!(
@@ -62,6 +62,7 @@ fn test_basics() -> Result<()> {
       "1.2.3.5".parse::<IpAddr>().expect("valid IP literal")
     )?)?
   );
+  // A set matches if it contains the address. A disjoint or empty set must miss.
   assert_eq!(
     1,
     searcher.count(InetAddressPoint::new_set_query(
@@ -100,20 +101,20 @@ fn test_basics() -> Result<()> {
   Ok(())
 }
 
-/// Add a single address and search for it
+/// Checks exact, /64 prefix and range queries against a single IPv6 address.
 #[test]
 fn test_basics_v6() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // add a doc with an address
+  // Index one address under the field used by every query.
   let mut document = Document::new();
   let address = "fec0::f66d".parse::<IpAddr>().expect("valid IP literal");
   document.add(InetAddressPoint::new("field", address)?);
   writer.add_document(&mut random, document)?;
 
-  // search and verify we found our doc
+  // The exact address, its network prefix and the surrounding range must all match.
   let reader = writer.get_reader(&mut random)?;
   let searcher = new_searcher_with_reader(reader)?;
   assert_eq!(

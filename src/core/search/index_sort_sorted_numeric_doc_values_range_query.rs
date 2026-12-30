@@ -57,17 +57,16 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// An inclusive range query that can exploit the index sort to find the
-/// first and last matching documents by binary search over numeric doc values.
+/// Matches the inclusive numeric range using the index sort when possible.
+/// The leaf must expose single-valued numeric doc values and sort first on the
+/// queried field. A one-dimensional point tree with one four- or eight-byte
+/// point per valued document can locate both ends. Otherwise, the comparator
+/// path uses binary search on an `Int` or `Long` sort. Both paths can handle
+/// descending order and exclude documents without a value.
 ///
-/// The primary sort must be on the queried field, using an `Int` or `Long`
-/// sort. The field must have numeric or sorted numeric doc values with at
-/// most one value per document in the segment. Otherwise the query delegates
-/// to the supplied fallback, which must match the same documents with a
-/// constant score.
-///
-/// For example, if the same values are indexed as long points, the point
-/// range query can serve as the fallback.
+/// When neither optimization applies, the supplied fallback must return the
+/// same matches with a constant score. For example, use a point range query
+/// if the same values are indexed as long points.
 ///
 /// ```rust
 /// # use rlucene::core::document::long_point::LongPoint;
@@ -388,7 +387,7 @@ where
           return Ok(itc.count);
         }
       }
-      // use index sort optimization if possible
+      // Try the primary index sort if the point tree did not supply an exact count.
       let meta = reader.get_metadata()?;
       if let Some(index_sort) = meta.get_sort() {
         let sort_fields = index_sort.get_sort();
@@ -414,8 +413,8 @@ where
               None => false,
             };
 
-            // A contiguous range can be counted directly only if all documents have values or the
-            // missing sort value is outside the query bounds.
+            // Full point coverage proves that every document has a value. Otherwise
+            // count the interval directly only if the missing sort value lies outside it.
             if (all_docs_have_values
               || (missing_long_value < self.lower_value || missing_long_value > self.upper_value))
               && let Some(numeric_values) = numeric_values
@@ -637,31 +636,30 @@ fn last_doc<P>(
 where
   P: PointTree,
 {
-  // Create a stack of nodes that may contain value that we'll use to search for the last leaf
-  // node that contains `value`.
-  // While the logic looks a bit complicated due to the fact that the PointTree API doesn't allow
-  // moving back to previous siblings, this effectively performs a binary search.
+  // The tree can move to later siblings but cannot step back. Save candidate
+  // subtrees as we move forward, then pop them in reverse order to find the
+  // last leaf containing this value without rescanning earlier leaves.
   let mut stack: Vec<P> = Vec::new();
 
   'outer: loop {
-    // Move to the next node
+    // Climb until we can move to a later sibling.
     while !point_tree.move_to_sibling()? {
       if !point_tree.move_to_parent()? {
-        // No next node
+        // No later sibling remains at any level.
         break 'outer;
       }
     }
 
     let cmp = comparator.compare(point_tree.get_min_packed_value()?.as_ref(), 0, value, 0);
     if cmp > 0 {
-      // This node doesn't have `value`, so next nodes can't either
+      // This subtree starts above the value, as will all later subtrees.
       break;
     }
 
     stack.push(point_tree.try_clone()?);
   }
 
-  // Now search stack nodes
+  // Search the latest candidate first.
   while let Some(mut next) = stack.pop() {
     if !next.move_to_child()? {
       let mut visitor = IntersectVisitorImpl1::new(value, comparator);
@@ -674,7 +672,7 @@ where
       loop {
         let cmp = comparator.compare(next.get_min_packed_value()?.as_ref(), 0, value, 0);
         if cmp > 0 {
-          // This node doesn't have `value`, so next nodes can't either
+          // The remaining siblings also start above the value.
           break;
         }
 
@@ -847,11 +845,11 @@ where
   }
 }
 
-/// Finds the documents in the inclusive value range by binary search.
-/// The comparator accounts for missing values. Reload it before moving
-/// backward because doc values support only forward iteration. Restrict
-/// the original doc values iterator to the resulting document interval
-/// so that documents without values cannot match.
+/// Binary-search for the inclusive lower and exclusive upper document bounds
+/// in index order, exchanging the value bounds for a descending sort. Reload
+/// the comparator before a backward step because doc values advance only forward.
+/// Use a dense interval when every document in it must have a value. Otherwise
+/// bound the doc-values iterator to exclude documents with missing values.
 fn get_doc_id_set_iterator<LR>(
   sort_field: &SortFieldEnum,
   context: &LeafReaderContext<LR>,
@@ -928,7 +926,8 @@ where
   };
 
   let point_values = reader.get_point_values(field)?;
-  // All documents have doc values, or the missing value falls outside the range.
+  // A full point count proves coverage. Otherwise a missing sort value in
+  // range would leave holes, so the interval alone cannot identify matches.
   let all_docs_have_values = match point_values {
     Some(point_values) => point_values.get_doc_count()? == reader.max_doc()?,
     _ => false,
@@ -983,7 +982,7 @@ where
           let sort_field = &sort_fields[0];
           let sort_field_type = get_sort_field_type(sort_field);
 
-          // Only INT and LONG supported
+          // The comparator path supports Int and Long, including sorted-numeric sorts.
           if sort_field_type == SortFieldType::Int || sort_field_type == SortFieldType::Long {
             let it_and_count = get_doc_id_set_iterator(
               sort_field,
@@ -1201,7 +1200,7 @@ where
     ))
   }
 }
-/// Compares a document's value with the stored reference value.
+/// Compares the reference value to a document’s value in index sort order.
 trait ValueComparator {
   fn compare(&mut self, doc_id: i32) -> Result<i32>;
 }
@@ -1279,7 +1278,7 @@ where
 }
 
 fn get_sort_field_type(sort_field: &SortFieldEnum) -> SortFieldType {
-  // Expect a `SortedNumericSortField`.
+  // Unwrap the numeric type of a sorted-numeric field. Other sorts expose it directly.
   match sort_field {
     SortFieldEnum::SortedNumeric(sf) => sf.get_numeric_type(),
     _ => sort_field.get_type(),
@@ -1320,7 +1319,7 @@ impl<D> IteratorAndCount<D> {
 
 pub type IteratorAndCountDisi<D> =
   DocIdSetIteratorEnum4<EmptyDISI, AllDISI, RangeDISI, BoundedDocIdSetIterator<D>>;
-// for std::mem::take
+// Leave an empty iterator when std::mem::take transfers the active cursor.
 impl<D> Default for IteratorAndCountDisi<D> {
   fn default() -> Self {
     DocIdSetIteratorEnum4::A(EmptyDISI::default())

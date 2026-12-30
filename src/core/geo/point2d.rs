@@ -24,7 +24,8 @@ use crate::core::geo::xy_point::XYPoint;
 use crate::core::index::point_values::Relation;
 use crate::core::util::error::lucene_error::Result;
 
-/// 2D point implementation containing geo spatial logic.
+/// A single query point. Coordinate equality is exact. A cell containing
+/// this point is classified as crossing so its values are checked individually.
 #[derive(Clone, Copy, Debug)]
 pub struct Point2D {
   x: f64,
@@ -181,9 +182,11 @@ impl Component2D for Point2D {
     }
   }
 }
-/// create a Point2D component tree from a LatLon point
+/// Creates a component with longitude as x and latitude as y. Round each
+/// coordinate up on the geographic grid, preserving +180 longitude and
+/// +90 latitude exactly.
 pub fn create_from_point(point: &Point) -> Result<Point2D> {
-  // Quantize the point like a zero-area rectangle, preserving the inclusive upper limits.
+  // The grid ends just below each positive limit. Keep the limit itself when supplied.
   let q_lat = if point.get_lat() == GeoUtils::MAX_LAT_INCL {
     point.get_lat()
   } else {
@@ -197,7 +200,7 @@ pub fn create_from_point(point: &Point) -> Result<Point2D> {
   Ok(Point2D::new(q_lon, q_lat))
 }
 
-/// create a Point2D component tree from a XY point
+/// Returns a single point component by widening the two `f32` coordinates to `f64`.
 pub fn create_from_xy_point(xy_point: &XYPoint) -> Point2D {
   Point2D::new(xy_point.get_x() as f64, xy_point.get_y() as f64)
 }

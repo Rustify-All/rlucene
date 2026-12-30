@@ -317,7 +317,8 @@ fn test_empty_child_filter() -> Result<()> {
   dir.close()
 }
 
-// You must use ToParentBlockJoinSearcher if you want to do BQ SHOULD queries:
+// A Boolean query can match a resume through either the parent clause or the
+// joined child clause. Check the matching children of each parent separately.
 #[test]
 fn test_bq_should_joined_child() -> Result<()> {
   let mut random = random();
@@ -348,7 +349,7 @@ fn test_bq_should_joined_child() -> Result<()> {
   let r = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let s = new_searcher_with_wrap(&mut random, r.clone(), false)?;
-  // IndexSearcher s = new IndexSearcher(r);
+  // Use the same searcher for the parent query and the per-parent child searches.
 
   // Create a filter that defines "parent" documents in the index - in this case resumes
   let parents_filter =
@@ -582,7 +583,7 @@ fn test_simple() -> Result<()> {
   )?;
 
   let top_docs = s.search(full_query.build(), 1)?;
-  // assertEquals(1, results.totalHitCount);
+  // Only one resume satisfies both the parent and child criteria.
   assert_eq!(1, top_docs.total_hits.value());
   let parent_doc = s.stored_fields()?.document(top_docs.score_docs[0].doc)?;
   assert_eq!(Some("Lisa"), parent_doc.get("name")?.as_deref());
@@ -602,19 +603,19 @@ fn test_simple() -> Result<()> {
       .as_deref()
   );
 
-  // System.out.println("TEST: now test up");
+  // Now reverse the direction of the join.
 
-  // Now join "up" (map parent hits to child docs) instead...:
+  // Map matching resumes to their children and require a matching job.
   let parent_join_query = ToChildBlockJoinQuery::new(parent_query, parents_filter.clone());
   let mut full_child_query = Builder::new();
   full_child_query.add_clause(BooleanClause::new(parent_join_query, Occur::Must))?;
   full_child_query.add_clause(BooleanClause::new(child_query.build(), Occur::Must))?;
 
-  // System.out.println("FULL: " + fullChildQuery);
+  // Both required clauses now operate on child document IDs.
   let hits = s.search(full_child_query.clone().build(), 10)?;
   assert_eq!(1, hits.total_hits.value());
   let child_doc = s.stored_fields()?.document(hits.score_docs[0].doc)?;
-  // System.out.println("CHILD = " + childDoc + " docID=" + hits.scoreDocs[0].doc);
+  // Verify the job fields and follow the child back to its resume.
   assert_eq!(Some("java"), child_doc.get("skill")?.as_deref());
   assert_eq!(
     Some(Number::I32(2007)),
@@ -948,10 +949,9 @@ fn test_random() -> Result<()> {
   let verbose = cfg!(feature = "test_log_verbose");
   let mut field_types = HashMap::new();
 
-  // We build two indices at once: one normalized (which
-  // ToParentBlockJoinQuery/Collector,
-  // ToChildBlockJoinQuery can query) and the other w/
-  // the same docs, just fully denormalized:
+  // Build a block index for joins in both directions and a reference index
+  // that copies the parent fields into every child. The latter can answer
+  // the same queries without a join.
   let dir = new_directory_shared(&mut random)?;
   let join_dir = new_directory_shared(&mut random)?;
 
@@ -1221,9 +1221,8 @@ fn test_random() -> Result<()> {
     // To run against the block-join index:
     let parent_join_query: Query;
 
-    // Same query as parentJoinQuery, but to run against
-    // the fully denormalized index (so we can compare
-    // results):
+    // Run the equivalent query directly against the denormalized index
+    // to check the results of the block join.
     let parent_query: Query;
 
     if random.random() {
@@ -1481,9 +1480,8 @@ fn test_random() -> Result<()> {
     // To run against the block-join index:
     let child_join_query2: Query;
 
-    // Same query as parentJoinQuery, but to run against
-    // the fully denormalized index (so we can compare
-    // results):
+    // Run the equivalent query directly against the denormalized index
+    // to check the results of the block join.
     let child_query2: Query;
 
     if random.random() {
@@ -1829,7 +1827,7 @@ fn test_advance_single_parent_no_child() -> Result<()> {
   )?);
   w.add_documents(&mut random, [parent_doc])?;
 
-  // Add another doc so scorer is not null
+  // Give the second parent a matching child so advance can skip the childless first block.
   let mut parent_doc = Document::new();
   parent_doc.add(new_string_field(
     &mut random,
@@ -1967,7 +1965,7 @@ fn test_child_query_never_matches() -> Result<()> {
   let scorer = weight.scorer(&searcher.get_leaf_contexts()?[0], &searcher)?;
   assert!(scorer.is_none());
 
-  // never matches and produces a null scorer
+  // An absent child term also makes the join return no scorer.
   let child_query = TermQuery::new(Term::from_text("bogus", "bogus"));
   let child_join_query =
     ToParentBlockJoinQuery::new(child_query, parents_filter, JoinScoreMode::Avg);
@@ -1993,7 +1991,7 @@ fn test_advance_single_deleted_parent_no_child() -> Result<()> {
   let w = RandomIndexWriter::with_config(&mut random, dir.clone(), iwc);
   let mut field_types = HashMap::new();
 
-  // First doc with 1 children
+  // The first block has one child and its parent.
   let mut parent_doc = Document::new();
   parent_doc.add(new_string_field(
     &mut random,
@@ -2143,7 +2141,8 @@ fn test_intersection_with_random_approximation() -> Result<()> {
 }
 
 // LUCENE-6588
-// delete documents to simulate FilteredQuery applying a filter as acceptDocs
+// Delete the first child in each block. The remaining children must still
+// receive their parent's score when the live-document mask skips the first child.
 #[test]
 fn test_parent_scoring_bug() -> Result<()> {
   let mut random = random();

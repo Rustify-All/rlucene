@@ -31,32 +31,29 @@ use crate::core::util::version::LATEST;
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 
-/// This [`MergePolicy`] is used for upgrading all existing segments of an index when calling
-/// [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge).
+/// Restricts [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge)
+/// to requested segments whose recorded version differs from the current version. This
+/// avoids rewriting up-to-date segments just to upgrade an older index. The wrapped policy
+/// chooses merges among the selected segments. Any it leaves out are combined into one
+/// additional merge, which can rewrite even a single segment. The wrapper delegates normal
+/// merges, full-flush merges and forced deletion merges.
 ///
-/// All other methods delegate to the base [`MergePolicy`] supplied at creation. This allows
-/// for an as-cheap-as possible upgrade of an older index by only upgrading segments that are
-/// created by previous Lucene versions. `force_merge` does no longer really merge; it is just
-/// used to "force_merge" older segment versions away.
-///
-/// In general one would use `IndexUpgrader`, but for a fully customizable upgrade, you can use
-/// this like any other [`MergePolicy`] and call [`IndexWriter::force_merge`](crate::core::index::index_writer::IndexWriter::force_merge):
+/// To customize an index upgrade, install this policy before opening the writer. For
+/// example, given an existing directory `dir` and the relevant types in scope:
 ///
 /// ```ignore
-/// let mut iwc = new_index_writer_config_with_analyzer(&mut random, analyzer)?;
-/// iwc.set_merge_policy(UpgradeIndexMergePolicy::new(iwc.get_merge_policy().clone()));
-/// let w = IndexWriter::new(dir, iwc)?;
-/// w.force_merge(1)?;
-/// w.close()?;
+/// let mut config = IndexWriterConfig::new()?;
+/// config.set_merge_policy(UpgradeIndexMergePolicy::new(TieredMergePolicy::new()));
+/// let writer = IndexWriter::new(dir, config)?;
+/// writer.force_merge(1)?;
+/// writer.close()?;
 /// ```
 ///
-/// **Warning:** This merge policy may reorder documents if the index was partially upgraded
-/// before calling `force_merge` (e.g., documents were added). If your application relies on
-/// "monotonicity" of doc IDs (which means that the order in which the documents were added to
-/// the index is preserved), do a `force_merge(1)` instead. Please note, the delegate
-/// [`MergePolicy`] may also reorder documents.
-///
-/// See also `IndexUpgrader`.
+/// **Warning** A partially upgraded index may have new segments between old ones. Merging
+/// only the old segments can change document order, and the wrapped policy may reorder
+/// documents too. Here `force_merge(1)` requests an upgrade and may leave several segments.
+/// If insertion order matters, use a regular order-preserving merge policy and force the
+/// entire index to one segment instead.
 pub struct UpgradeIndexMergePolicy<D>
 where
   D: Directory,
@@ -81,8 +78,7 @@ impl<D> UpgradeIndexMergePolicy<D>
 where
   D: Directory,
 {
-  /// Wrap the given [`MergePolicy`] and intercept `force_merge` requests to only upgrade
-  /// segments written with previous Lucene versions.
+  /// Wraps a merge policy and filters forced merges by recorded segment version.
   pub fn new<M>(inner: M) -> Self
   where
     M: Into<MergePolicyEnum<D>>,
@@ -94,11 +90,7 @@ where
     }
   }
 
-  /// Returns `true` if the given segment should be upgraded.
-  ///
-  /// The default implementation returns `sci.info.get_version_ref() != Some(&*LATEST)`,
-  /// so all segments created with a different version number than this Lucene version will
-  /// get upgraded.
+  /// Returns `true` when the segment version is missing or differs from `LATEST`.
   pub fn should_upgrade_segment(sci: &SegmentCommitInfo<D>) -> bool {
     sci.info.get_version_ref() != Some(&*LATEST)
   }
@@ -158,7 +150,8 @@ where
   where
     MC: MergeContext<D>,
   {
-    // first find all old segments
+    // Restrict the request to segments that need an upgrade. Preserve their original
+    // selection flags for the wrapped policy.
     let mut old_segments: HashMap<String, Option<bool>> =
       HashMap::with_capacity(segments_to_merge.len());
     for i in 0..segment_infos.size() {
@@ -184,7 +177,7 @@ where
       merge_context,
     )?;
 
-    // remove segments that the inner policy decided to merge
+    // Keep track of requested upgrades the wrapped policy did not schedule.
     if let Some(ref spec_inner) = spec {
       for om in &spec_inner.merges {
         // Remove by key. Searching the selected segments for every map entry could take
@@ -195,7 +188,8 @@ where
       }
     }
 
-    // merge any remaining old segments that the inner policy didn't handle
+    // Collect remaining inputs in segment order for one fallback merge, including a
+    // singleton if that is all that remains.
     if !old_segments.is_empty() {
       let mut new_infos: Vec<SegmentDocAndID> = Vec::with_capacity(old_segments.len());
       for i in 0..segment_infos.size() {

@@ -19,10 +19,10 @@ use std::fmt::{Display, Formatter};
 use crate::core::index::term_state::TermState;
 use crate::core::util::error::lucene_error::Result;
 
-/// An ordinal-based [`TermState`]
+/// A [`TermState`] that records only the term ordinal.
 #[derive(Clone, Default)]
 pub struct OrdTermState {
-  /// Term ordinal, i.e. its position in the full list of sorted terms.
+  /// Zero-based position in the sorted term dictionary.
   pub ord: i64,
 }
 impl OrdTermState {

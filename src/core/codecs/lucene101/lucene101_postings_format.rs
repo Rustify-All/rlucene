@@ -38,206 +38,151 @@ use crate::core::util::HasIdentity;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::io_utils::IOUtils;
-/// Lucene 10.1 postings format, which encodes postings in packed integer blocks for fast decode.
+/// Lucene 10.1 postings format. The term dictionary locates each term's
+/// documents, frequencies and optional positions, offsets and payloads.
 ///
-/// Basic idea:
+/// | File | Contents |
+/// | --- | --- |
+/// | `.tim` | Term blocks with statistics and postings metadata |
+/// | `.tip` | Index into the term dictionary |
+/// | `.tmd` | Dictionary metadata, including the postings header and block size |
+/// | `.psm` | Limits for impact buffers and lengths of the postings files |
+/// | `.doc` | Document gaps, optional frequencies and two levels of skip data |
+/// | `.pos` | Position deltas and the interleaved tail of each term's occurrences |
+/// | `.pay` | Payloads and offsets for full blocks of positions |
 ///
-/// - **Packed Blocks and VInt Blocks**:
-///   In packed blocks, integers are encoded with the same bit width ([`PackedInts` packed format]): the block
-///   size (i.e. number of integers inside block) is fixed (currently 128). Additionally blocks that are all
-///   the same value are encoded in an optimized way.
-///   In VInt blocks, integers are encoded as [VInt](crate::core::store::data_output::DataOutput::write_vint): the block size is variable.
+/// Each postings file has an index header and a checksum footer. The writer
+/// creates `.pos` only for segments with positions and `.pay` only when there
+/// are payloads or offsets. After writing the data footers it records in
+/// `.psm` the maximum impact count and byte length for levels 0 and 1
+/// (four 32-bit integers), then the lengths of `.doc`, `.pos` and `.pay`
+/// as 64-bit integers, omitting absent files.
 ///
-/// - **Block structure**:
-///   When the postings are long enough, [`Lucene101PostingsFormat`] will try to encode most integer data as a
-///   packed block.
-///   Take a term with 259 documents as an example, the first 256 document ids are encoded as two packed
-///   blocks, while the remaining 3 are encoded as one VInt block.
-///   Different kinds of data are always encoded separately into different packed blocks, but may possibly be
-///   interleaved into the same VInt block.
-///   This strategy is applied to pairs: `<document number, frequency>`, `<position, payload length>`,
-///   `<position, offset start, offset length>`, and `<position, payload length, offsetstart, offset length>`.
+/// # Blocks
 ///
-/// - **Skipdata**:
-///   Skipdata is interleaved with blocks on 2 levels. Level 0 skip data is interleaved between every packed
-///   block. Level 1 skip data is interleaved between every 32 packed blocks.
+/// Full blocks contain 128 integers. Smaller blocks can reduce the variation
+/// in bit widths, while larger blocks favor bulk I/O. This format uses 128
+/// both for packing and as the first skip interval. Document gaps use a
+/// width byte and fixed-width packed values, with width zero denoting all
+/// ones. Frequencies, position deltas, payload lengths and both offset
+/// arrays use patched blocks. These can encode a repeated value once and
+/// store up to seven exceptions as index and patch byte pairs.
 ///
-/// - **Positions, Payloads, and Offsets**:
-///   A position is an integer indicating where the term occurs within one document. A payload is a blob of
-///   metadata associated with current position. An offset is a pair of integers indicating the tokenized
-///   start/end offsets for given term in current position: it is essentially a specialized payload.
-///   When payloads and offsets are not omitted, numPositions==numPayloads==numOffsets (assuming a missing
-///   payload contributes one count). As mentioned in block structure, it is possible to encode these three
-///   either combined or separately.
-///   In all cases, payloads and offsets are stored together. When encoded as a packed block, position data is
-///   separated out as `.pos`, while payloads and offsets are encoded in `.pay` (payload metadata will also
-///   be stored directly in `.pay`). When encoded as VInt blocks, all these three are stored interleaved into
-///   the `.pos` (so is payload metadata).
-///   With this strategy, the majority of payload and offset data will be outside the `.pos` file. So for
-///   queries that require only position data, running on a full index with payloads and offsets, this
-///   reduces disk pre-fetches.
-///   Files and detailed format:
+/// For 259 documents the first 256 form two full blocks and the last three
+/// form a short tail. Positions are blocked independently by occurrence
+/// count. In a full block the different kinds of data are packed separately.
+/// In a short position tail they share one stream, which avoids a separate
+/// payload seek for short lists.
 ///
-/// - `.tim`: Term Dictionary
-/// - `.tip`: Term Index
-/// - `.doc`: Frequencies and Skip Data
-/// - `.pos`: Positions
-/// - `.pay`: Payloads and Offsets
+/// # Term dictionary and index
 ///
-/// # Term Dictionary
+/// [`Lucene90BlockTreeTermsWriter`] builds the dictionary and its index.
+/// The postings writer supplies an index header followed by the block size
+/// as a VInt in `.tmd`. For each term, the dictionary stores statistics
+/// including document frequency and lets the postings writer encode the
+/// following metadata in `.tim`, in order.
 ///
-/// The `.tim` file contains the list of terms in each field along with per-term statistics
-/// (such as `docfreq`) and pointers to the frequencies, positions, payload and skip data in the
-/// `.doc`, `.pos`, and `.pay` files. See [`Lucene90BlockTreeTermsWriter`] for more details on
-/// the format.
+/// 1. A VLong with a low-bit tag. Normally the low bit is clear and the
+///    remaining bits give the change in the `.doc` pointer. If the term
+///    occurs in only one document, its ID follows as a VInt. A singleton
+///    has no list in `.doc` and its frequency, when indexed, is the total
+///    term frequency. For consecutive singletons with the same pointer,
+///    the low bit is set and the remaining bits hold the zigzag-encoded
+///    difference between their document IDs. No separate ID follows.
+/// 2. With positions, the change in the `.pos` pointer as a VLong.
+/// 3. With positions and either payloads or offsets, the change in the
+///    `.pay` pointer as a VLong.
+/// 4. For more than 128 positions, a VLong giving the byte offset from
+///    this term's `.pos` start to the end of its packed position blocks.
 ///
-/// **NOTE**: The term dictionary can plug into different postings implementations: the postings
-/// writer/reader are actually responsible for encoding and decoding the PostingsHeader and
-/// TermMetadata sections described here:
+/// File pointer changes are relative to the previous state, with zero
+/// as the base for an absolute entry. The resulting [`IntBlockTermState`]
+/// lets the reader open postings without seeking the dictionary again.
 ///
-/// - **PostingsHeader** → Header, PackedBlockSize
-/// - **TermMetadata** → (DocFPDelta \| SingletonDocID), PosFPDelta?, PosVIntBlockFPDelta?, PayFPDelta?
-/// - **Header** → [`CodecUtil::write_index_header`](crate::core::codecs::codec_util::CodecUtil::write_index_header)
-/// - **PackedBlockSize**, **SingletonDocID** → [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint)
-/// - **DocFPDelta**, **PosFPDelta**, **PayFPDelta**, **PosVIntBlockFPDelta** → [`DataOutput::write_vlong`](crate::core::store::data_output::DataOutput::write_vlong)
-/// - **Footer** → [`CodecUtil::write_footer`](crate::core::codecs::codec_util::CodecUtil::write_footer)
+/// # Frequencies and skip data
 ///
-/// Notes:
+/// Document IDs increase within a term. Subtract the previous ID, initially
+/// `-1`, to get each gap. Full blocks store the packed gaps followed by
+/// a patched frequency block unless the field indexes documents alone.
+/// For [`IndexOptions::Docs`](crate::core::index::index_options::IndexOptions::Docs)
+/// no frequencies or impacts are written.
 ///
-/// - Header is a [`CodecUtil::write_index_header`](crate::core::codecs::codec_util::CodecUtil::write_index_header) storing the version information for the postings.
-/// - PackedBlockSize is the fixed block size for packed blocks. In packed blocks, bit width is
-///   determined by the largest integer. Smaller block sizes result in smaller variance among
-///   widths of integers hence smaller indexes. Larger block sizes result in more efficient bulk
-///   I/O hence better acceleration. This value should always be a multiple of 64, currently fixed
-///   at 128 as a tradeoff. It is also the skip interval used to accelerate
-///   [`DocIdSetIterator::advance`](crate::core::search::doc_id_set_iterator::DocIdSetIterator::advance).
-/// - DocFPDelta determines the position of this term’s TermFreqs within the `.doc` file. In
-///   particular, it is the difference of file offset between this term’s data and the previous
-///   term’s data (or zero, for the first term in the block). On disk it is stored as the
-///   difference from the previous value in sequence.
-/// - PosFPDelta determines the position of this term’s TermPositions within the `.pos` file,
-///   while PayFPDelta determines the position of this term’s `<TermPayloads, TermOffsets?>` within
-///   the `.pay` file. Similar to DocFPDelta, it is the difference between two file positions
-///   (or omitted, for fields that omit payloads and offsets).
-/// - PosVIntBlockFPDelta determines the position of this term’s last TermPosition in the last
-///   pos packed block within the `.pos` file. It is a synonym for PayVIntBlockFPDelta or
-///   OffsetVIntBlockFPDelta. This is actually used to indicate whether it is necessary to load
-///   following payloads and offsets from `.pos` instead of `.pay`. Every time a new block of
-///   positions is to be loaded, the PostingsReader will use this value to check whether the
-///   current block is packed format or VInt. When packed format, payloads and offsets are fetched
-///   from `.pay`; otherwise from `.pos`. (This value is neglected when the total number of
-///   positions, i.e. totalTermFreq, is less than or equal to PackedBlockSize.)
-/// - SingletonDocID is an optimization when a term only appears in one document. In this case,
-///   instead of writing a file pointer to the `.doc` file (DocFPDelta), and then a VIntBlock at
-///   that location, the single document ID is written to the term dictionary.
-/// # Term Index
+/// A short tail has no skip header. Its document codes are written in groups
+/// of four using group varints, then any remaining codes as individual
+/// VInts. Without frequencies a code is just the gap. With frequencies it is
+/// `gap << 1` with the low bit set for frequency one. All other frequencies
+/// follow the complete sequence of codes as VInts, in document order.
+/// For example, documents 7 and 11 have gaps 8 and 4. With frequencies
+/// 1 and 3 the tail is `17, 8, 3`. Without frequencies it is `8, 4`.
 ///
-/// The `.tip` file contains an index into the term dictionary, so that it can be accessed
-/// randomly. See [`Lucene90BlockTreeTermsWriter`] for more details on the format.
+/// Skip data precedes the blocks it describes. A reader can skip a block by
+/// document ID, or use its competitive frequency and norm pairs to bound
+/// the score. Sequential reads can skip the metadata by length.
 ///
-/// # Frequencies and Skip Data
+/// * **Level 0** precedes each full 128-document block. A VLong gives the
+///   skip byte count following it. Next come the increase in the last
+///   document ID and the number of bytes following that pair through
+///   the end of the block. Each starts with a 16-bit word whose low
+///   15 bits hold the low bits of the value. A set high bit signals a
+///   VLong containing the remaining bits. With frequencies, a VLong
+///   impact byte count, the impacts and any position and payload pointers
+///   precede the packed data.
+/// * **Level 1** precedes each complete group of 32 full blocks (4,096
+///   documents). A VInt gives the increase in the last document ID and a
+///   VLong gives the remaining length through the end of the group. With
+///   frequencies, two 16-bit lengths precede the impacts and optional
+///   pointers. The first counts the remaining skip bytes, including the
+///   second length, and the second counts only impact bytes. A partial
+///   group retains its level 0 entries without a level 1 header.
 ///
-/// The `.doc` file contains the lists of documents which contain each term, along with the
-/// frequency of the term in that document (except when frequencies are omitted: [`IndexOptions::Docs`](crate::core::index::index_options::IndexOptions::Docs)).
-/// Skip data is saved at the end of each term’s postings. The skip data is saved once for the entire
-/// postings list.
+/// Each level tracks its own previous last document ID, initially `-1`.
+/// Impacts start from frequency and norm zero. For each competitive pair,
+/// subtract the previous value and one from each component. The frequency
+/// delta is shifted left one bit and written as a VInt. A set low bit
+/// indicates a nonzero norm delta follows as a zigzag-encoded VLong.
+/// A norm increment of one therefore needs no extra bytes.
 ///
-/// - `docFile(.doc)` → Header, `<TermFreqs>`^TermCount, Footer
-/// - Header → [`CodecUtil::write_index_header`](crate::core::codecs::codec_util::CodecUtil::write_index_header)
-/// - TermFreqs → `<PackedBlock32>` ^(PackedDocBlockNum/32), VIntBlock?
-/// - PackedBlock32 → Level1SkipData, `<PackedBlock>` ^32
-/// - PackedBlock → Level0SkipData, PackedDocDeltaBlock, PackedFreqBlock?
-/// - VIntBlock → `<DocDelta[,Freq?]>` ^(DocFreq − PackedBlockSize*PackedDocBlockNum)
-/// - Level1SkipData → DocDelta, DocFPDelta, Skip1NumBytes?, ImpactLength?, Impacts?, PosFPDelta?, NextPosUpto?, PayFPDelta?, NextPayByteUpto?
-/// - Level0SkipData → Skip0NumBytes, DocDelta, DocFPDelta, PackedBlockLength, ImpactLength?, Impacts?, PosFPDelta?, NextPosUpto?, PayFPDelta?, NextPayByteUpto?
-/// - PackedFreqBlock → [`PackedInts`](crate::core::util::packed::packed_ints::PackedInts), uses patching
-/// - PackedDocDeltaBlock → [`PackedInts`](crate::core::util::packed::packed_ints::PackedInts), does not use patching
-/// - Footer → [`CodecUtil::write_footer`](crate::core::codecs::codec_util::CodecUtil::write_footer)
+/// When positions are indexed, a skip entry also contains the `.pos` pointer
+/// delta as a VLong and the next position's index within its block as a byte.
+/// With payloads or offsets this is followed by the `.pay` pointer delta as
+/// a VLong and the number of payload bytes preceding that position in the
+/// block as a VInt. Pointer deltas at each level start at the term's file
+/// pointers and thereafter refer to the previous entry at that level.
 ///
-/// Notes:
-///
-/// - PackedDocDeltaBlock is theoretically generated from two steps:
-///   1. Calculate the difference between each document number and the previous one, and get a d-gaps list (for the first document, use absolute value);
-///   2. For those d-gaps from the first one to `PackedDocBlockNum*PackedBlockSize`<sup>th</sup>, separately encode as packed blocks.
-///      If frequencies are not omitted, PackedFreqBlock will be generated without the d-gap step.
-///
-/// - VIntBlock stores remaining d-gaps (along with frequencies when possible) with a format that encodes DocDelta and Freq:
-///
-///   DocDelta: if frequencies are indexed, this determines both the document number and the frequency. In particular, DocDelta/2 is the difference between this document number and the previous document number (or zero when this is the first document in a TermFreqs). When DocDelta is odd, the frequency is one. When DocDelta is even, the frequency is read as another VInt. If frequencies are omitted, DocDelta contains the gap (not multiplied by 2) between document numbers and no frequency information is stored.
-///
-///   For example, the TermFreqs for a term which occurs once in document seven and three times in document eleven, with frequencies indexed, would be the following sequence of VInts:
-///
-///   15, 8, 3
-///
-///   If frequencies were omitted ([`IndexOptions::Docs`](crate::core::index::index_options::IndexOptions::Docs)) it would be this sequence of VInts instead:
-///
-///   7, 4
-///
-/// - PackedDocBlockNum is the number of packed blocks for current term’s docids or frequencies. In particular, `PackedDocBlockNum = floor(DocFreq / PackedBlockSize)`.
-///
-/// - On skip data, DocDelta is the delta between the last doc of the previous block—or -1 if there is no previous block—and the last doc of this block. This helps know by how much the doc ID should be incremented in case the block gets skipped.
-///
-/// - Skip0Length is the length of skip data at level 0. Encoding it is useful when skip data is never needed to quickly skip over skip data, e.g. if only using `next_doc()`. It is also used when only the first fields of skip data are needed, in order to skip over remaining fields without reading them.
-///
-/// - ImpactLength and Impacts are only stored if frequencies are indexed.
-///
-/// - Since positions and payloads are also block encoded, the skip should skip to the related block first, then fetch the values according to the in-block offset. PosFPSkip and PayFPSkip record the file offsets of the related block in `.pos` and `.pay`, respectively. While PosBlockOffset indicates which value to fetch inside the related block (PayBlockOffset is unnecessary since it is always equal to PosBlockOffset). Same as DocFPSkip, the file offsets are relative to the start of the current term’s TermFreqs, and stored as a difference sequence.
-///
-/// - PayByteUpto indicates the start offset of the current payload. It is equivalent to the sum of the payload lengths in the current block up to PosBlockOffset.
-///
-/// - ImpactLength is the total length of CompetitiveFreqDelta and CompetitiveNormDelta pairs. CompetitiveFreqDelta and CompetitiveNormDelta are used to safely skip score calculation for uncompetitive documents; see [`CompetitiveImpactAccumulator`](crate::core::codecs::competitive_impact_accumulator::CompetitiveImpactAccumulator) for more details.
 /// # Positions
 ///
-/// The `.pos` file contains the lists of positions that each term occurs at within documents.
-/// It also sometimes stores part of payloads and offsets for speedup.
+/// For each document the previous position and previous start offset begin
+/// at zero. Positions 4 in one document and 5 and 9 in the next give deltas
+/// `4, 5, 4`. For a term with `n` occurrences, `n / 128` full blocks of
+/// position deltas go to `.pos` and the remaining `n % 128` occurrences
+/// are written there one at a time. Full blocks keep their payloads and
+/// offsets in `.pay` so a positions-only query can avoid reading them.
 ///
-/// - **PosFile(.pos)** → Header, `<TermPositions>`^TermCount, Footer
-/// - **Header** → [`CodecUtil::write_index_header`](crate::core::codecs::codec_util::CodecUtil::write_index_header)
-/// - **TermPositions** → `<PackedPosDeltaBlock>`^PackedPosBlockNum, VIntBlock?
-/// - **VIntBlock** → `<PositionDelta[, PayloadLength?], PayloadData?, OffsetDelta?, OffsetLength?>`^PosVIntCount
-/// - **PackedPosDeltaBlock** → [`PackedInts`](crate::core::util::packed::packed_ints::PackedInts)
-/// - **PositionDelta**, **OffsetDelta**, **OffsetLength** → [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint)
-/// - **PayloadData** → [`DataOutput::write_byte`](crate::core::store::data_output::DataOutput::write_byte)^PayLength
-/// - **Footer** → [`CodecUtil::write_footer`](crate::core::codecs::codec_util::CodecUtil::write_footer)
+/// For fewer than 128 positions the tail starts at the term's first byte.
+/// Exactly 128 positions form one packed block. For larger counts the
+/// stored offset marks the boundary after the packed blocks, even if the
+/// tail is empty. This boundary remains usable after a skip, which gives
+/// the position within a block but not the total occurrences skipped.
 ///
-/// Notes:
-/// - TermPositions are ordered by term (terms are implicit, from the term dictionary), and position values for each term–document pair are incremental and ordered by document number.
-/// - PackedPosBlockNum is the number of packed blocks for current term’s positions, payloads or offsets. In particular, `PackedPosBlockNum = floor(totalTermFreq / PackedBlockSize)`.
-/// - PosVIntCount is the number of positions encoded as VInt format. In particular, `PosVIntCount = totalTermFreq - PackedPosBlockNum * PackedBlockSize`.
-/// - The procedure for generating PackedPosDeltaBlock is the same as for PackedDocDeltaBlock in “Frequencies and Skip Data”.
-/// - PositionDelta is, if payloads are disabled for the term’s field, the difference between the position of the current occurrence in the document and the previous occurrence (or zero, if this is the first occurrence in this document). If payloads are enabled, then `PositionDelta / 2` is the difference between the current and the previous position. If payloads are enabled and `PositionDelta` is odd, then `PayloadLength` is stored, indicating the length of the payload at the current term position.
-/// - For example, the TermPositions for a term which occurs as the fourth term in one document, and as the fifth and ninth term in a subsequent document, would be the following sequence of VInts (payloads disabled):
+/// Each tail occurrence stores the following, omitting disabled features.
 ///
-///   `4, 5, 4`
-/// - PayloadData is metadata associated with the current term position. If `PayloadLength` is stored at the current position, then it indicates the length of this payload. If `PayloadLength` is not stored, then this payload has the same length as the payload at the previous position.
-/// - `OffsetDelta / 2` is the difference between this position’s `startOffset` and the previous occurrence (or zero, if this is the first occurrence in this document). If `OffsetDelta` is odd, then the length (`endOffset - startOffset`) differs from the previous occurrence and an `OffsetLength` follows. Offset data is only written for [`IndexOptions::DocsAndFreqsAndPositionsAndOffsets`](crate::core::index::index_options::IndexOptions::DocsAndFreqsAndPositionsAndOffsets).
-/// # Payloads and Offsets
+/// 1. A position delta as a VInt. With payloads it is shifted left one bit.
+///    A set low bit means a new payload length follows as a VInt. Otherwise
+///    reuse the previous length. The payload bytes follow, with zero length
+///    for a missing payload.
+/// 2. For fields with offsets, the difference between consecutive start
+///    offsets shifted left one bit as a VInt. A set low bit means a new
+///    length (end minus start) follows as a VInt. Otherwise reuse the last
+///    length. The first enabled length of each kind is always explicit.
 ///
-/// The `.pay` file will store payloads and offsets associated with certain term-document
-/// positions. Some payloads and offsets will be separated out into the `.pos` file, for performance
-/// reasons.
+/// # Payloads and offsets
 ///
-/// - **PayFile(.pay):** → Header, `<TermPayloads?, TermOffsets?>`^TermCount, Footer
-/// - **Header** → [`CodecUtil::write_index_header`](crate::core::codecs::codec_util::CodecUtil::write_index_header)
-/// - **TermPayloads** → `<PackedPayLengthBlock, SumPayLength, PayData>`^PackedPayBlockNum
-/// - **TermOffsets** → `<PackedOffsetStartDeltaBlock, PackedOffsetLengthBlock>`^PackedPayBlockNum
-/// - **PackedPayLengthBlock, PackedOffsetStartDeltaBlock, PackedOffsetLengthBlock** → [`PackedInts`](crate::core::util::packed::packed_ints::PackedInts)
-/// - **SumPayLength** → [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint)
-/// - **PayData** → [`DataOutput::write_byte`](crate::core::store::data_output::DataOutput::write_byte)^SumPayLength
-/// - **Footer** → [`CodecUtil::write_footer`](crate::core::codecs::codec_util::CodecUtil::write_footer)
-///
-/// Notes:
-/// - The order of TermPayloads/TermOffsets will be the same as TermPositions; note that
-///   part of payloads/offsets are stored in `.pos`.
-/// - The procedure how `PackedPayLengthBlock` and `PackedOffsetLengthBlock` are generated is
-///   the same as `PackedFreqBlock` in chapter “Frequencies and Skip Data”. While
-///   `PackedOffsetStartDeltaBlock` follows the same procedure as `PackedDocDeltaBlock`.
-/// - `PackedPayBlockNum` is always equal to `PackedPosBlockNum` for the same term. It is also a
-///   synonym for `PackedOffsetBlockNum`.
-/// - `SumPayLength` is the total length of payloads written within one block; it should be the
-///   sum of PayLengths in that packed block.
-/// - `PayLength` in `PackedPayLengthBlock` is the length of each payload associated with the
-///   current position.
+/// For every full position block, `.pay` stores the enabled parts in the
+/// same occurrence order. Payloads consist of a patched block of lengths,
+/// the sum of those lengths as a VInt, and that many concatenated bytes.
+/// Offsets follow as two patched blocks, first start deltas, then lengths.
+/// The same in-block position selects the corresponding value in each
+/// array, including entries for missing payloads.
 pub struct Lucene101PostingsFormat {
   min_term_block_size: i32,
   max_term_block_size: i32,
@@ -245,28 +190,24 @@ pub struct Lucene101PostingsFormat {
 }
 
 impl Lucene101PostingsFormat {
-  /// Filename extension for some small metadata about how postings are
-  /// encoded.
+  /// Extension for the impact limits and postings file lengths.
   pub const META_EXTENSION: &'static str = "psm";
-  /// Filename extension for document number, frequencies, and skip data.
-  /// See chapter: `Frequencies and Skip Data`
+  /// Extension for document gaps, frequencies and skip data.
   pub const DOC_EXTENSION: &'static str = "doc";
 
-  /// Filename extension for positions.
-  /// See chapter: `Positions`
+  /// Extension for positions and any interleaved occurrence tails.
   pub const POS_EXTENSION: &'static str = "pos";
 
-  /// Filename extension for payloads and offsets.
-  /// See chapter: `Payloads and Offsets`
+  /// Extension for payloads and offsets of full position blocks.
   pub const PAY_EXTENSION: &'static str = "pay";
 
-  /// Size of blocks.
+  /// Number of integers in a full postings block.
   pub const BLOCK_SIZE: usize = ForUtil::BLOCK_SIZE;
 
   #[allow(dead_code)]
   pub const BLOCK_MASK: usize = Self::BLOCK_SIZE - 1;
 
-  /// We insert skip data on every block and every SKIP_FACTOR=32 blocks.
+  /// Number of full level 0 blocks covered by one level 1 skip entry.
   pub const LEVEL1_FACTOR: i32 = 32;
 
   /// Total number of docs covered by level 1 skip data: 32 * 128 = 4,096
@@ -286,11 +227,10 @@ impl Lucene101PostingsFormat {
   pub fn new() -> Result<Self> {
     Self::with_iterm_num(DEFAULT_MIN_BLOCK_SIZE, DEFAULT_MAX_BLOCK_SIZE)
   }
-  /// Creates a [`Lucene101PostingsFormat`] with custom values for `min_block_size` and `max_block_size`
-  /// passed to the block terms dictionary.
-  ///
-  /// See [`Lucene90BlockTreeTermsWriter::new`](Lucene90BlockTreeTermsWriter)
-  /// for details.
+  /// Sets the minimum and maximum number of entries in a term dictionary
+  /// block. The minimum must be at least two and the maximum at least
+  /// both the minimum and `2 * (min_items_in_block - 1)`. These settings
+  /// leave the postings block size at [`Self::BLOCK_SIZE`].
   pub fn with_iterm_num(min_items_in_block: i32, max_items_in_block: i32) -> Result<Self> {
     Self::validate_settings(min_items_in_block, max_items_in_block)?;
     Ok(Self {
@@ -396,34 +336,25 @@ impl PostingsFormat for Lucene101PostingsFormat {
 /// without re-seeking the terms dict.
 #[derive(Default, Clone)]
 pub struct IntBlockTermState {
-  /// file pointer to the start of the doc ids enumeration, in
-  /// [`DOC_EXTENSION`](Lucene101PostingsFormat::DOC_EXTENSION) file
+  /// Start of this term's document data in `.doc`.
   pub doc_start_fp: i64,
 
-  /// file pointer to the start of the positions enumeration, in
-  /// [`POS_EXTENSION`](Lucene101PostingsFormat::POS_EXTENSION) file
+  /// Start of this term's positions in `.pos`.
   pub pos_start_fp: i64,
 
-  /// file pointer to the start of the payloads enumeration, in
-  /// [`PAY_EXTENSION`](Lucene101PostingsFormat::PAY_EXTENSION) file
+  /// Start of this term's packed payload and offset data in `.pay`.
   pub pay_start_fp: i64,
 
-  /// file offset for the last position in the last block, if there are
-  /// more than [`Lucene101PostingsFormat::BLOCK_SIZE`] positions;
-  /// otherwise -1
-  ///
-  /// One might think to use total term frequency to track how many
-  /// positions are left to read as we decode the blocks, and decode
-  /// the last block differently when num_left_positions < BLOCK_SIZE.
-  /// Unfortunately this won't work since the tracking will be messed up
-  /// when we skip blocks as the skipper will only tell us new
-  /// position offset (start of block) and number of positions to skip
-  /// for that block, without telling us how many positions it has
-  /// skipped.
+  /// Byte offset from `pos_start_fp` to the end of the full position
+  /// blocks for terms with more than [`Lucene101PostingsFormat::BLOCK_SIZE`]
+  /// positions. Otherwise the writer stores `-1` in the state and omits
+  /// the offset on disk. A skip gives the new block and position within
+  /// it, so a reader needs this boundary to recognize a VInt tail without
+  /// counting all preceding occurrences.
   pub last_pos_block_offset: i64,
 
-  /// docid when there is a single pulsed posting, otherwise -1. freq is
-  /// always implicitly totalTermFreq in this case.
+  /// Document ID for a single posting, or `-1` for a list. When frequencies
+  /// are indexed, a singleton's frequency equals the total term frequency.
   pub singleton_doc_id: i32,
 
   /// Base block term state

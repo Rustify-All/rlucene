@@ -42,12 +42,15 @@ use crate::test_framework::core::index::test_terms_hash_per_field::TermsHashPerF
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+/// Buffers postings for one field. The index options determine which
+/// frequencies, positions and offsets are encoded. Track payloads actually
+/// seen in the segment and forward tokens to term vectors when requested.
 pub(crate) struct FreqProxTermsWriterPerField {
   pub(super) field_info: Arc<FieldInfo>,
   pub(crate) has_freq: bool,
   pub(crate) has_prox: bool,
   pub(crate) has_offsets: bool,
-  // Set to true if any token had a payload in the current segment.
+  // Set when the position stream records a nonempty payload in this segment.
   pub(crate) saw_payloads: bool,
 
   pub(crate) next_per_field: Option<TermVectorsConsumerPerField>,
@@ -181,6 +184,8 @@ impl FreqProxTermsWriterPerField {
       start_offset - last_offset >= 0,
       "start_offset must not go backwards"
     );
+    // In this stream the delta is relative to the previous start for the term.
+    // The sorting buffer uses the previous end instead.
     let v1 = start_offset - last_offset;
     let v2 = end_offset - start_offset;
 
@@ -234,8 +239,8 @@ impl FreqProxTermsWriterPerField {
       next_per_field.reset(byte_pool);
     }
   }
-  /// Called once per inverted token. This is the primary entry point (for
-  /// first TermsHash); postings use this API.
+  /// Adds one inverted token through the postings stage. This entry point allows
+  /// the downstream writer to record vectors when enabled for the field.
   pub(crate) fn add_with_bytes_ref<AS>(
     &mut self,
     term_bytes: Option<&BytesRef<&[u8]>>,
@@ -269,9 +274,9 @@ impl FreqProxTermsWriterPerField {
   {
     #[cfg(debug_assertions)]
     debug_assert!(self.base.assert_doc_id(doc_id));
-    // We are first in the chain so we must "intern" the
-    // term text into text_start address
-    // Get the text & hash of this term.
+    // Read the attribute bytes first and use them if the caller supplied no term.
+    // Intern the selected bytes in the shared pool so the vector writer can reuse
+    // the text offset.
     let bytes = attribute_source.get_bytes_ref()?;
     let fallback;
     let term_bytes = if let Some(t) = term_bytes {
@@ -427,8 +432,8 @@ impl TermsHashPerFieldBase for FreqProxTermsWriterPerField {
   where
     AS: AttributeSource,
   {
-    // First time we're seeing this term since the last
-    // flush
+    // First occurrence since the last flush. Keep this document pending until
+    // the term appears in another document or the flush iterator reads it.
     let tf = self.get_term_freq(attribute_source)?;
     let postings = self
       .base
@@ -522,7 +527,8 @@ impl TermsHashPerFieldBase for FreqProxTermsWriterPerField {
         postings.last_docs[term_id][0] = doc_id;
         field_state.unique_term_count += 1;
       }
-      // Due to borrow conflict, we add later before handle prox/offset
+      // Write the previous document code after releasing the postings array borrow.
+      // Repeated occurrences in the same document contribute no code here.
       for x in v.into_iter().flatten() {
         self.base.write_vint(0, x, int_pool, byte_pool)?
       }
@@ -539,8 +545,8 @@ impl TermsHashPerFieldBase for FreqProxTermsWriterPerField {
         .term_freqs
         .as_ref()
         .ok_or_else(|| LuceneError::illegal_state("term_freqs not initialized"))?[term_id];
-      // Term not yet seen in the current doc but previously
-      // seen in other doc(s) since the last flush
+      // This term has appeared in the segment, but this is its first occurrence
+      // in the current document.
 
       // Encode the previous document's code and final term frequency. A low bit of
       // one folds a frequency of one into the document code.
@@ -551,7 +557,7 @@ impl TermsHashPerFieldBase for FreqProxTermsWriterPerField {
         v[1] = Some(freq);
       }
 
-      // Init freq for the current document
+      // Start the pending frequency with the frequency contributed by this token.
       postings
         .term_freqs
         .as_mut()
@@ -568,7 +574,8 @@ impl TermsHashPerFieldBase for FreqProxTermsWriterPerField {
           .as_mut()
           .ok_or_else(|| LuceneError::illegal_state("last_offsets not initialized"))?[term_id] = 0;
       }
-      // Due to borrow conflict, we add later before handle prox/offset
+      // The previous document code and optional frequency can now be written
+      // without borrowing the postings array during the stream writes.
       for x in v.into_iter().flatten() {
         self.base.write_vint(0, x, int_pool, byte_pool)?
       }
@@ -600,6 +607,8 @@ impl TermsHashPerFieldBase for FreqProxTermsWriterPerField {
         .as_mut()
         .ok_or_else(|| LuceneError::illegal_state("term_freqs not initialized"))?;
       let term_freq = &mut term_freqs[term_id];
+      // Another occurrence in the same document updates the pending frequency.
+      // Positions for this term are relative to its previous occurrence in the document.
       let freq = term_freq
         .checked_add(tf)
         .ok_or_else(|| LuceneError::illegal_state("term frequency overflow"))?;
@@ -659,7 +668,7 @@ impl Ord for FreqProxTermsWriterPerField {
 pub(crate) struct FreqProxPostingsArray {
   pub(crate) term_freqs: Option<Vec<i32>>, /* # times this term occurs in
                                             * the current doc  */
-  // Per-term [last document ID, prior document code], without element padding.
+  // Per term, the last document ID and its pending code, stored as two adjacent i32s.
   pub(crate) last_docs: Vec<[i32; 2]>,
   pub(crate) last_positions: Option<Vec<i32>>, /* Last position where this term
                                                 * occurred  */
@@ -667,7 +676,7 @@ pub(crate) struct FreqProxPostingsArray {
   pub(crate) parent: ParallelPostingsArray,
 }
 impl FreqProxPostingsArray {
-  // Creates FreqProxPostingsArray
+  // Allocates per-term state for the selected streams. Offsets require positions.
   pub(crate) fn new(size: usize, write_freqs: bool, write_prox: bool, write_offsets: bool) -> Self {
     let mut term_freqs = None;
     if write_freqs {

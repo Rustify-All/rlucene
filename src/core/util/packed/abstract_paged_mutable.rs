@@ -183,6 +183,7 @@ where
     Ok(Some(self.resize(new_size)?))
   }
 
+  /// Returns a larger copy with room for at least one more value.
   pub fn grow(&self) -> Result<Option<AbstractPagedMutable<T>>> {
     self.grow_with_size(self.size() + 1)
   }
@@ -247,7 +248,7 @@ pub enum AbstractPagedMutableBaseEnum {
   GrowableWriter(PagedGrowableWriter),
 }
 impl Default for AbstractPagedMutableBaseEnum {
-  /// for padding using
+  /// Uses the default fixed-width paged buffer as a placeholder.
   fn default() -> Self {
     AbstractPagedMutableBaseEnum::Mutable(PagedMutable::default())
   }

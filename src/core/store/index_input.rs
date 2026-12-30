@@ -33,20 +33,17 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// Provides random-access input operations for files within a
-/// [`Directory`](crate::core::store::directory::Directory).
-///
-/// Each input maintains its own position. To read the same file from several
-/// threads, create a separate cursor with `try_clone` for each reader. Clones
-/// share the underlying resource and can seek independently. Clone the cursor
-/// between reads, while its position is stable.
+/// Reads files in a [`Directory`](crate::core::store::directory::Directory).
+/// Each input maintains a position. Where supported, use `try_clone` between
+/// reads to create independent cursors at the same position for concurrent
+/// readers. Some inputs, such as checksum streams, reject cloning or seeking
+/// backwards.
 ///
 /// # Resource lifetime
-///
-/// The original input owns the logical lifetime of the resource. Call `close`
-/// on the original after all readers have finished. Do not rely on a clone
-/// remaining readable afterward. Implementations that track the shared closed
-/// state report `AlreadyClosed` on subsequent reads.
+/// Call `close` on the original after all readers have finished. Closing it
+/// can invalidate clones or slices that depend on a shared file handle.
+/// Other implementations keep independent closed flags. Do not rely on a
+/// clone remaining readable after closing the original.
 pub trait IndexInput: DataInput + TryClone + CloseableRef {
   /// The index input type returned by slicing operations.
   type IndexInput: IndexInput;
@@ -148,8 +145,8 @@ pub trait IndexInput: DataInput + TryClone + CloseableRef {
     Ok(None)
   }
 
-  /// Optional immutable native-float view. Unknown inputs and wrappers keep
-  /// their existing buffered behavior; this never reads or advances a cursor.
+  /// Requests an immutable native-float view without advancing the cursor.
+  /// The default returns `None` so callers can fall back to buffered reads.
   fn mapped_float_vectors(&self, _dimension: usize, _count: usize) -> Option<MappedFloatVectors> {
     None
   }
@@ -181,7 +178,7 @@ impl IndexInputEnum {
 }
 
 impl CloseableRef for IndexInputEnum {
-  /// Closes the underlying input to further operations.
+  /// Delegates close to the active input, including its resource-sharing rules.
   fn close(&self) -> Result<()> {
     match self {
       IndexInputEnum::Fs(inner) => inner.close(),
@@ -457,8 +454,7 @@ impl IndexInput for IndexInputEnum {
   }
 }
 
-/// Implementations call this to build the resource description for a slice of
-/// this [`IndexInput`].
+/// Formats a slice label for use in an input’s resource description.
 pub fn get_full_slice_description(slice_description: &str) -> String {
   format!(" [slice={slice_description}] ")
 }

@@ -53,8 +53,8 @@ where
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
 {
-  /// Returns the number of matches of required clauses, `-1` if unknown, or
-  /// the total number of documents if there are no required clauses.
+  /// Counts the intersection of required clauses. Returns the live document count if
+  /// there are none and `-1` if the intersection cannot be inferred.
   fn req_count(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -74,9 +74,8 @@ where
       let count = weighted_clause.weight.count(context, searcher)?;
 
       if count == -1 || count == 0 {
-        // If the count of one clause is unknown, then the count of the conjunction is unknown
-        // too. If one clause doesn't match any docs then the conjunction doesn't match any docs
-        // either.
+        // Return immediately on an unknown or empty clause. An empty required clause
+        // rules out all documents.
         return Ok(count);
       } else if count == num_docs {
         // the query matches all docs, it can be safely ignored
@@ -94,8 +93,8 @@ where
     Ok(req_count)
   }
 
-  /// Return the number of matches of optional clauses, or -1 if unknown, or 0 if there are no
-  /// optional clauses.
+  /// Counts the union of clauses with the requested occurrence (optional or prohibited).
+  /// Returns zero for an empty union and `-1` when the count cannot be inferred.
   fn opt_count(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -122,13 +121,12 @@ where
         unknown_count = true;
         continue;
       } else if count == num_docs {
-        // If either clause matches all docs, then the disjunction matches all docs.
+        // One clause covering all live documents determines the entire union.
         return Ok(count);
       } else if count == 0 {
-        // We can safely ignore this clause, it doesn't affect the count.
+        // A clause matching no documents leaves the union unchanged.
       } else if opt_count == 0 {
-        // This is the first clause we see that has a non-zero count, it becomes the count of
-        // the disjunction.
+        // Keep the first nonzero count as long as no other clause creates uncertainty.
         opt_count = count;
       } else {
         // Two clauses have counts in `1..num_docs`, so we can't figure out the number of
@@ -137,8 +135,8 @@ where
       }
     }
 
-    // If at least one of clauses has a number of matches that is unknown and no clause matches all
-    // docs, then the number of matches of the disjunction is unknown.
+    // An unknown clause count or two partially matching clauses leave the union size
+    // unknown unless a clause covering every live document was found.
     Ok(if unknown_count { -1 } else { opt_count })
   }
 }
@@ -149,9 +147,8 @@ where
   IRC: IndexReaderContext + 'static,
 {
   fn is_cacheable(&self, ctx: &LeafReaderContext<IRCLeafReader<IRC>>) -> Result<bool> {
-    // Disallow caching large boolean queries to not encourage users
-    // to build large boolean queries as a workaround to the fact that
-    // we disallow caching large TermInSetQueries.
+    // Apply the multi-term Boolean rewrite threshold to avoid caching large disjunctions
+    // that could bypass the cache restriction for large term sets.
     if self.query.clauses().len() > BOOLEAN_REWRITE_TERM_COUNT_THRESHOLD {
       return Ok(false);
     }
@@ -285,11 +282,8 @@ where
         subs,
       ))
     } else {
-      // Replicating the same floating-point errors as the scorer does is quite
-      // complex (essentially because of how ReqOptSumScorer casts intermediate
-      // contributions to the score to floats), so in order to make sure that
-      // explanations have the same value as the score, we pull a scorer and
-      // use it to compute the score.
+      // Use the scorer’s value for the explanation. Summing the clause explanations can
+      // round differently, for example when ReqOptSumScorer narrows intermediate results.
 
       let mut scorer = self
         .scorer(context, searcher)?
@@ -339,8 +333,7 @@ where
         },
       }
     }
-    // scorer simplifications:
-    // If every remaining optional clause must match, treat each one as required.
+    // If every remaining optional clause must match, move those suppliers to MUST.
     if (should.len() as i32) == min_should_match {
       if must.is_empty() {
         must = std::mem::take(&mut should);
@@ -392,9 +385,9 @@ where
     {
       self.req_count(context, searcher)?
     } else {
-      // The query has a non-zero min-should match. We could handle some cases, e.g.
-      // `min_should_match` is N and N `SHOULD` clauses match all documents, but are there
-      // real-world queries that would benefit from Lucene handling this case?
+      // There is no simple required-clause count here. A nonzero optional minimum may
+      // require checking overlaps, although special cases such as enough match-all
+      // alternatives could be inferred.
       -1
     };
 
@@ -428,7 +421,7 @@ pub(crate) struct WeightedBooleanClause<
 > where
   SIM: Similarity,
 {
-  // The immutable parent query owns the clause for the lifetime of this weight.
+  // Use an index into the parent query’s immutable clause list to avoid copying the clause.
   pub(crate) clause_index: usize,
   pub(crate) weight: QueryWeight<IRC, SIM>,
 }

@@ -24,8 +24,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::fixed_bit_set::FixedBitSet;
 use std::sync::Arc;
 
-/// Accumulator for documents that have a value for a field.
-/// This is optimized for the case where all documents have a value.
+/// Accumulates document IDs with a field value. A dense prefix starting at zero
+/// needs only a count. The first gap switches the representation to a bit set.
 pub struct DocsWithFieldSet {
   set: Option<Arc<FixedBitSet>>,
   cardinality: i32,
@@ -48,10 +48,8 @@ impl DocsWithFieldSet {
       finish: false,
     }
   }
-  /// Adds a document to the set.
-  ///
-  /// # Parameters
-  /// - `doc_id`: The document ID to be added.
+  /// Adds an ID in strictly increasing order. Rejects repeated or decreasing IDs,
+  /// changes after finishing and attempts to mutate a shared bit set.
   pub fn add(&mut self, doc_id: i32) -> Result<()> {
     if doc_id <= self.last_doc_id {
       return Err(LuceneError::illegal_argument(format!(

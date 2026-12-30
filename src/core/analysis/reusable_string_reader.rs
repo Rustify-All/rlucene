@@ -18,7 +18,10 @@ use std::sync::Arc;
 
 use crate::core::analysis::reader::Reader;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-/// Internal reader that allows a string reader to be reused by an analyzer's token stream.
+/// Internal reader for borrowed text and analyzer normalization.
+/// Setting a value copies the UTF-8 text into shared storage and resets
+/// the byte cursor. Reading past the end or closing the reader releases
+/// its reference. Further reads report EOF until a new value is set.
 #[derive(Debug, Clone)]
 pub struct ReusableStringReader {
   pos: usize,

@@ -23,19 +23,16 @@ use crate::core::index::BinaryValueEnum;
 use crate::core::index::indexable_field::IndexableField;
 use crate::core::util::error::lucene_error::Result;
 
-/// Documents are the unit of indexing and search.
+/// A document is the unit of indexing and search. It owns an ordered
+/// collection of [`Fields`]. Field names can repeat, and values may be
+/// text, bytes, numbers or other data supported by the field type.
 ///
-/// A Document is a set of fields. Each field has a name and a textual value. A
-/// field may be
-/// [`IndexableFieldType::stored`](crate::core::index::indexable_field_type::IndexableFieldType::stored) with the document, in which case it is returned with search hits
-/// on the document. Thus each document should typically contain one or more
-/// stored fields which uniquely identify it.
-///
-/// Note that fields which are *not*
-/// [`IndexableFieldType::stored`](crate::core::index::indexable_field_type::IndexableFieldType::stored)
-/// are *not* available in documents retrieved from the index, e.g. with
-/// [`ScoreDoc::doc`](crate::core::search::score_doc::ScoreDoc) or
-/// [`StoredFields::document(i32)`](crate::core::index::stored_fields::StoredFields::document).
+/// A search hit supplies a [document ID](crate::core::search::score_doc::ScoreDoc).
+/// Use it with [`StoredFields::document`](crate::core::index::stored_fields::StoredFields::document)
+/// to load the fields marked [`stored`](crate::core::index::indexable_field_type::IndexableFieldType::stored).
+/// To identify a hit outside the index, include a stored identifier in the
+/// document. Fields used only for indexing are unavailable in the retrieved
+/// document.
 pub struct Document {
   fields: Vec<Fields>,
 }
@@ -50,12 +47,12 @@ impl Document {
   pub fn new() -> Self {
     Document { fields: Vec::new() }
   }
-  /// Adds a field to a document. Several fields may be added with the same
-  /// name. In this case, if the fields are indexed, their text is treated
-  /// as though appended for the purposes of search.
+  /// Appends a field, preserving insertion order and repeated names.
+  /// Repeated indexed text fields contribute terms to the same field.
+  /// The analyzer can insert position and offset gaps between values.
   ///
-  /// Adding a field changes this document before indexing. To update an
-  /// indexed document, delete it from the index and add the new version.
+  /// Adding a field changes this in-memory document. To replace an indexed
+  /// document, delete the old version and index the new one.
   #[inline(always)]
   pub fn add<T>(&mut self, field: T)
   where
@@ -197,19 +194,11 @@ impl Document {
     }
     Ok(result)
   }
-  /// Returns the string value of the field with the given name if any exist
-  /// in this document, or `None`. If multiple fields exist with this
-  /// name, this method returns the first value added. If only binary
-  /// fields with this name exist, returns `None`. For a numeric
-  /// [`StoredField`](crate::core::document::stored_field::StoredField), it returns the string value of the number. To get the
-  /// actual numeric field instance, use [`Self::get_field`].
-  ///
-  /// # Parameters
-  /// - `name`: the name of the field.
-  ///
-  /// # Returns
-  /// An `Option<Cow<str>>`,  `None` means no string value is found (e.g.,
-  /// for binary fields).
+  /// Returns the string value of the first field named `name`. A numeric
+  /// [`StoredField`](crate::core::document::stored_field::StoredField) yields
+  /// the number as a string. If the first matching field has no string
+  /// value, or no field matches, this returns `None`. Use [`Self::get_field`]
+  /// for the field itself or [`Self::get_values`] for all string values.
   pub fn get(&self, name: &str) -> Result<Option<Cow<'_, str>>> {
     for field in &self.fields {
       if field.name() == name {
@@ -222,7 +211,7 @@ impl Document {
     }
     Ok(None)
   }
-  /// Removes all the fields from document.
+  /// Removes all fields and retains the allocation for reuse.
   pub fn clear(&mut self) {
     self.fields.clear();
   }

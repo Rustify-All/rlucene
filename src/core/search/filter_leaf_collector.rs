@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// A leaf collector wrapper forwards collection to the wrapped LeafCollector.
+// Marker for leaf collector wrappers. Concrete collectors hold their own delegate
+// and implement forwarding in their `LeafCollector` methods.
 #[allow(dead_code)]
 pub struct FilterLeafCollector;

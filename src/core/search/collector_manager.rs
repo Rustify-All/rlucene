@@ -17,29 +17,20 @@
 use crate::core::search::collector::Collector;
 use crate::core::util::error::lucene_error::Result;
 
-/// A manager of collectors. This trait supports parallel search execution and has
-/// two main methods:
+/// Coordinates collectors for parallel searches. [`Self::new_collector`] supplies a fresh
+/// collector for each task. All collectors in a search must use the same score mode. Once
+/// the tasks finish, [`Self::reduce`] combines their results.
 ///
-/// - [`CollectorManager::new_collector`], which must return a NEW collector which will be used to
-///   collect a certain set of leaves.
-/// - [`CollectorManager::reduce`], which will be used to reduce the results of individual
-///   collections into a meaningful result. This method is only called after all leaves have been
-///   fully collected.
+/// A leaf can be split across tasks. Different collectors may receive the same
+/// [`LeafReaderContext`](crate::core::index::leaf_reader_context::LeafReaderContext)
+/// through [`Collector::get_leaf_collector`]. Coordinate any work that should run just
+/// once per segment in the manager.
 ///
-/// **Note:** Multiple
-/// [`LeafCollector`](crate::core::search::leaf_collector::LeafCollector)s may be requested for the
-/// same [`LeafReaderContext`](crate::core::index::leaf_reader_context::LeafReaderContext) via
-/// [`Collector::get_leaf_collector`] across the different [`Collector`]s returned by
-/// [`CollectorManager::new_collector`]. Any computation or logic that needs to happen once per
-/// segment requires specific handling in the collector manager implementation, because the
-/// collection of an entire segment may be split across threads.
-///
-/// See also
-/// [`IndexSearcher::search_with_collector_manager`](crate::core::search::index_searcher::IndexSearcher::search_with_collector_manager).
+/// See [`IndexSearcher::search_with_collector_manager`](crate::core::search::index_searcher::IndexSearcher::search_with_collector_manager).
 ///
 /// This API is experimental.
 pub trait CollectorManager {
-  /// The per-shard/per-task collector type to create.
+  /// The collector type assigned to each search task.
   type C: Collector;
 
   /// The final reduced result type.
@@ -48,11 +39,9 @@ pub trait CollectorManager {
   /// Return a new collector. This **must return a different instance on each call**.
   fn new_collector(&self) -> Result<Self::C>;
 
-  /// Reduce the results of individual collectors into a meaningful result.
-  ///
-  /// For instance, a [`TopDocsCollector`](crate::core::search::top_docs_collector::TopDocsCollector) would compute the `top_docs()` of each collector
-  /// and then combine the hits with `merge_top_docs`. This **must be called after**
-  /// collection is finished on all provided collectors.
+  /// Consumes the collectors after collection has finished on all of them. For example,
+  /// a top-score manager can gather each collector’s hits and merge the score-ordered
+  /// lists with `merge_top_docs`.
   fn reduce(&self, collectors: Vec<Self::C>) -> Result<Self::T>;
 }
 

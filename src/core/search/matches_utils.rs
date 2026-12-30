@@ -26,11 +26,13 @@ use crate::core::util::error::lucene_error::Result;
 use std::cell::{Cell, OnceCell};
 use std::sync::LazyLock;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Keep the Lucene helper name searchable alongside the module functions.
 pub struct MatchesUtils;
 
 /// A match with no term positions, such as a point or doc values match.
 pub static MATCH_WITH_NO_TERMS: LazyLock<MatchWithNoTerms> = LazyLock::new(|| MatchWithNoTerms);
+/// Reports a document match without a field iterator or submatches.
+/// Used by [`MATCH_WITH_NO_TERMS`].
 pub struct MatchWithNoTerms;
 impl Matches for MatchWithNoTerms {
   type Iterator<'a> = crate::core::search::dummy::dummy_matches_iterator::DummyMatchesIterator;
@@ -115,8 +117,10 @@ where
   }
 }
 
-/// Combines subquery matches into one result. An empty input yields `None`.
-/// If all matches lack term details, the combined result preserves that fact.
+/// Returns `None` for an empty input and a single positionless match if every
+/// entry is [`MatchWithNoTerms`]. Return a sole detailed match directly. With
+/// multiple detailed matches, combine the original list, including entries
+/// without term details.
 pub fn from_sub_matches<'a, IRC: IndexReaderContext + 'static, SIM>(
   mut sub_matches: Vec<QueryWeightMatches<'a, IRC, SIM>>,
 ) -> Option<QueryWeightMatches<'a, IRC, SIM>>

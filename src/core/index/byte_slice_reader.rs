@@ -24,8 +24,9 @@ use crate::core::util::group_vint_util::GroupVIntUtil;
 use crate::core::util::{BYTE_BLOCK_MASK, BYTE_BLOCK_SIZE, ByteBlockPool, TryIntoInt};
 use std::fmt::{Display, Formatter};
 
-/// IndexInput that knows how to read the byte slices written by Posting and PostingVector.
-/// We read the bytes in each slice until we hit the end of that slice at which point we read the forwarding address of the next slice and then jump to it.
+/// Reads postings and term-vector streams from a borrowed byte block pool. Each
+/// intermediate slice ends with a four-byte little-endian offset into the pool.
+/// Follow it to the next slice and stop at the supplied end index in the last one.
 pub(crate) struct ByteSliceReader<'a> {
   pool: &'a ByteBlockPool,
   buffer_upto: usize,
@@ -72,7 +73,7 @@ impl<'a> ByteSliceReader<'a> {
     let first_size = ByteSlicePool::LEVEL_SIZE_ARRAY[0] as usize;
 
     if start_index + first_size >= end_index {
-      // Only one slice
+      // The entire stream fits in the first slice. No forwarding address is needed.
       self.limit = end_index & BYTE_BLOCK_MASK as usize;
     } else {
       self.limit = self.upto + first_size - 4;
@@ -134,11 +135,11 @@ impl<'a> ByteSliceReader<'a> {
     self.upto = next_index & BYTE_BLOCK_MASK as usize;
 
     if next_index + new_size >= self.end_index {
-      // Final slice
+      // Use the stream end as the exclusive limit in the final slice.
       debug_assert!(self.end_index - next_index > 0);
       self.limit = self.end_index - self.buffer_offset;
     } else {
-      // Intermediate slice (reserve 4 bytes for forwarding address)
+      // Stop before the four-byte forwarding address in an intermediate slice.
       self.limit = self.upto + new_size - 4;
     }
     Ok(())

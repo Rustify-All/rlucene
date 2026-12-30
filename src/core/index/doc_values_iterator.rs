@@ -18,21 +18,13 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 pub trait DocValuesIterator: DocIdSetIterator {
-  /// Advances the iterator to exactly `target` and returns whether `target`
-  /// has a value.
+  /// Advances to the requested document and returns whether it has a value.
+  /// The target must be a valid document ID in `0..max_doc` and must not
+  /// precede the current [`DocIdSetIterator::doc_id`].
   ///
-  /// # Parameters
-  /// - `target`: The target document ID to advance to. `Target` must be
-  ///   greater than or equal to the current document ID
-  ///   ([`doc_id()`](DocIdSetIterator::doc_id)) and must be a valid document
-  ///   ID (i.e., `target >= 0` and `target < max_doc`).
-  ///
-  /// # Returns
-  /// `true` if `target` has a value, otherwise returns `false`.
-  ///
-  /// # Note
-  /// After this method returns, [`doc_id()`](DocIdSetIterator::doc_id)
-  /// will return the value of `target`.
+  /// After a successful call, the current ID equals the target even if the
+  /// result is `false`. The default implementation returns a not-implemented
+  /// error. Concrete iterators supply the positioning logic.
   fn advance_exact(&mut self, _target: i32) -> Result<bool> {
     Err(LuceneError::not_implemented(""))
   }

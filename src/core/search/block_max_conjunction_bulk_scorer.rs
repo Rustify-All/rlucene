@@ -26,13 +26,14 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::math_util::MathUtil;
 use smallvec::SmallVec;
 
-/// BulkScorer implementation of [`BlockMaxConjunctionScorer`](crate::core::search::block_max_conjunction_scorer) that focuses on top-level
-/// conjunctions over clauses that do not have two-phase iterators. Use a [`DefaultBulkScorer`](crate::core::search::weight::DefaultBulkScorer)
-/// around a [`BlockMaxConjunctionScorer`](crate::core::search::block_max_conjunction_scorer) if you need two-phase support. Another difference with
-/// [`BlockMaxConjunctionScorer`](crate::core::search::block_max_conjunction_scorer) is that this scorer computes scores on the fly in order to be
-/// able to skip evaluating more clauses if the total score would be under the minimum competitive
-/// score anyway. This generally works well because computing a score is cheaper than decoding a
-/// block of postings.
+/// Bulk scoring for a top-level conjunction of at least two clauses without two-phase
+/// iterators. For two-phase matching, use
+/// [`DefaultBulkScorer`](crate::core::search::weight::DefaultBulkScorer) with
+/// [`BlockMaxConjunctionScorer`](crate::core::search::block_max_conjunction_scorer::BlockMaxConjunctionScorer).
+///
+/// With a positive competitive threshold, score matching clauses as they advance. The
+/// partial score and the remaining upper bounds can rule out a document before another
+/// clause decodes a postings block. Otherwise wait for all clauses to match before scoring.
 pub struct BlockMaxConjunctionBulkScorer<S> {
   pub(super) scorable: DocAndScore,
   sum_of_other_clauses: Box<[f64]>,
@@ -51,8 +52,8 @@ where
     }
     // Use the least costly scorers as leads, preserving input order for equal costs.
     costs.sort_by_key(|entry| entry.1);
-    // Map each original position to its sorted destination, then resolve each cycle.
-    // Keep Scorers in their original allocation; only costs and indices use inline storage.
+    // Map original positions to sorted destinations and resolve the permutation in place.
+    // The cost and index buffers can stay inline for small conjunctions.
     let mut destinations: SmallVec<usize, 8> =
       SmallVec::from_iter(std::iter::repeat_n(0, scorers_list.len()));
     for (destination, &(source, _)) in costs.iter().enumerate() {
@@ -87,6 +88,8 @@ where
       max_window_score += max_clause_score;
     }
 
+    // Turn the maxima into suffix sums. Entry i bounds the score still available before
+    // checking clause i and every clause after it.
     if self.sum_of_other_clauses.len() >= 2 {
       for i in (0..self.sum_of_other_clauses.len() - 1).rev() {
         self.sum_of_other_clauses[i] += self.sum_of_other_clauses[i + 1];
@@ -104,7 +107,7 @@ where
     max_window_score: f32,
   ) -> Result<()> {
     if max_window_score < self.scorable.min_competitive_score {
-      // no hits are competitive
+      // Even the sum of the window’s maximum scores falls below the threshold.
       return Ok(());
     }
     let scorers_len: i32 = self.scorers.len().try_convert()?;
@@ -130,20 +133,17 @@ where
         doc = self.scorers[0].next_doc()?;
         continue;
       }
-      // Compute the score as we find more matching clauses, in order to skip advancing other
-      // clauses if the total score has no chance of being competitive. This works well because
-      // computing a score is usually cheaper than decoding a full block of postings and
-      // frequencies.
+      // Only score incrementally when the partial score can help us prune. Computing one
+      // score is often cheaper than decoding the next block of postings and frequencies.
       let has_min_comp = self.scorable.min_competitive_score > 0.0;
       let mut current_score: f64 = if has_min_comp {
         self.scorers[0].score()? as f64
       } else {
         0.0
       };
-      // This is the same logic as in the below for loop, specialized for the 2nd least costly
-      // clause. Keeping this specialization helps the optimizer.
+      // Specialize the loop below for the second-cheapest clause to help the optimizer.
 
-      // First check if we have a chance of having a match based on max scores
+      // Before advancing the second lead, bound the score with all remaining clause maxima.
       if has_min_comp
         && (MathUtil::sum_upper_bound(current_score + sum_other_at_1, scorers_len) as f32)
           < self.scorable.min_competitive_score
@@ -176,7 +176,7 @@ where
       }
 
       for (idx, iter) in other.iter_mut().enumerate() {
-        // First check if we have a chance of having a match based on max scores
+        // Include the current clause in the remaining bound until it has been scored.
         if has_min_comp
           && (MathUtil::sum_upper_bound(
             current_score + self.sum_of_other_clauses[idx + 2],
@@ -217,7 +217,7 @@ where
 
       // Collecting the last hit may have raised the minimum competitive score.
       if max_window_score < self.scorable.min_competitive_score {
-        // no more hits are competitive
+        // The updated threshold rules out the rest of this window.
         return Ok(());
       }
       doc = self.scorers[0].next_doc()?;
@@ -243,8 +243,8 @@ where
 
     while window_min < max {
       let shallow = self.scorers[0].advance_shallow(window_min)?;
-      // Use impacts of the least costly scorer to compute windows
-      // The window's upper document bound is inclusive.
+      // Use the cheapest scorer’s impact boundary. It is inclusive, whereas score_window
+      // expects an exclusive end.
       let window_max = shallow.min(max - 1);
 
       let mut max_window_score = f32::INFINITY;

@@ -23,17 +23,17 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::hnsw::blocking_float_heap::BlockingFloatHeap;
 use crate::core::util::hnsw::float_heap::FloatHeap;
 
-/// MultiLeafKnnCollector is a specific KnnCollector that can exchange the top collected results
-/// across segments through a shared global queue.
+/// Collects hits locally and shares competitive similarities across leaves.
+/// The global heap contains scores. The local collector retains the document IDs.
 pub struct MultiLeafKnnCollector<'a, A> {
-  /// interval to synchronize the local and global queues, as a number of visited vectors
+  /// Bit mask applied to the visited count to decide when to share scores.
   pub(crate) interval: usize,
-  /// the global queue of the highest similarities collected so far across all segments
+  /// Highest similarities reported by all leaves so far.
   pub(crate) global_similarity_queue: &'a BlockingFloatHeap,
-  /// the local queue of the highest similarities if we are not competitive globally
-  /// the size of this queue is defined by greediness
+  /// Local scores that cap how aggressively the shared threshold can prune this leaf.
+  /// The heap holds at least one score, even with maximum greediness.
   pub(crate) non_competitive_queue: FloatHeap,
-  /// the queue of the local similarities to periodically update with the global queue
+  /// Up to k best scores offered since the last update of the global heap.
   pub(crate) updates_queue: FloatHeap,
   pub(crate) updates_scratch: Box<[f32]>,
   pub(crate) k_results_collected: bool,
@@ -45,18 +45,12 @@ impl<'a, A> MultiLeafKnnCollector<'a, A>
 where
   A: AbstractKnnCollector,
 {
-  /// greediness of globally non-competitive search: (0,1]
+  /// Fraction controlling local pruning, between zero and one inclusive.
   const DEFAULT_GREEDINESS: f32 = 0.9f32;
   const DEFAULT_INTERVAL: usize = 0xff;
 
-  /// Create a new MultiLeafKnnCollector.
-  ///
-  /// # Arguments
-  ///
-  /// * `k` - the number of neighbors to collect
-  /// * `global_similarity_queue` - the global queue of the highest similarities collected so far
-  ///   across all segments
-  /// * `sub_collector` - the local collector
+  /// Wraps `sub_collector` for `k` neighbors using the shared similarity heap.
+  /// Defaults to greediness 0.9 and a visited-count mask of `0xff`.
   pub fn new(
     k: usize,
     global_similarity_queue: &'a BlockingFloatHeap,
@@ -71,16 +65,11 @@ where
     )
   }
 
-  /// Create a new MultiLeafKnnCollector.
+  /// Shares scores with `global_similarity_queue` while retaining hits in `sub_collector`.
   ///
-  /// # Arguments
-  ///
-  /// * `k` - the number of neighbors to collect
-  /// * `greediness` - the greediness of the global search
-  /// * `interval` - (by number of collected values) the interval to synchronize the local and
-  ///   global queues
-  /// * `global_similarity_queue` - the global queue of the highest similarities collected so far
-  /// * `sub_collector` - the local collector
+  /// `greediness` ranges from zero to one. The local heap that limits pruning holds
+  /// `max(1, round((1 - greediness) * k))` scores. `interval` must be nonzero. It is
+  /// a bit mask, so `0xff` tests for multiples of 256 visited vectors.
   pub fn with_params(
     k: usize,
     greediness: f32,
@@ -149,7 +138,8 @@ where
     let mut global_sim_updated = self.non_competitive_queue.offer(similarity);
 
     if self.k_results_collected {
-      // Synchronize when the first k hits arrive and periodically thereafter.
+      // Share scores as soon as the local collector fills, then when all visited
+      // count bits selected by the mask are zero.
       if first_k_results_collected
         || (AbstractKnnCollector::visited_count(&self.sub_collector) & self.interval) == 0
       {

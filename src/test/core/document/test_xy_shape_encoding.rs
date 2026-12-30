@@ -26,7 +26,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 use rand::Rng;
 use rand::prelude::StdRng;
 
-/// Test case for LatLonShape encoding
+/// Runs the shared triangle encoding tests with Cartesian coordinates converted to `f32`.
 pub struct TestXYShapeEncoding;
 impl BaseShapeEncodingTestCase for TestXYShapeEncoding {
   fn encode_x(&self, x: f64) -> Result<i32> {

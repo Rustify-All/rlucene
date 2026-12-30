@@ -60,9 +60,7 @@ use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Search for all (approximate) vectors above a similarity threshold.
-///
-/// This API is experimental.
+/// Experimental approximate search for vectors whose similarity meets or exceeds a threshold.
 pub trait AbstractVectorSimilarityQuery: QueryBase {
   fn base(&self) -> &AbstractVectorSimilarityQueryBase;
 
@@ -141,17 +139,13 @@ pub struct AbstractVectorSimilarityQueryBase {
 }
 
 impl AbstractVectorSimilarityQueryBase {
-  /// Search for all (approximate) vectors above a similarity threshold using
-  /// [`VectorSimilarityCollector`]. If a filter is applied, it traverses as many
-  /// nodes as the cost of the filter, and then falls back to exact search if
-  /// results are incomplete.
+  /// Searches the indexed vector `field` with a [`VectorSimilarityCollector`]. The graph
+  /// traversal threshold `traversal_similarity` can equal or fall below `result_similarity`.
+  /// A score equal to the result threshold qualifies.
   ///
-  /// # Parameters
-  ///
-  /// - `field`: A field that has been indexed as a vector field.
-  /// - `traversal_similarity`: Lower similarity score for graph traversal.
-  /// - `result_similarity`: Higher similarity score for result collection.
-  /// - `filter`: A filter applied before the vector search.
+  /// With a `filter`, limit approximate visits to the number of live filter matches. If the
+  /// traversal is incomplete and there is no timeout, score the accepted documents exactly
+  /// as the caller advances the iterator.
   pub(crate) fn new(
     field: String,
     traversal_similarity: f32,
@@ -363,7 +357,7 @@ where
     let live_docs = reader.get_live_docs()?;
     match &self.filter_weight {
       None => {
-        // Without a filter, search all live documents and use the largest possible visit limit.
+        // Without a filter, search live documents with a visit limit of i32::MAX.
         let results = self.query.approximate_search(
           context,
           live_docs.as_ref(),
@@ -378,7 +372,7 @@ where
       Some(filter_weight) => {
         let scorer = match filter_weight.scorer(context, searcher)? {
           Some(scorer) => scorer,
-          // If the filter does not match any documents
+          // No filter scorer means there are no candidates in this leaf.
           None => return Ok(None),
         };
         // Collect every live match. TODO: When there are no deletions,
@@ -410,7 +404,8 @@ where
               .map(|supplier| Box::new(supplier).into()),
           )
         } else {
-          // Return a lazy-loading iterator
+          // Intersect accepted documents with the vector scorer and check the threshold
+          // lazily as the caller advances, without reusing partial approximate hits.
           Ok(
             FilteredVectorSupplier::<IRC, Q>::from_accept_docs(
               self.boost,

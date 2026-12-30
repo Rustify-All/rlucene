@@ -19,23 +19,18 @@ use crate::core::index::field_info::FieldInfo;
 use crate::core::store::DataInput;
 use crate::core::util::error::lucene_error::Result;
 
-/// Expert: provides a low-level means of accessing the stored field values in
-/// an index.
+/// Visits stored field values individually. Avoid loading or visiting another document on
+/// the same reader from a callback. Most codecs reuse internal state and cannot handle
+/// reentrant visits.
 ///
-/// # NOTE
-/// a [`StoredFieldVisitor`] implementation should not try to load or visit other
-/// stored documents in the same reader because the implementation of stored
-/// fields for most codecs is not reentrant and you will see strange errors
-/// as a result.
-///
-/// See [`DocumentStoredFieldVisitor`](crate::core::document::document_stored_field_visitor::DocumentStoredFieldVisitor), which is a [`StoredFieldVisitor`] that builds the [`Document`](crate::core::document::document::Document)
-/// containing all stored fields.
+/// Use [`DocumentStoredFieldVisitor`](crate::core::document::document_stored_field_visitor::DocumentStoredFieldVisitor)
+/// to build a [`Document`](crate::core::document::document::Document) from all or selected
+/// stored fields.
 pub trait StoredFieldVisitor {
-  /// Expert: Process a binary field directly from the DataInput.
-  /// Implementors of this method must read `length` bytes from the given
-  /// [`DataInput`]. Default implementation reads all bytes before
-  /// delegating to `binary_field`, borrowing a contiguous input when possible
-  /// or borrowing an input-owned scratch buffer for fallback reads.
+  /// Processes a binary field directly from the input. An override must consume exactly
+  /// `length` bytes on success. The default uses [`DataInput::get_bytes`] and passes the
+  /// borrowed or owned bytes to [`Self::binary_field`]. Borrowed bytes may refer to the
+  /// input’s own scratch buffer.
   fn binary_field_with_input<S, DI>(
     &mut self,
     field_info: &FieldInfo,
@@ -77,7 +72,7 @@ pub trait StoredFieldVisitor {
     Ok(())
   }
 
-  /// Process an int numeric field.
+  /// Processes a stored `i32` value.
   fn int_field<S>(
     &mut self,
     _field_info: &FieldInfo,
@@ -90,7 +85,7 @@ pub trait StoredFieldVisitor {
     Ok(())
   }
 
-  /// Process a long numeric field.
+  /// Processes a stored `i64` value.
   fn long_field<S>(
     &mut self,
     _field_info: &FieldInfo,
@@ -103,7 +98,7 @@ pub trait StoredFieldVisitor {
     Ok(())
   }
 
-  /// Process a float numeric field.
+  /// Processes a stored `f32` value.
   fn float_field<S>(
     &mut self,
     _field_info: &FieldInfo,
@@ -116,7 +111,7 @@ pub trait StoredFieldVisitor {
     Ok(())
   }
 
-  /// Process a double numeric field.
+  /// Processes a stored `f64` value.
   fn double_field<S>(
     &mut self,
     _field_info: &FieldInfo,
@@ -136,15 +131,13 @@ pub trait StoredFieldVisitor {
     S: StoredFieldsWriter;
 }
 
-/// Enumeration of possible return values for `needs_field`.
+/// How [`StoredFieldVisitor::needs_field`] directs the current document visit.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum Status {
-  /// YES: the field should be visited.
+  /// Visit this field.
   Yes,
-  /// NO: don't visit this field, but continue processing fields for this
-  /// document.
+  /// Skip this field and continue with the remaining fields.
   No,
-  /// STOP: don't visit this field and stop processing any other fields for
-  /// this document.
+  /// Skip this field and end the visit for this document.
   Stop,
 }

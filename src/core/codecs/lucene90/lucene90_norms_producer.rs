@@ -48,12 +48,12 @@ pub struct Lucene90NormsProducer<I, const MERGING: bool = false>
 where
   I: IndexInput,
 {
-  // metadata maps (just file pointers and minimal stuff)
+  // Share per-field offsets, counts and encoding parameters across readers.
   norms: Arc<NormsEntries>,
   max_doc: i32,
   data: I,
 
-  // reused slice while merging
+  // Cache sparse document inputs, jump tables and value slices during merges.
   disi_inputs: Mutex<HashMap<i32, Arc<Mutex<I::IndexInput>>>>,
   #[allow(clippy::type_complexity)]
   disi_jump_tables: Mutex<HashMap<i32, Option<Arc<I::RandomAccessSlice>>>>,
@@ -140,11 +140,9 @@ where
           "Format versions mismatch: meta={version}, data={version2} (resource={data_ref})"
         )));
       }
-      // NOTE: data file is too costly to verify checksum against all the
-      // bytes on open, but for now we at least verify proper
-      // structure of the checksum footer: which looks
-      // for FOOTER_MAGIC + algorithmID. This is cheap and can detect some
-      // forms of corruption such as file truncation.
+      // On open, check the footer magic, algorithm ID and stored checksum
+      // structure. This can catch truncation without reading the entire
+      // data file to recompute its checksum.
       CodecUtil::retrieve_checksum(data_ref)?;
 
       let data = data
@@ -802,7 +800,7 @@ impl DenseNormsIteratorBase for DenseNormsIteratorBaseImpl {
     Ok(self.norms_offset)
   }
 }
-// case 1
+// Read a signed 8-bit norm by document ID.
 struct DenseNormsIteratorBaseImpl1<R> {
   slice: R,
 }
@@ -815,7 +813,7 @@ where
     Ok((self.slice.read_byte(doc.try_convert()?)? as i8) as i64)
   }
 }
-// case 2
+// Read a signed 16-bit norm by document ID.
 struct DenseNormsIteratorBaseImpl2<R> {
   slice: R,
 }
@@ -827,7 +825,7 @@ where
     Ok(self.slice.read_short((doc.try_convert()?) << 1)? as i64)
   }
 }
-// case 4
+// Read a signed 32-bit norm by document ID.
 struct DenseNormsIteratorBaseImpl4<R> {
   slice: R,
 }
@@ -839,7 +837,7 @@ where
     Ok(self.slice.read_int((doc.try_convert()?) << 2)? as i64)
   }
 }
-// case 8
+// Read a signed 64-bit norm by document ID.
 struct DenseNormsIteratorBaseImpl8<R> {
   slice: R,
 }
@@ -1039,7 +1037,7 @@ impl SparseNormsIteratorBase for SparseNormsIteratorBaseImpl {
     Ok(self.norms_offset)
   }
 }
-// case 1
+// Read a signed 8-bit norm by ordinal among documents with norms.
 struct SparseNormsIteratorBaseImpl1<R> {
   slice: R,
 }
@@ -1051,7 +1049,7 @@ where
     Ok((self.slice.read_byte(index)? as i8) as i64)
   }
 }
-// case 2
+// Read a signed 16-bit norm by ordinal among documents with norms.
 struct SparseNormsIteratorBaseImpl2<R> {
   slice: R,
 }
@@ -1063,7 +1061,7 @@ where
     Ok(self.slice.read_short(index << 1)? as i64)
   }
 }
-// case 4
+// Read a signed 32-bit norm by ordinal among documents with norms.
 struct SparseNormsIteratorBaseImpl4<R> {
   slice: R,
 }
@@ -1075,7 +1073,7 @@ where
     Ok(self.slice.read_int(index << 2)? as i64)
   }
 }
-// case 8
+// Read a signed 64-bit norm by ordinal among documents with norms.
 struct SparseNormsIteratorBaseImpl8<R> {
   slice: R,
 }

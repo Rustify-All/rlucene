@@ -87,18 +87,10 @@ pub struct PhraseQuery {
   positions: Arc<Box<[usize]>>,
 }
 impl PhraseQuery {
-  /// Create a phrase query which will match documents that contain the given
-  /// list of terms at consecutive positions in `field`, and at a maximum edit
-  /// distance of `slop`.
-  ///
-  /// Accepts arrays, vectors and iterators of strings or string references.
-  /// For an empty query, pass `std::iter::empty::<&str>()`.
-  ///
-  /// For more complicated use-cases, use [PhraseQuery::builder](Builder).
-  ///
-  /// # See also
-  ///
-  /// - [`PhraseQuery::get_slop`]
+  /// Assigns consecutive query positions in `field` to the supplied strings.
+  /// [`Self::get_slop`] describes the allowed variation in document positions.
+  /// Accepts arrays, vectors or iterators of strings or string references. For
+  /// an empty query pass `std::iter::empty::<&str>()`. Use [`Builder`] for gaps.
   pub fn from_terms<I, S>(slop: usize, field: &str, terms: I) -> Result<Self>
   where
     I: IntoIterator<Item = S>,
@@ -119,18 +111,10 @@ impl PhraseQuery {
     Self::from_terms(0, field, terms)
   }
 
-  /// Create a phrase query which will match documents that contain the given
-  /// list of terms at consecutive positions in `field`, and at a maximum edit
-  /// distance of `slop`.
-  ///
-  /// Accepts arrays, vectors, or iterators of byte buffers or `BytesRef` values.
-  /// For an empty query, pass `std::iter::empty::<BytesRef<Vec<u8>>>()`.
-  ///
-  /// For more complicated use-cases, use [`PhraseQuery::builder`](Builder).
-  ///
-  /// # See also
-  ///
-  /// - [`PhraseQuery::get_slop`]
+  /// Assigns consecutive query positions in `field` to terms convertible to
+  /// `BytesRef<Vec<u8>>`. [`Self::get_slop`] describes the allowed variation in
+  /// document positions. Accepts arrays, vectors or iterators. For an empty
+  /// query pass `std::iter::empty::<BytesRef<Vec<u8>>>()`. Use [`Builder`] for gaps.
   pub fn from_bytes<I, B>(slop: usize, field: &str, terms: I) -> Result<Self>
   where
     I: IntoIterator<Item = B>,
@@ -151,24 +135,16 @@ impl PhraseQuery {
     Self::from_bytes(0, field, terms)
   }
 
-  /// Return the slop for this [`PhraseQuery`].
+  /// Returns the maximum allowed distance between the terms’ relative positions
+  /// in the query and in a matching document.
   ///
-  /// The slop is an edit distance between the respective positions of terms as
-  /// defined in this [`PhraseQuery`] and the actual positions of these terms in
-  /// a document.
+  /// For `"quick fox"` the expected position of `fox` relative to `quick` is 1.
+  /// In `"a quick brown fox"` the difference is 2, requiring slop 1. In
+  /// `"the fox is quick"` it is -2, requiring slop 3.
   ///
-  /// For instance, when searching for `"quick fox"`, it is expected that the
-  /// difference between the positions of `fox` and `quick` is `1`. So
-  /// `"a quick brown fox"` would be at an edit distance of `1` since the
-  /// difference of the positions of `fox` and `quick` is `2`. Similarly,
-  /// `"the fox is quick"` would be at an edit distance of `3` since the
-  /// difference of the positions of `fox` and `quick` is `-2`.
-  ///
-  /// The slop defines the maximum edit distance for a document to match this
-  /// phrase query.
-  ///
-  /// More exact matches are scored higher than sloppier matches, so search
-  /// results are ordered by exactness.
+  /// A closer occurrence contributes more to the phrase frequency. The configured
+  /// similarity also takes other factors such as field length into account, so
+  /// distance alone does not determine the final ranking.
   pub fn get_slop(&self) -> usize {
     self.slop
   }
@@ -457,16 +433,10 @@ impl Builder {
     };
     self.add(term, position)
   }
-  /// Adds a term to the end of the query phrase.
-  ///
-  /// The relative position of the term within the phrase is specified explicitly,
-  /// but must be greater than or equal to that of the previously added term.
-  /// A greater position allows phrases with gaps (e.g. in connection with
-  /// stopwords).
-  ///
-  /// If the position is equal, you most likely should be using
-  /// [`MultiPhraseQuery`](crate::core::search::multi_phrase_query::MultiPhraseQuery) instead, which only requires one term at each position
-  /// to match; this query requires all of them.
+  /// Adds a term at a position at least as large as the previous one. All terms
+  /// must belong to the same field. Skipped positions can represent gaps left by
+  /// stopwords. Terms at the same position must all match. For alternatives at
+  /// one position use [`MultiPhraseQuery`](crate::core::search::multi_phrase_query::MultiPhraseQuery).
   pub fn add<TermInput>(&mut self, term: TermInput, position: usize) -> Result<&mut Self>
   where
     TermInput: Into<Term>,
@@ -538,8 +508,8 @@ where
 /// index.
 pub(crate) const TERM_POSNS_SEEK_OPS_PER_DOC: i32 = 128;
 
-/// Number of simple operations in [`BlockPostingsEnum`](crate::core::codecs::lucene101::lucene101_postings_reader::BlockPostingsEnum)'s `next_position`
-/// when no seek or buffer refill is done.
+/// Estimated cost of reading another position in [`BlockPostingsEnum`](crate::core::codecs::lucene101::lucene101_postings_reader::BlockPostingsEnum)
+/// without a seek or buffer refill.
 pub(crate) const TERM_OPS_PER_POS: i32 = 7;
 
 /// Estimates the cost in simple operations of processing all occurrences
@@ -651,7 +621,8 @@ where
         term_stats[..term_up_to].as_ref(),
       )?)
     } else {
-      // no terms at all, we won't use similarity
+      // No term statistics were needed or no queried term occurred. Use the
+      // placeholder scorer instead of asking the similarity to score an empty list.
       SimScorerType::<SIM>::B(SimScorerImpl)
     };
     Ok(Arc::new(v))
@@ -749,7 +720,8 @@ where
       total_match_cost += term_positions_cost(&mut te)?;
     }
 
-    // Sort by increasing document frequency.
+    // Order by phrase position, then term count and terms. The conjunction
+    // chooses its traversal lead separately by iterator cost.
     let v = if self.query.slop == 0 {
       postings_freqs.sort();
       PhraseMatcherEnum::Exact(ExactPhraseMatcher::new(
@@ -784,11 +756,12 @@ pub struct PostingsAndFreq<'a, IE> {
   pub(crate) postings: IE,
   pub(crate) position: i32,
   pub(crate) terms: Option<Cow<'a, [Term]>>,
-  pub(crate) n_terms: usize, // for faster comparisons
+  pub(crate) n_terms: usize, // Compare counts before comparing individual terms.
 }
 impl<'a, IE> PostingsAndFreq<'a, IE> {
-  /// Associates the postings with the phrase position and stores the
-  /// corresponding terms in sorted order for comparison.
+  /// Associates the postings with a phrase position and a sorted view of the
+  /// terms for comparison. Reuse an already ordered slice when possible and
+  /// own a sorted copy when reordering is needed.
   pub fn new(postings: IE, position: i32, terms: &'a [Term]) -> Self {
     let n_terms = terms.len();
 

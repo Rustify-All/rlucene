@@ -176,7 +176,7 @@ mod base_norms_format_test_case_test {
   #[test]
   #[ignore = "MockRandom postings randomizes content on the fly"]
   fn test_merge_stability() -> Result<()> {
-    // This inherited test is intentionally skipped.
+    // MockRandom generates postings on demand, so the shared merge stability check is skipped.
     Ok(())
   }
 

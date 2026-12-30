@@ -20,7 +20,7 @@ use crate::core::util::error::lucene_error::Result;
 use std::char::decode_utf16;
 use std::hash::{Hash, Hasher};
 
-/// Automaton that matches strings and UTF-16 code units.
+/// Runs a code point automaton on Rust strings or UTF-16 input.
 pub struct CharacterRunAutomaton {
   pub base: RunAutomaton,
 }
@@ -33,7 +33,8 @@ impl Clone for CharacterRunAutomaton {
   }
 }
 impl CharacterRunAutomaton {
-  /// Constructs the automaton. error if the input is not deterministic.
+  /// Builds a runner over the Unicode code point range. Returns an error
+  /// if the input automaton is nondeterministic.
   pub fn new(automaton: Automaton) -> Result<Self> {
     Ok(Self {
       base: RunAutomaton::new(automaton, char::MAX as usize + 1)?,
@@ -52,7 +53,9 @@ impl CharacterRunAutomaton {
     self.base.is_accept(state)
   }
 
-  /// Returns true if the given UTF-16 code-unit slice is accepted.
+  /// Matches `length` UTF-16 code units starting at `offset`. A surrogate pair
+  /// advances by one code point. An unpaired surrogate uses its own numeric
+  /// value as the transition label.
   pub fn run_chars(&self, chars: &[u16], offset: usize, length: usize) -> Result<bool> {
     let mut state: i32 = 0;
 

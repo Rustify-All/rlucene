@@ -19,7 +19,8 @@ use crate::core::search::max_non_competitive_boost_attribute::MaxNonCompetitiveB
 use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
 use crate::core::util::error::lucene_error::Result;
-/// Implementation of [`MaxNonCompetitiveBoostAttribute`].
+/// Stores the boost cutoff and optional tie-breaking term. Clearing restores
+/// negative infinity and `None`.
 #[derive(Clone)]
 pub struct MaxNonCompetitiveBoostAttributeImpl {
   max_non_competitive_boost: f32,

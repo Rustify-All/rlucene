@@ -41,7 +41,7 @@ use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::sync::LazyLock;
 
-/// XYPoint is encoded as integer values so number of bytes is 4
+/// Each coordinate occupies four bytes in the packed point.
 pub const BYTES: usize = BitUtil::INT_BYTES;
 
 /// Type for an indexed XY point.
@@ -83,12 +83,8 @@ pub struct XYPointField {
 }
 
 impl XYPointField {
-  /// Change the values of this field
-  ///
-  /// # Parameters
-  ///
-  /// - `x`: x value.
-  /// - `y`: y value.
+  /// Replaces the point with the sortable encodings of `x` followed by `y`.
+  /// Both coordinates must be finite. A failed conversion leaves the old point intact.
   pub fn set_location_value(&mut self, x: f32, y: f32) -> Result<()> {
     let x_encoded = XYEncodingUtils::encode(x)?;
     let y_encoded = XYEncodingUtils::encode(y)?;
@@ -111,13 +107,7 @@ impl XYPointField {
     Ok(())
   }
 
-  /// Creates a new XYPoint with the specified x and y
-  ///
-  /// # Parameters
-  ///
-  /// - `name`: field name
-  /// - `x`: x value.
-  /// - `y`: y value.
+  /// Creates an indexed Cartesian point under `name`. Both coordinates must be finite.
   pub fn new<T>(name: T, x: f32, y: f32) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -133,9 +123,10 @@ impl XYPointField {
     Ok(field)
   }
 
-  /// Checks field information and returns an error if it is definitely not an [`XYPoint`](crate::core::geo::xy_point::XYPoint).
+  /// Rejects a nonzero point dimension count other than two or a nonzero
+  /// width other than four bytes per dimension.
   pub(crate) fn check_compatible(field_info: &FieldInfo) -> Result<()> {
-    // A stored-only field may leave both the point dimensions and the DocValues type unset.
+    // A stored-only field may have no point dimensions or byte width yet.
     if field_info.get_point_dimension_count() != 0
       && field_info.get_point_dimension_count() != TYPE.point_dimension_count()
     {
@@ -161,23 +152,9 @@ impl XYPointField {
     Ok(())
   }
 
-  /// Create a query for matching a bounding box.
-  ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `min_x`: x lower bound.
-  /// - `max_x`: x upper bound.
-  /// - `min_y`: y lower bound.
-  /// - `max_y`: y upper bound.
-  ///
-  /// # Returns
-  ///
-  /// Query matching points within this box
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the box has invalid coordinates.
+  /// Matches documents with a point in the inclusive Cartesian rectangle.
+  /// Returns an error for a nonfinite coordinate or a minimum greater than
+  /// the corresponding maximum.
   pub fn new_box_query<T>(field: T, min_x: f32, max_x: f32, min_y: f32, max_y: f32) -> Result<Query>
   where
     T: Into<String>,
@@ -186,23 +163,9 @@ impl XYPointField {
     Ok(XYPointInGeometryQuery::new(field.into(), vec![rectangle.into()])?.into())
   }
 
-  /// Create a query for matching points within the specified distance of the supplied location.
-  ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `x`: x at the center.
-  /// - `y`: y at the center.
-  /// - `radius`: maximum distance from the center in cartesian units: must be non-negative and
-  ///   finite.
-  ///
-  /// # Returns
-  ///
-  /// Query matching points within this distance
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the location or radius is invalid.
+  /// Matches documents with a point within `radius` of `(x, y)` in Cartesian
+  /// units. Returns an error unless the center coordinates are finite and
+  /// the radius is finite and strictly positive.
   pub fn new_distance_query<T>(field: T, x: f32, y: f32, radius: f32) -> Result<Query>
   where
     T: Into<String>,
@@ -211,22 +174,9 @@ impl XYPointField {
     Ok(XYPointInGeometryQuery::new(field.into(), vec![circle.into()])?.into())
   }
 
-  /// Create a query for matching one or more polygons.
-  ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `polygons`: array of polygons. must not be empty
-  ///
-  /// # Returns
-  ///
-  /// Query matching points within this polygon
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `polygons` is empty.
-  ///
-  /// See [`Polygon`](crate::core::geo::polygon::Polygon).
+  /// Matches documents with a point inside at least one supplied
+  /// [`XYPolygon`]. An empty collection
+  /// returns an error.
   pub fn new_polygon_query<T, I>(field: T, polygons: I) -> Result<Query>
   where
     T: Into<String>,
@@ -235,23 +185,9 @@ impl XYPointField {
     Self::new_geometry_query(field, polygons)
   }
 
-  /// create a query to find all indexed shapes that intersect a provided geometry collection.
-  /// XYLine geometries are not supported.
-  ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `xy_geometries`: array of geometries. must not be empty.
-  ///
-  /// # Returns
-  ///
-  /// Query matching points within this geometry collection.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `xy_geometries` is empty or contains an unsupported [`XYLine`](crate::core::geo::xy_line::XYLine) geometry.
-  ///
-  /// See [`XYGeometry`].
+  /// Matches documents with a point contained in any supplied XY geometry.
+  /// A line matches a point on one of its segments. An empty collection
+  /// returns an error.
   pub fn new_geometry_query<S, T, I>(field: S, xy_geometries: I) -> Result<Query>
   where
     S: Into<String>,

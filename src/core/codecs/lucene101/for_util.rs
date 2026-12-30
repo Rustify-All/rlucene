@@ -128,7 +128,8 @@ impl ForUtil {
     }
   }
 
-  /// Encode 128 integers from `ints` into `out`.
+  /// Packs 128 values at the requested bit width into `out`. For widths up
+  /// to 16 bits, the encoder combines values in place in `ints` first.
   pub(crate) fn encode<DO>(
     &mut self,
     ints: &mut [i32],

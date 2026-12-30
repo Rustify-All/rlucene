@@ -350,7 +350,8 @@ where
         .scorer
         .score(max_freq, norm);
       if max_score < self.min_competitive_score {
-        // The maximum score we could get is less than the min competitive score
+        // Even the maximum phrase frequency with this document’s norm falls
+        // short of the threshold. Equality would still require position checks.
         return Ok(false);
       }
     }

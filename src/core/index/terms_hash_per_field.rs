@@ -41,21 +41,16 @@ use crate::core::util::{
 /// current offset of each stream that can be written to.
 pub struct TermsHashPerField<PA: PostingsArray = FreqProxPostingsArray> {
   slice_pool: ByteSlicePool,
-  // for each term we store an integer per stream that points into the
-  // byte_pool above the address is updated once data is written to the
-  // stream to point to the next free offset in the terms stream. The
-  // start address for the stream is stored in postings_array.
-  // `byte_starts[term_id]` is initialized in `add_term`,
-  // either to a brand new per term stream if the term is new or
-  // to the addresses where the term stream was written to when we saw it the
-  // last time.    term_stream_address_buffer: Vec<i32>,
+  // Index in the integer pool of the current term’s contiguous write addresses, one per
+  // stream. Each address points to the next byte to write. The postings array records
+  // both the index of these addresses and the first slice’s starting byte offset.
+  // A new term gets fresh slices. A repeated term restores its integer-pool index.
   stream_address: i32,
   stream_count: i32,
-  // This stores the actual term bytes for postings and offsets into the
-  // parent hash in the case that this TermsHashPerField is hashing term
-  // vectors.
+  // The postings hash interns term bytes in the shared pool. The term-vector hash
+  // identifies those same bytes by the pool offsets assigned by the postings hash.
   pub(crate) bytes_hash: BytesRefHash<PostingsBytesStartArray<PA>>,
-  // Sorted term IDs stay in bytes_hash.ids; track whether they are available separately.
+  // Sorted IDs stay in bytes_hash.ids. Debug checks use this flag to enforce the sort order.
   #[cfg(debug_assertions)]
   is_sorted: bool,
   #[cfg(debug_assertions)]
@@ -63,8 +58,8 @@ pub struct TermsHashPerField<PA: PostingsArray = FreqProxPostingsArray> {
   pub(crate) index_options: IndexOptions,
 }
 impl<PA: PostingsArray> TermsHashPerField<PA> {
-  ///  `stream_count`: how many streams this field stores per term. E.g.
-  /// doc(+freq) is 1 stream, prox+offset is a second.
+  /// Sets the number of streams per term. For example, one stream can hold document IDs
+  /// and frequencies and another can hold positions, payloads and offsets.
   pub(crate) fn new(
     stream_count: i32,
     bytes_used: SharedCounter,
@@ -135,8 +130,8 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
     }
     Ok(())
   }
-  /// Returns the sorted term IDs.
-  /// [`sort_terms()`](TermsHashPerField::sort_terms) must be called before.
+  /// Returns the backing ID array after [`Self::sort_terms`]. Only its first
+  /// `get_num_terms()` entries are sorted term IDs.
   pub(crate) fn get_sorted_term_ids(&self) -> &[i32] {
     #[cfg(debug_assertions)]
     debug_assert!(self.is_sorted);
@@ -157,7 +152,7 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
     if *slot == 0 {
       *slot = b;
     } else {
-      // End of slice; allocate a new one
+      // A nonzero marker ends the slice. Link a new slice and continue writing there.
       let offset = self
         .slice_pool
         .alloc_slice(block_index, offset, byte_pool)?;
@@ -206,6 +201,7 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
         let buffer_upto = byte_pool.buffer_upto()?;
         block_index = buffer_upto;
         let slice = byte_pool.get_buffer_mut(buffer_upto);
+        // The reported length includes the marker. Leave its last byte for the next link.
         let write_length = std::cmp::min(slice_length as usize - 1, end - offset);
         let copy_source = &b[offset..offset + write_length];
         slice[slice_offset..][..copy_source.len()].copy_from_slice(copy_source);
@@ -230,6 +226,8 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
     let buffer_index = (self.stream_address >> INT_BLOCK_SHIFT) as usize;
     let term_stream_address_buffer = int_pool.get_buffer_mut(buffer_index);
     let stream_address = &mut term_stream_address_buffer[stream_address];
+    // Write a one-byte value directly, or two bytes on stream zero when both slots are
+    // free. Fall back to write_byte at a slice boundary so it can follow or create a link.
     if (i & !0x7F) == 0 {
       let upto = *stream_address;
       let block_index = (upto >> BYTE_BLOCK_SHIFT) as usize;
@@ -304,10 +302,9 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
     self.bytes_hash.reinit()
   }
 
-  /// Called when we first encounter a new term. We must allocate slices to
-  /// store the postings (vInt compressed doc/freq/prox), and also the int
-  /// pointers to where (in our [`ByteBlockPool`] storage) the postings
-  /// for this term begin.
+  /// Allocates the initial byte slices for a new term’s streams, such as variable-length
+  /// document, frequency and proximity data. Save the write addresses in the integer pool
+  /// and the starting offsets in the postings array so readers can traverse each stream.
   pub(crate) fn init_stream_slices(
     &mut self,
     term_id: usize,
@@ -317,8 +314,7 @@ impl<PA: PostingsArray> TermsHashPerField<PA> {
   ) -> Result<()> {
     {
       if self.stream_count + int_pool.int_upto > INT_BLOCK_SIZE {
-        // not enough space remaining in this buffer -- jump to next buffer and lose this remaining
-        // piece
+        // Keep all addresses for this term in the same integer block. Leave the tail unused.
         int_pool.next_buffer()?;
       }
 
@@ -426,7 +422,8 @@ pub(crate) trait TermsHashPerFieldBase {
   ) -> Result<()>
   where
     AS: AttributeSource;
-  /// Called when the postings array is initialized or resized.
+  /// Unused compatibility hook. `PostingsBytesStartArray` initializes and grows the array
+  /// directly. This default implementation returns an error.
   #[allow(dead_code)]
   fn new_postings_array(&mut self) -> Result<()> {
     Err(LuceneError::not_implemented("should nerve called"))

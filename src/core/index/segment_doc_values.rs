@@ -35,7 +35,8 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-/// Manages the [`DocValuesProducer`](crate::core::codecs::doc_values_producer::DocValuesProducer) held by [`SegmentReader`](crate::core::index::segment_reader::SegmentReader) and keeps track of their reference counting.
+/// Shares DocValues producers across segment readers by generation. Each acquisition
+/// also takes a counted reference so the last release can close the producer.
 pub(crate) struct SegmentDocValues<I>
 where
   I: IndexInput,
@@ -79,13 +80,14 @@ where
     let segment_suffix = if gen_ == -1 {
       ""
     } else {
-      // gen'd files are written outside CFS, so use SegInfo directory
+      // Update generations live outside the compound file. Use the segment directory
+      // and the generation’s base-36 suffix.
       dv_dir = CompoundDirectoryEnum::B(si.info.dir.as_ref());
       base36(gen_, &mut suffix_buffer)
     };
 
     let io_context = IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?;
-    // set SegmentReadState to list only the fields that are relevant to that gen
+    // The caller supplies the fields belonging to this generation.
     let srs = SegmentReadState::with_suffix(&dv_dir, infos, io_context, segment_suffix);
 
     let dv_format = si.info.get_codec()?.doc_values_format();
@@ -94,7 +96,8 @@ where
       dv_format.fields_producer(&srs, &si.info)?,
     )))
   }
-  /// Returns the [`DocValuesProducer`](crate::core::codecs::doc_values_producer::DocValuesProducer) for the given generation.
+  /// Acquires the producer for this generation, opening it on first use. Pair the
+  /// acquisition with a release through [`Self::dec_ref`].
   pub(crate) fn get_doc_values_producer<D, D1, F>(
     &self,
     gen_: i64,
@@ -122,7 +125,8 @@ where
       },
     }
   }
-  ///  Decrement the reference count of the given [`DocValuesProducer`](crate::core::codecs::doc_values_producer::DocValuesProducer) generations.
+  /// Releases one counted reference per listed generation. On the final release,
+  /// close the producer and remove it from the cache.
   pub(crate) fn dec_ref(&self, gens: &[i64]) -> Result<()> {
     let mut inner = self.inner.lock();
 

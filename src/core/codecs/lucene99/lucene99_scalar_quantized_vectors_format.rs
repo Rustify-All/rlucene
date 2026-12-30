@@ -35,9 +35,8 @@ use crate::core::util::{CoreHelper, HasIdentity};
 use std::fmt::{Display, Formatter};
 use std::sync::{Arc, LazyLock, OnceLock};
 
-// The bits that are allowed for scalar quantization
-// We only allow signed byte (7), and half-byte (4)
-// NOTE: we used to allow 8 bits as well, but it was broken so we removed it
+// Only 4-bit and 7-bit quantization are supported. Lucene removed
+// the faulty 8-bit option.
 // (https://github.com/apache/lucene/issues/13519)
 const ALLOWED_BITS: i32 = (1 << 7) | (1 << 4);
 pub const QUANTIZED_VECTOR_COMPONENT: &str = "QVEC";
@@ -67,10 +66,12 @@ const MAXIMUM_CONFIDENCE_INTERVAL: f32 = 1.0;
 /// Dynamic confidence interval
 pub const DYNAMIC_CONFIDENCE_INTERVAL: f32 = 0.0;
 
-/// Format supporting vector quantization, storage, and retrieval.
+/// Stores and retrieves scalar-quantized float vectors alongside the
+/// original vectors. Byte vectors use the underlying flat format directly.
+///
+/// This experimental format may change in future versions.
 pub struct Lucene99ScalarQuantizedVectorsFormat {
-  /// Controls the confidence interval used to scalar quantize the vectors the default value is
-  /// calculated as `1-1/(vector_dimensions + 1)`
+  /// Selects a fixed interval, dynamic quantiles or the dimension-based default.
   confidence_interval: Option<f32>,
   bits: u8,
   compress: bool,
@@ -79,25 +80,23 @@ pub struct Lucene99ScalarQuantizedVectorsFormat {
 }
 
 impl Lucene99ScalarQuantizedVectorsFormat {
-  /// Constructs a format using default graph construction parameters
+  /// Uses 7-bit quantization without packing and the dimension-based
+  /// default confidence interval.
   pub fn new() -> Result<Self> {
     Self::with_confidence_interval_bits_compress(None, 7, false)
   }
 
-  /// Constructs a format using the given graph construction parameters.
+  /// Configures the quantization of float vectors.
   ///
-  /// # Arguments
-  ///
-  /// - `confidence_interval`: the confidence interval for scalar quantizing the vectors, when
-  ///   `None` it is calculated based on the vector dimension. When `0`, the quantiles are
-  ///   dynamically determined by sampling many confidence intervals and determining the most
-  ///   accurate pair.
-  /// - `bits`: the number of bits to use for scalar quantization (must be between 1 and 8,
-  ///   inclusive)
-  /// - `compress`: whether to compress the quantized vectors by another 50% when bits=4. If
-  ///   `true`, pairs of (4 bit quantized) dimensions are packed into a single byte. This must be
-  ///   `false` when bits=7. This provides a trade-off of 50% reduction in hot vector memory usage
-  ///   during searching, at some decode speed penalty.
+  /// - `bits` selects 4 or 7 bits per quantized dimension. The writer
+  ///   requires even dimensions for 4-bit float vector fields.
+  /// - `compress` packs two 4-bit dimensions per byte. This halves the
+  ///   quantized component storage at the cost of decoding during search.
+  ///   With 7 bits, `compress` must be `false`.
+  /// - `confidence_interval` selects the quantiles. With `None`, use
+  ///   `max(0.9, 1 - 1 / (dimension + 1))`. With `Some(0.0)`, evaluate
+  ///   candidate intervals on sampled vectors to choose the quantiles.
+  ///   Explicit fixed intervals range from 0.9 through 1.0.
   pub fn with_confidence_interval_bits_compress(
     confidence_interval: Option<f32>,
     bits: i32,
@@ -138,6 +137,7 @@ impl Lucene99ScalarQuantizedVectorsFormat {
     })
   }
 
+  /// Returns `1 - 1 / (vector_dimension + 1)`, floored at 0.9.
   pub fn calculate_default_confidence_interval(vector_dimension: usize) -> f32 {
     CoreHelper::max_f32(
       MINIMUM_CONFIDENCE_INTERVAL,

@@ -37,7 +37,8 @@ pub trait PhraseMatcher {
   /// An upper bound on the number of possible matches on this document.
   fn max_freq(&mut self) -> Result<f32>;
 
-  /// Called after `approximation` has been advanced.
+  /// Initializes the position state for the current approximation document before
+  /// looking for the first match.
   fn reset(&mut self) -> Result<()>;
 
   /// Find the next match on the current document.
@@ -45,9 +46,9 @@ pub trait PhraseMatcher {
   /// Returns `false` if there are no more matches.
   fn next_match(&mut self) -> Result<bool>;
 
-  /// The slop-adjusted weight of the current match.
-  ///
-  /// The sum of the slop-adjusted weights is used as the freq for scoring.
+  /// Contribution of the current occurrence to the phrase frequency. Exact matches
+  /// contribute one. A sloppy matcher uses `1 / (1 + match_length)`. Scoring sums
+  /// these contributions for the document.
   fn sloppy_weight(&self) -> f32;
 
   /// The start position of the current match.

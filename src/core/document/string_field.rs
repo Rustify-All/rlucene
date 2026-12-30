@@ -33,7 +33,7 @@ use crate::core::index::indexable_field::{
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::number::Number;
 
-/// Indexed, not tokenized, omits norms, indexes DOCS_ONLY, not stored.
+/// Indexes one untokenized term with document IDs only and omits norms. Omits the stored value.
 pub(crate) static TYPE_NOT_STORED: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
@@ -51,7 +51,7 @@ pub(crate) static TYPE_NOT_STORED: LazyLock<FieldType> = LazyLock::new(|| {
   ft.freeze();
   ft
 });
-/// Indexed, not tokenized, omits norms, indexes DOCS_ONLY, stored.
+/// Indexes one untokenized term with document IDs only and omits norms. Stores the original value too.
 pub(crate) static TYPE_STORED: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
@@ -89,7 +89,7 @@ impl StringField {
   /// # Parameters
   /// - `name`: Field name.
   /// - `value`: String value.
-  /// - `stored`: [`Store::Yes`] if the content should also be stored.
+  /// - Set `store` to [`Store::Yes`] to store the original value as well.
   pub fn from_string<'a, T1, T2>(name: T1, value: T2, store: Store) -> Result<Self>
   where
     T1: Into<Cow<'static, str>>,
@@ -113,7 +113,7 @@ impl StringField {
   /// - `name`: Field name.
   /// - `value`: Binary content convertible to `BytesRef<Vec<u8>>`. Owned buffers
   ///   are moved, borrowed bytes are copied, and `BytesRef` offsets are preserved.
-  /// - `stored`: [`Store::Yes`] if the content should also be stored.
+  /// - Set `store` to [`Store::Yes`] to store the original value as well.
   pub fn from_bytes_ref<T, B>(name: T, value: B, store: Store) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,

@@ -30,8 +30,8 @@ use parking_lot::MappedMutexGuard;
 use std::borrow::Cow;
 use std::ops::Deref;
 
-/// A read-only floating-point slice that keeps its backing buffer borrowed until dropped.
-/// Use [`FloatVectorValue::into_owned`] only when an independent snapshot is needed.
+/// Read-only floating-point slice backed by a borrow, an owned vector or a locked
+/// buffer. [`FloatVectorValue::into_owned`] yields an independent vector.
 #[derive(Debug)]
 pub struct FloatVectorValue<'a>(pub(crate) FloatVectorValueStorage<'a>);
 
@@ -149,8 +149,8 @@ pub trait FloatVectorValues: KnnVectorValues {
     None
   }
 
-  /// Compares an immutable mapped row while retaining the original buffer lock.
-  /// Unsupported providers return `None` and use ordinary vector_value instead.
+  /// Compares one mapped row. The default calls the batch hook with fresh scratch
+  /// space. A `None` result lets the scorer fall back to ordinary vector access.
   fn compare_mapped_float<S: VectorSimilarity>(
     &self,
     query: &[f32],
@@ -160,8 +160,8 @@ pub trait FloatVectorValues: KnnVectorValues {
     self.compare_mapped_batch(query, vector, similarity, &mut NeighborBatch::default())
   }
 
-  /// Compare one mapped row against the current query using traversal scratch.
-  /// Providers that only implement single-row comparison keep that path.
+  /// Compares a mapped row using traversal scratch space. Returning `None` lets
+  /// the flat scorer try the single-row hook before reading the vector normally.
   #[doc(hidden)]
   fn compare_mapped_batch<S: VectorSimilarity>(
     &self,
@@ -245,7 +245,7 @@ pub struct FloatVectorValuesImpl {
   vectors: Vec<Box<[f32]>>,
   dim: usize,
 }
-// TODO IMPORTANT avoid CLone ?
+// TODO: Avoid copying every boxed row when an independent snapshot is unnecessary.
 impl TryClone for FloatVectorValuesImpl {
   fn try_clone(&self) -> Result<Self>
   where

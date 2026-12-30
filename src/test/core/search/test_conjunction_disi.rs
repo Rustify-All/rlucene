@@ -75,6 +75,7 @@ where
   DocIdSetIteratorImpl { it }
 }
 
+/// Wraps a two-phase iterator in a scorer for conjunction tests.
 fn scorer<TPI>(two_phase_iterator: TPI) -> ScorerImpl<TPI>
 where
   TPI: TwoPhaseIterator,

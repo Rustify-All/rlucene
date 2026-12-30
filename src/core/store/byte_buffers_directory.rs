@@ -130,7 +130,8 @@ impl ByteBuffersDirectoryTempFileName {
   }
 }
 
-/// Converts the buffered output to an input backed by the output's blocks.
+/// Moves each output block into an `Arc` and uses the written length to exclude
+/// unused space. An empty output still supplies an empty block.
 fn output_as_many_buffers(
   file_name: &str,
   mut output: ByteBuffersDataOutput,
@@ -155,7 +156,8 @@ fn output_as_many_buffers(
   Ok(ByteBuffersIndexInput::new(data_input, input_name))
 }
 
-/// Converts the buffered output to an input backed by one contiguous buffer.
+/// Builds one contiguous input buffer. A sole block can be truncated in place,
+/// while multiple blocks are copied into a single vector.
 fn output_as_one_buffer(
   file_name: &str,
   output: ByteBuffersDataOutput,
@@ -175,7 +177,7 @@ fn output_as_one_buffer(
   Ok(ByteBuffersIndexInput::new(data_input, input_name))
 }
 
-/// Converts the buffered output to an input backed by one byte array.
+/// Uses the same contiguous representation as the single-buffer conversion.
 fn output_as_byte_array(
   file_name: &str,
   output: ByteBuffersDataOutput,
@@ -515,9 +517,9 @@ impl FileEntry {
   }
 
   fn length(&self) -> usize {
-    // The published length stays zero until the output has been closed and flushed.
-    // An NRT close can update cache accounting before publishing its length.
-    // Keep the lock for zero so deletion still waits for such a close.
+    // Read the length under the entry lock even when it still reads as zero.
+    // An NRT close may already have updated cache accounting. Deletion must
+    // wait for the corresponding content and length to be published.
     let _state = self.state.read();
     self.cached_length.load(Ordering::Relaxed)
   }

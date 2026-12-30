@@ -24,9 +24,9 @@ use std::fmt::{Display, Formatter};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-/// A [`LockFactory`] that tracks lock names in one process.
-/// Use it only when all index writers for an index share the same directory
-/// and lock factory. A separate factory has its own independent set of locks.
+/// Tracks held names in the set shared by this factory and its locks. The
+/// directory path is not part of the key. Writers must share a factory for
+/// mutual exclusion. Separate factories and processes do not coordinate.
 pub struct SingleInstanceLockFactory {
   inner: Arc<Mutex<Inner>>,
 }

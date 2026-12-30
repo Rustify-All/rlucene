@@ -41,56 +41,34 @@ pub trait RawStoredFieldsReader {
   }
 }
 
-/// API for reading stored fields.
-///
-/// **NOTE**: This struct is not thread-safe and should only be consumed in the
-/// thread where it was acquired.
+/// Reads stored fields. Use each reader on the thread that acquired it.
 pub trait StoredFields: RawStoredFieldsReader {
-  /// Optional method: Give a hint to this [`StoredFields`] instance that the
-  /// given document will be read in the near future. This typically
-  /// delegates to
-  /// [`IndexInput::prefetch`]
-  /// and is useful to parallelize I/O across multiple documents.
+  /// Hints that the given document will be read soon. The default does nothing. Codecs
+  /// can use [`IndexInput::prefetch`] to overlap I/O for several documents.
   ///
-  /// NOTE: This API is expected to be called on a small enough set of doc IDs
-  /// that they could all fit in the page cache. If you plan on retrieving
-  /// a very large number of documents, it may be a good idea to perform
-  /// calls to [`prefetch`](StoredFields::prefetch) and
-  /// [`document`](Document) in batches instead of
-  /// prefetching all documents up-front.
+  /// Keep the prefetched data small enough to fit in the page cache. For large requests,
+  /// prefetch a batch and read it with [`Self::document`] before prefetching the next batch.
   fn prefetch(&mut self, _doc_id: i32) -> Result<()> {
     Ok(())
   }
 
-  /// Returns the stored fields of the `n`th [`Document`] in this index. This is
-  /// just sugar for using [`DocumentStoredFieldVisitor`].
+  /// Loads every stored field of `doc_id` into a [`Document`] with a [`DocumentStoredFieldVisitor`].
+  /// The stored values do not preserve the original indexing, tokenization or norm settings.
   ///
-  /// **NOTE:** for performance reasons, this method does not check if the
-  /// requested document is deleted, and therefore asking for a deleted
-  /// document may yield unspecified results. Usually this is not
-  /// required, however you can test if the doc is deleted by checking the
-  /// [`Bits`](crate::core::util::bits::Bits) returned from
-  /// [`MultiBits`](crate::core::index::multi_bits::MultiBits).
-  ///
-  /// **NOTE:** only the content of a field is returned, if that field was
-  /// stored during indexing. Metadata like boost, omitNorm, IndexOptions,
-  /// tokenized, etc., are not preserved.
+  /// This method skips the live-docs check for speed. Results for deleted documents are
+  /// unspecified. If necessary, check the bits from
+  /// [`get_live_docs`](crate::core::index::multi_bits::get_live_docs) first.
   ///
   /// # Errors
-  ///
-  /// - [`CorruptIndexError`](crate::core::util::error::CorruptIndexError) if the
-  ///   index is corrupt
-  /// - [`std::io::Error`] if there is a low-level IO error
+  /// Propagates errors from visiting the fields, including corrupt index data and I/O failures.
   fn document(&mut self, doc_id: i32) -> Result<Document> {
     let mut visitor = DocumentStoredFieldVisitor::new();
     self.document_with_visitor(doc_id, &mut visitor, Some(&mut DummyStoredFieldsWriter))?;
     Ok(visitor.get_document_owner())
   }
 
-  /// Expert: visits the fields of a stored document, for custom
-  /// processing/loading of each field. If you simply want to load all
-  /// fields, use [`document`](Document). If you want to load a subset,
-  /// use [`DocumentStoredFieldVisitor`].
+  /// Visits the stored fields of one document for custom processing. Use [`Self::document`]
+  /// to load all fields or [`Self::document_with_fields`] to select them by name.
   fn document_with_visitor<S, V>(
     &mut self,
     doc_id: i32,
@@ -101,9 +79,8 @@ pub trait StoredFields: RawStoredFieldsReader {
     S: StoredFieldsWriter,
     V: StoredFieldVisitor;
 
-  /// Like [`document`](Document) but only loads the specified fields. Note
-  /// that this is simply sugar
-  /// for [`DocumentStoredFieldVisitor::with_fields`].
+  /// Like [`Self::document`], but uses [`DocumentStoredFieldVisitor::with_fields`] to load
+  /// only the requested fields.
   fn document_with_fields(
     &mut self,
     doc_id: i32,

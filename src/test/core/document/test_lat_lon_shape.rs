@@ -50,7 +50,7 @@ use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
 use std::sync::Arc;
 
-/// Test case for indexing polygons and querying by bounding box.
+/// Tests geographic shape indexing, spatial relations and distance queries.
 #[allow(dead_code)] // for quick search
 struct TestLatLonShape;
 
@@ -134,7 +134,7 @@ fn test_random_polygons() -> Result<()> {
     writer.add_document(&mut random, document)?;
   }
 
-  // Search and verify we found our doc.
+  // The small box near the South Pole must miss every polygon centered at (0, 0).
   let reader = Arc::new(writer.get_reader(&mut random)?);
   let searcher = new_searcher(&mut random, reader.clone())?;
   assert_eq!(
@@ -147,7 +147,7 @@ fn test_random_polygons() -> Result<()> {
   dir.close()
 }
 
-/// Test we can search for a point with a standard number of vertices.
+/// Checks box intersections with a regular polygon and a line along its boundary.
 #[test]
 fn test_basic_intersects() -> Result<()> {
   let mut random = random();
@@ -155,7 +155,7 @@ fn test_basic_intersects() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // Add a random polygon document.
+  // Index a regular polygon with 50 to 100 vertices centered at 90° east.
   let p = GeoTestUtil::create_regular_polygon(
     0.0,
     90.0,
@@ -166,9 +166,9 @@ fn test_basic_intersects() -> Result<()> {
   add_polygons_to_doc(&mut random, FIELDNAME, &mut document, &p)?;
   writer.add_document(&mut random, document)?;
 
-  // Add a line document.
+  // Index the line in a separate document so the two hits can be counted independently.
   let mut document = Document::new();
-  // Add a line string.
+  // Omit the closing vertex to turn the ring into an open line.
   let mut lats = vec![0.0; p.num_points() - 1];
   let mut lons = vec![0.0; p.num_points() - 1];
   for i in 0..lats.len() {
@@ -179,7 +179,7 @@ fn test_basic_intersects() -> Result<()> {
   add_line_to_doc(FIELDNAME, &mut document, &l)?;
   writer.add_document(&mut random, document)?;
 
-  // Search an intersecting bbox.
+  // The bounds of the first edge must intersect both documents.
   let reader = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -190,7 +190,7 @@ fn test_basic_intersects() -> Result<()> {
   let q = new_rect_query(FIELDNAME, min_lat, max_lat, min_lon, max_lon)?;
   assert_eq!(2, searcher.count(q)?);
 
-  // Search a disjoint bbox.
+  // A small box around the southwest corner of the bounds misses both shapes.
   let q = new_rect_query(
     FIELDNAME,
     p.min_lat - 1.0,
@@ -217,9 +217,9 @@ fn test_basic_contains() -> Result<()> {
   add_polygons_to_doc(&mut random, FIELDNAME, &mut document, &p)?;
   writer.add_document(&mut random, document)?;
 
-  // Add a line document.
+  // Add the outline as a second document.
   let mut document = Document::new();
-  // Add a line string.
+  // Leave off the repeated closing coordinate so the line has three sides.
   let mut lats = vec![0.0; p.num_points() - 1];
   let mut lons = vec![0.0; p.num_points() - 1];
   for i in 0..lats.len() {
@@ -230,7 +230,7 @@ fn test_basic_contains() -> Result<()> {
   add_line_to_doc(FIELDNAME, &mut document, &l)?;
   writer.add_document(&mut random, document)?;
 
-  // Search a polygon.
+  // Only the filled square contains the smaller square from −5° to 5°.
   let reader = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -240,14 +240,14 @@ fn test_basic_contains() -> Result<()> {
   let q = LatLonShape::new_polygon_query(FIELDNAME, QueryRelation::Contains, [query])?;
   assert_eq!(1, searcher.count(q)?);
 
-  // Search a bounding box.
+  // The box reduced to the origin is also inside the square and off the line.
   let searcher = new_searcher(&mut random, reader.clone())?;
   let q = LatLonShape::new_box_query(FIELDNAME, QueryRelation::Contains, 0.0, 0.0, 0.0, 0.0)?;
   assert_eq!(1, searcher.count(q)?);
   IOUtils::use_or_suppress_result(reader.close(), dir.close())
 }
 
-/// Test random polygons with a single hole.
+/// Checks that a box strictly inside a polygon’s hole has no intersections.
 #[test]
 fn test_polygon_with_hole() -> Result<()> {
   let mut random = random();
@@ -255,7 +255,7 @@ fn test_polygon_with_hole() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // Add a random polygon with a hole.
+  // Cut a fixed square hole in a regular polygon centered at 90° west.
   let inner = Polygon::new(
     [-1.0, -1.0, 1.0, 1.0, -1.0],
     [-91.0, -89.0, -89.0, -91.0, -91.0],
@@ -281,12 +281,12 @@ fn test_polygon_with_hole() -> Result<()> {
   )?;
   writer.add_document(&mut random, document)?;
 
-  // Search.
+  // Open a reader on the polygon with its hole.
   let reader = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
 
-  // Search a bbox in the hole.
+  // Inset each side by 0.000001° so the query misses the hole boundary.
   let q = new_rect_query(
     FIELDNAME,
     inner.min_lat + 1e-6,
@@ -299,7 +299,8 @@ fn test_polygon_with_hole() -> Result<()> {
   IOUtils::use_or_suppress_result(reader.close(), dir.close())
 }
 
-/// Test we can search for a point with a large number of vertices.
+/// Exercises box queries on two large polygons, one with a hole. The outer
+/// rings have 20,000 to 50,000 vertices, or 200,000 to 500,000 in nightly runs.
 #[test]
 fn test_large_vertex_polygon() -> Result<()> {
   let mut random = random();
@@ -317,7 +318,7 @@ fn test_large_vertex_polygon() -> Result<()> {
   let dir = new_fs_directory(&mut random, create_temp_dir_with_prefix("TestLatLonShape")?)?;
   let writer = IndexWriter::new(dir.clone(), iwc)?;
 
-  // Add a random polygon without a hole.
+  // Index the polygon at 90° east without a hole.
   let p = GeoTestUtil::create_regular_polygon(
     0.0,
     90.0,
@@ -328,7 +329,7 @@ fn test_large_vertex_polygon() -> Result<()> {
   add_polygons_to_doc(&mut random, FIELDNAME, &mut document, &p)?;
   writer.add_document(document)?;
 
-  // Add a random polygon with a hole.
+  // Give the polygon at 90° west a square hole centered on the equator.
   let inner = Polygon::new(
     [-1.0, -1.0, 1.0, 1.0, -1.0],
     [-91.0, -89.0, -89.0, -91.0, -91.0],
@@ -354,14 +355,14 @@ fn test_large_vertex_polygon() -> Result<()> {
   )?;
   writer.add_document(document)?;
 
-  // Search an intersecting bbox.
+  // The equatorial strip spans the longitude range of the eastern polygon only.
   let reader = Arc::new(directory_reader::open_from_writer(&writer)?);
   writer.close()?;
   let searcher = new_searcher(&mut random, reader.clone())?;
   let q = new_rect_query(FIELDNAME, -1.0, 1.0, p.min_lon, p.max_lon)?;
   assert_eq!(1, searcher.count(q)?);
 
-  // Search a disjoint bbox.
+  // The box near the corner of the eastern polygon’s bounds should miss both documents.
   let q = new_rect_query(
     FIELDNAME,
     p.min_lat - 1.0,
@@ -371,7 +372,7 @@ fn test_large_vertex_polygon() -> Result<()> {
   )?;
   assert_eq!(0, searcher.count(q)?);
 
-  // Search a bbox in the hole.
+  // Keep this box strictly inside the western polygon’s hole.
   let q = new_rect_query(
     FIELDNAME,
     inner.min_lat + 1e-6,
@@ -408,7 +409,8 @@ fn test_within_date_line() -> Result<()> {
   w.add_document(&mut random, doc)?;
   w.force_merge(&mut random, 1)?;
 
-  // Search.
+  // Compare two query polygons on opposite sides of the date line with a
+  // single wrapping box. Both should contain the indexed geometry.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -485,7 +487,7 @@ fn test_contains_date_line() -> Result<()> {
   w.add_document(&mut random, doc)?;
   w.force_merge(&mut random, 1)?;
 
-  // Search.
+  // The two query polygons cover a narrower band on either side of the date line.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -502,9 +504,8 @@ fn test_contains_date_line() -> Result<()> {
       [],
     )?,
   ];
-  // Not supported due to encoding.
-  // let q = LatLonShape::new_polygon_query("test", QueryRelation::Contains, search_poly.clone())?;
-  // assert_eq!(1, searcher.count(q)?);
+  // The encoding does not support the expected single Contains hit for this
+  // split polygon. Only Intersects, Disjoint and Within are checked below.
 
   let q = LatLonShape::new_polygon_query("test", QueryRelation::Intersects, search_poly.clone())?;
   assert_eq!(1, searcher.count(q)?);
@@ -544,12 +545,12 @@ fn test_lucene_8454() -> Result<()> {
   add_polygons_to_doc(&mut random, FIELDNAME, &mut document, &poly)?;
   writer.add_document(&mut random, document)?;
 
-  // Search.
+  // Check the triangle near the equator with a box just east of longitude zero.
   let reader = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
 
-  // Search a bbox in the hole.
+  // The box ends at the equator and must be disjoint from the triangle.
   let q = LatLonShape::new_box_query(
     FIELDNAME,
     QueryRelation::Disjoint,
@@ -579,12 +580,12 @@ fn test_point_index_and_query() -> Result<()> {
   }
   writer.add_document(&mut random, document)?;
 
-  // Search.
+  // Read the document containing the quantized point.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
 
-  // Search by the same point.
+  // Use the same quantized coordinates in the intersection query.
   let q = LatLonShape::new_point_query(
     FIELDNAME,
     QueryRelation::Intersects,
@@ -618,7 +619,8 @@ fn test_lucene_8669() -> Result<()> {
   w.add_document(&mut random, doc)?;
   w.force_merge(&mut random, 1)?;
 
-  // Search.
+  // The two indexed polygons belong to one document. Both the paired query
+  // polygons and the wrapping box should match it once for Within and Intersects.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -724,7 +726,8 @@ fn test_lucene_8679() -> Result<()> {
 fn test_triangle_touching_edges() -> Result<()> {
   let p = Polygon::new([0.0, 0.0, 1.0, 1.0, 0.0], [0.0, 1.0, 1.0, 0.0, 0.0], [])?;
   let polygon_2d = lat_lon_geometry::create(&[p])?;
-  // 3 shared points
+  // Place all three vertices on square edges before quantization. The
+  // quantized triangle must intersect the square and be contained by it.
   let contains_triangle = polygon_2d.contains_triangle_values(
     quantize_lon(0.5)?,
     quantize_lat(0.0)?,
@@ -743,7 +746,7 @@ fn test_triangle_touching_edges() -> Result<()> {
   );
   assert!(intersects_triangle);
   assert!(contains_triangle);
-  // 2 shared points
+  // Move one vertex into the interior, leaving two on edges before quantization.
   let contains_triangle = polygon_2d.contains_triangle_values(
     quantize_lon(0.5)?,
     quantize_lat(0.0)?,
@@ -762,7 +765,8 @@ fn test_triangle_touching_edges() -> Result<()> {
   );
   assert!(intersects_triangle);
   assert!(contains_triangle);
-  // 1 shared point
+  // The containment check uses one boundary vertex. The intersection check
+  // repeats the preceding triangle with two boundary vertices.
   let contains_triangle = polygon_2d.contains_triangle_values(
     quantize_lon(0.5)?,
     quantize_lat(0.5)?,
@@ -781,7 +785,8 @@ fn test_triangle_touching_edges() -> Result<()> {
   );
   assert!(intersects_triangle);
   assert!(contains_triangle);
-  // 1 shared point but out
+  // One vertex is on the right edge before quantization and the other two
+  // are outside. Expect intersection without containment.
   let contains_triangle = polygon_2d.contains_triangle_values(
     quantize_lon(1.0)?,
     quantize_lat(0.5)?,
@@ -800,7 +805,8 @@ fn test_triangle_touching_edges() -> Result<()> {
   );
   assert!(intersects_triangle);
   assert!(!contains_triangle);
-  // 1 shared point but crossing
+  // The triangle extends past the right side. The other vertices start on
+  // the bottom and top edges, so only the intersection check should succeed.
   let contains_triangle = polygon_2d.contains_triangle_values(
     quantize_lon(0.5)?,
     quantize_lat(0.0)?,
@@ -819,7 +825,7 @@ fn test_triangle_touching_edges() -> Result<()> {
   );
   assert!(intersects_triangle);
   assert!(!contains_triangle);
-  // share one edge
+  // The triangle lies inside the square along the left edge.
   let contains_triangle = polygon_2d.contains_triangle_values(
     quantize_lon(0.0)?,
     quantize_lat(0.0)?,
@@ -838,7 +844,8 @@ fn test_triangle_touching_edges() -> Result<()> {
   );
   assert!(intersects_triangle);
   assert!(contains_triangle);
-  // share one edge outside
+  // The base follows the top edge before quantization, but the third vertex
+  // is outside. Expect intersection without containment.
   let contains_triangle = polygon_2d.contains_triangle_values(
     quantize_lon(0.0)?,
     quantize_lat(1.0)?,
@@ -866,13 +873,13 @@ fn test_lucene_8736() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let w = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // Test polygons.
+  // Place a unit square against each side of the query rectangle.
   let index_poly1 = Polygon::new([4.0, 4.0, 3.0, 3.0, 4.0], [3.0, 4.0, 4.0, 3.0, 3.0], [])?;
   let index_poly2 = Polygon::new([2.0, 2.0, 1.0, 1.0, 2.0], [6.0, 7.0, 7.0, 6.0, 6.0], [])?;
   let index_poly3 = Polygon::new([1.0, 1.0, 0.0, 0.0, 1.0], [3.0, 4.0, 4.0, 3.0, 3.0], [])?;
   let index_poly4 = Polygon::new([2.0, 2.0, 1.0, 1.0, 2.0], [0.0, 1.0, 1.0, 0.0, 0.0], [])?;
 
-  // Index polygons.
+  // Write the four squares as separate documents.
   let mut doc = Document::new();
   add_polygons_to_doc(&mut random, FIELDNAME, &mut doc, &index_poly1)?;
   w.add_document(&mut random, doc)?;
@@ -887,7 +894,7 @@ fn test_lucene_8736() -> Result<()> {
   w.add_document(&mut random, doc)?;
   w.force_merge(&mut random, 1)?;
 
-  // Search.
+  // Within should include all four squares even where their boundaries touch the query.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -960,14 +967,14 @@ fn test_lucene_9055() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let w = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // Test polygons.
-  // [5, 5], [10, 6], [10, 10], [5, 10], [5, 5]
+  // The outer polygon has a sloping bottom edge. Its first vertices in
+  // (longitude, latitude) order are (5, 5) and (10, 6).
   let index_poly1 = Polygon::new([5.0, 6.0, 10.0, 10.0, 5.0], [5.0, 10.0, 10.0, 5.0, 5.0], [])?;
 
-  // [ [6, 6], [9, 6], [9, 9], [6, 9], [6, 6] ]
+  // The second polygon is the square from (6, 6) to (9, 9).
   let index_poly2 = Polygon::new([6.0, 6.0, 9.0, 9.0, 6.0], [6.0, 9.0, 9.0, 6.0, 6.0], [])?;
 
-  // Index polygons.
+  // Keep the polygons in separate documents so each contributes a hit.
   let mut doc = Document::new();
   add_polygons_to_doc(&mut random, FIELDNAME, &mut doc, &index_poly1)?;
   w.add_document(&mut random, doc)?;
@@ -976,12 +983,12 @@ fn test_lucene_9055() -> Result<()> {
   w.add_document(&mut random, doc)?;
   w.force_merge(&mut random, 1)?;
 
-  // Search.
+  // Query both polygons with one line after merging.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
 
-  // [ [0, 0], [5, 5], [7, 7] ]
+  // The line passes through the first polygon’s corner at (5, 5) and ends inside both.
   let search_line = Line::new([0.0, 5.0, 7.0], [0.0, 5.0, 7.0])?;
   let q = LatLonShape::new_line_query(FIELDNAME, QueryRelation::Intersects, [search_line])?;
   assert_eq!(2, searcher.count(q)?);
@@ -999,7 +1006,7 @@ fn test_index_and_query_same_polygon() -> Result<()> {
   let polygon = loop {
     let candidate = (|| -> Result<Polygon> {
       let polygon = GeoTestUtil::next_polygon(&mut random)?;
-      // Quantize the polygon.
+      // Round-trip each exterior vertex through the index encoding before building the query.
       let mut lats = vec![0.0; polygon.num_points()];
       let mut lons = vec![0.0; polygon.num_points()];
       for i in 0..polygon.num_points() {
@@ -1017,13 +1024,13 @@ fn test_index_and_query_same_polygon() -> Result<()> {
     if let Ok(polygon) = candidate {
       break polygon;
     }
-    // Invalid polygon, try a new one.
+    // Retry on any error generating, quantizing, rebuilding or tessellating the polygon.
   };
   add_polygons_to_doc(&mut random, FIELDNAME, &mut doc, &polygon)?;
   w.add_document(&mut random, doc)?;
   w.force_merge(&mut random, 1)?;
 
-  // Search.
+  // The indexed polygon must be within and intersect itself, and cannot be disjoint.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -1052,7 +1059,8 @@ fn test_point_index_and_distance_query() -> Result<()> {
   }
   writer.add_document(&mut random, document)?;
 
-  // Search.
+  // Use circle membership as the reference for Intersects and Within,
+  // and its complement for Disjoint.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
@@ -1106,7 +1114,7 @@ fn test_lucene_9239() -> Result<()> {
   add_polygons_to_doc(&mut random, FIELDNAME, &mut document, &polygon)?;
   writer.add_document(&mut random, document)?;
 
-  // Search.
+  // Test whether the indexed polygon contains the entire circle.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
@@ -1132,7 +1140,7 @@ fn test_contains_wrapping_boolean_query() -> Result<()> {
   add_polygons_to_doc(&mut random, FIELDNAME, &mut document, &polygon)?;
   writer.add_document(&mut random, document)?;
 
-  // Search.
+  // Check both the hit count and the constant score of the combined query.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
@@ -1141,7 +1149,7 @@ fn test_contains_wrapping_boolean_query() -> Result<()> {
     LatLonGeometryEnum::from(Rectangle::new(0.0, 1.0, 0.0, 1.0)?),
     LatLonGeometryEnum::from(Point::new(4.0, 4.0)?),
   ];
-  // Geometries within the polygon.
+  // The polygon contains both the rectangle and the point, giving one hit with score 1.
   let q = LatLonShape::new_geometry_query(FIELDNAME, QueryRelation::Contains, geometries)?;
   let top_docs = s.search(q, 1)?;
   assert_eq!(1, top_docs.score_docs.len());
@@ -1195,13 +1203,13 @@ fn test_contains_geometry_collection_intersects_polygon() -> Result<()> {
 
 #[test]
 fn test_flat_polygon_does_not_contain_intersecting_line() -> Result<()> {
-  // Create a line intersecting a very flat polygon (but not contained).
+  // The line starts at the origin and extends beyond the narrow latitude range.
   let lons = [-0.001, -0.001, 0.001, 0.001, -0.001];
   let lats = [1e-10, 0.0, -1e-10, 0.0, 1e-10];
   let polygon = Polygon::new(lats, lons, [])?;
   let line = Line::new([0.0, 0.001], [0.0, 0.0])?;
 
-  // Index the polygon.
+  // Index the thin polygon as the only document.
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
@@ -1209,12 +1217,12 @@ fn test_flat_polygon_does_not_contain_intersecting_line() -> Result<()> {
   add_polygons_to_doc(&mut random, FIELDNAME, &mut document, &polygon)?;
   writer.add_document(&mut random, document)?;
 
-  // Search.
+  // Open the reader after indexing the polygon.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
 
-  // Search for the line within the polygon.
+  // An intersection alone must not produce a Contains hit for the whole line.
   let q = LatLonShape::new_geometry_query(FIELDNAME, QueryRelation::Contains, [line])?;
   let top_docs = s.search(q, 1)?;
   assert_eq!(
@@ -1223,7 +1231,7 @@ fn test_flat_polygon_does_not_contain_intersecting_line() -> Result<()> {
     "Polygon should not contain the line,"
   );
 
-  // Cleanup.
+  // Close both resources, preserving the reader error if both closes fail.
   IOUtils::use_or_suppress_result(r.close(), dir.close())
 }
 
@@ -1249,7 +1257,7 @@ fn do_test_contains_geometry_collection_intersects(
       triangle.field_type().clone(),
     )
   };
-  // Index the same multi geometry many times.
+  // Each document gets the enclosing polygon once and the inner geometry ten times.
   for _ in 0..num_docs {
     let mut doc = Document::new();
     for f in &contains_fields {
@@ -1264,14 +1272,13 @@ fn do_test_contains_geometry_collection_intersects(
   }
   w.force_merge(&mut random, 1)?;
 
-  // Search.
+  // Check polygon, rectangle and circle queries against the merged segment.
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
-  // Contains is only true if the query geometry is inside a geometry and does not intersect
-  // any other geometry belonging to the same document. In this case the query geometry
-  // contains the indexed fields but the intersects fields are inside the query as well,
-  // hence the result is 0.
+  // The outer polygon contains each query, but another indexed component
+  // intersects the query from inside. That component rules out Contains for
+  // the entire document, even when the outer polygon is a candidate.
   let polygon_query = Polygon::new([4.0, 4.0, 6.0, 6.0, 4.0], [4.0, 6.0, 6.0, 4.0, 4.0], [])?;
   let query = LatLonShape::new_geometry_query(FIELDNAME, QueryRelation::Contains, [polygon_query])?;
   assert_eq!(0, searcher.count(query)?);

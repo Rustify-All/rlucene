@@ -238,6 +238,8 @@ pub fn is_light_mode() -> bool {
   std::env::var(LightMode.as_ref()).is_ok_and(|v| v == "true")
 }
 
+/// Returns the configured test workload multiplier. Missing or unparseable values
+/// use the default for the current test mode.
 pub(crate) fn random_multiplier() -> i32 {
   let multiplier = std::env::var(Multiplier.as_ref()).ok();
 
@@ -352,6 +354,8 @@ where
   TestUtil::next_int(random, min, max)
 }
 
+/// Chooses a rare test branch. Nightly mode and the random multiplier increase
+/// its probability, capped at 20 percent.
 pub(crate) fn rarely<R>(random: &mut R) -> bool
 where
   R: Rng + ?Sized,
@@ -780,6 +784,7 @@ where
   }
 }
 
+/// Creates a directory using the configured test implementation and randomized wrappers.
 pub(crate) fn new_directory<R>(random: &mut R) -> Result<DirEnum>
 where
   R: Rng + ?Sized,
@@ -874,6 +879,7 @@ where
   Ok(wrap_directory(random, directory, bare, false))
 }
 
+/// Keeps the temporary directory path and opens a shared filesystem directory on it.
 pub(crate) fn new_fs_directory<R>(random: &mut R, temp_dir: TempDir) -> Result<Arc<DirEnum>>
 where
   R: Rng + ?Sized,
@@ -1247,6 +1253,7 @@ where
   }
 }
 
+/// Randomizes an I/O context using the default context as the starting point.
 pub(crate) fn new_io_context<R>(random: &mut R) -> Result<IOContext>
 where
   R: Rng + ?Sized,
@@ -1448,6 +1455,7 @@ where
   }
 }
 
+/// Creates an empty temporary directory. Dropping the returned handle removes it.
 pub fn create_temp_dir() -> Result<TempDir> {
   let temp_dir = TempDir::new()?;
   Ok(temp_dir)

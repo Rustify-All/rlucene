@@ -137,8 +137,8 @@ fn test_keyword() -> Result<()> {
     "break+on/Nothing",
     &["break+on/Nothing"],
   )?;
-  // currently though emits no tokens for empty string: maybe we can do it,
-  // but we don't want to emit tokens infinitely...
+  // Empty input produces no tokens. Repeatedly accepting an empty match
+  // would let the tokenizer emit tokens without advancing the input.
   assert_analyzes_to6(&mut random, &analyzer, "", &[])
 }
 
@@ -411,8 +411,8 @@ fn test_wrap_reader() -> Result<()> {
   check_one_term(&mut random, &analyzer, "abc", "aabc")
 }
 
-/// LUCENE-5324. Check configurable position and offset gaps directly on
-/// the mock analyzer.
+/// LUCENE-5324. Index two values with the gaps configured on `MockAnalyzer`.
+/// Check the second occurrence's position and end offset in the term vector.
 #[test]
 fn test_change_gaps() -> Result<()> {
   let mut random = random();

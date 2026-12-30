@@ -24,8 +24,8 @@ use crate::test_framework::core::util::lucene_test_case::random;
 use rand::Rng;
 use rand::prelude::StdRng;
 
-/// Test `AssertingDocValuesFormat` directly.
-#[allow(dead_code)] // for quick search
+/// Runs the shared doc values format tests through `AssertingCodec`.
+#[allow(dead_code)] // Retain the Lucene test name on the Rust fixture.
 struct TestAssertingDocValuesFormat {
   codec: AssertingCodec,
 }

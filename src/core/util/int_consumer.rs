@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// Processes one signed integer at a time and can report failure.
 pub trait IntConsumer {
   fn accept(&mut self, value: i32) -> Result<()>;
 }

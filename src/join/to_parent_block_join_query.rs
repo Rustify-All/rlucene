@@ -54,12 +54,15 @@ use std::hash::{Hash, Hasher};
 
 type ParentBits = <QueryBitSetProducer as BitSetProducer>::BitSet;
 
-/// Joins matches on child documents to their parents. Index each block with
-/// IndexWriter::add_documents or IndexWriter::update_documents, children first
-/// and the parent last. The filter must identify all parents in each leaf.
+/// Joins matching children to their parents. Index each block with
+/// `IndexWriter::add_documents` or `IndexWriter::update_documents`, children
+/// first and the parent last. The filter must identify all parents in a
+/// bit set for each leaf.
 ///
-/// The child query must never match a parent. Use [`crate::join::ToChildBlockJoinQuery`]
-/// for the reverse direction.
+/// The child query must never match a parent. The join returns parent
+/// documents, so it can be combined with other queries on parent fields.
+/// The score mode controls how matching child scores contribute to each
+/// parent. See [`crate::join::ToChildBlockJoinQuery`] for the reverse join.
 #[derive(Clone, Debug)]
 pub struct ToParentBlockJoinQuery {
   parents_filter: Box<QueryBitSetProducer>,
@@ -188,7 +191,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
 {
   type ScorerSupplier = BlockJoinScorerSupplier<IRC, SIM>;
 
-  // NOTE: acceptDocs applies (and is checked) only in the parent document space.
+  // The join scorer exposes parent document IDs to the caller.
   fn scorer_supplier(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -201,8 +204,8 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
       return Ok(None);
     };
 
-    // NOTE: this doesn't take acceptDocs into account. The responsibility
-    // to not match deleted docs is on the scorer.
+    // The parent bit set marks block boundaries, including deleted parents.
+    // Live-document filtering is separate from this lookup.
     let Some(parents) = self.query.parents_filter.get_bit_set(context, searcher)? else {
       // No matches
       return Ok(None);
@@ -982,6 +985,8 @@ impl<ST: ScorerTypes> BlockJoinBulkScorer<BuiltinQueryBulkScorer<ST>> {
     }
 
     let batch = Self::wrap_collector(overlay, &self.parents, self.score_mode);
+    // Pass the acceptance mask to the child bulk scorer before the batch
+    // collector combines the child hits into parent hits.
     self.child_bulk_scorer.score_with_overlay(
       collector,
       accept_docs,

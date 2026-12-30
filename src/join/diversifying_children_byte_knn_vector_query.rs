@@ -48,9 +48,11 @@ use crate::join::{BitSetProducer, QueryBitSetProducer};
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
-/// Searches byte vectors and returns the nearest child document for each matching parent.
-/// Rewrite the query first to obtain scored children, then use
-/// [`ToParentBlockJoinQuery`](crate::join::ToParentBlockJoinQuery) to score their parents.
+/// Searches byte vectors for the top `k` children, keeping at most one hit per parent.
+/// Rewriting executes the vector search and produces child document IDs and scores.
+/// To score their parents, pass the rewritten query and the same parent filter to
+/// [`ToParentBlockJoinQuery`](crate::join::ToParentBlockJoinQuery) with
+/// [`Max`](crate::join::ScoreMode::Max).
 #[derive(Clone, Debug)]
 pub struct DiversifyingChildrenByteKnnVectorQuery {
   base: KnnByteVectorQuery,
@@ -58,7 +60,8 @@ pub struct DiversifyingChildrenByteKnnVectorQuery {
 }
 
 impl DiversifyingChildrenByteKnnVectorQuery {
-  /// Returns up to `k` children from distinct parents, subject to the optional child filter.
+  /// Searches `field` for vectors nearest to `query`. The optional `child_filter` limits
+  /// eligible children. Supply `parents_filter` to identify the end of each block.
   pub fn new<T, V>(
     field: T,
     query: V,
@@ -118,6 +121,8 @@ impl AbstractKnnVectorQuery for DiversifyingChildrenByteKnnVectorQuery {
       return Ok(NO_RESULTS.clone());
     };
 
+    // The shared exact search handles timeout reporting and removes unused
+    // heap entries for both byte and float vectors.
     match parent_bit_set.as_ref() {
       BitSetEnum2::A(bits) => DiversifyingChildrenVectorScorer::new(accept_iterator, bits, scorer)
         .top_docs(self.base().k, query_timeout),

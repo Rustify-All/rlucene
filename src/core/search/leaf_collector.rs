@@ -44,20 +44,12 @@ pub trait LeafCollector: Display {
     // Collectors that use the scorer only during collection need no setup here.
     Ok(())
   }
-  /// Called once for every document matching a query, with the unbased document number.
-  ///
-  /// # Notes
-  ///
-  /// - The collection of the current segment can be terminated by returning an
-  ///   error such as [`LuceneErrorKind::CollectionTerminated`](crate::core::util::error::lucene_error::LuceneErrorKind::CollectionTerminated). In this case, the last
-  ///   docs of the current [`LeafReaderContext`](crate::core::index::leaf_reader_context::LeafReaderContext) will be skipped and
-  ///   [`IndexSearcher`](crate::core::search::index_searcher::IndexSearcher) will swallow the error and continue collection with
-  ///   the next leaf.
-  ///
-  /// - This is called in an inner search loop. For good search performance,
-  ///   implementations of this method should **not** call
-  ///   [`StoredFields::document`](crate::core::index::stored_fields::StoredFields::document) on every hit. Doing so can slow searches by an
-  ///   order of magnitude or more.
+  /// Collects a matching leaf-relative document ID. Returning
+  /// [`LuceneErrorKind::CollectionTerminated`](crate::core::util::error::lucene_error::LuceneErrorKind::CollectionTerminated)
+  /// ends collection for the current range. The searcher can continue with the
+  /// next partition. This method runs in the inner search loop, so avoid loading
+  /// [stored fields](crate::core::index::stored_fields::StoredFields::document)
+  /// for every hit.
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()>;
 
   /// Whether a whole leaf can be collected in doc ID batches without scores,
@@ -66,25 +58,12 @@ pub trait LeafCollector: Display {
     false
   }
 
-  /// Bulk-collect doc IDs.
+  /// Consumes a batch of hits immediately. The caller can reuse the stream for
+  /// another batch or mix batches with [`Self::collect`]. Document IDs increase
+  /// within a batch and across successive batches in the leaf.
   ///
-  /// # Notes
-  ///
-  /// - The provided [`DocIdStream`] may be reused across calls and should be
-  ///   consumed immediately.
-  /// - The provided [`DocIdStream`] typically only holds a small subset of query
-  ///   matches. This method may be called multiple times per segment.
-  /// - Like [`LeafCollector::collect`], it is guaranteed that doc IDs get
-  ///   collected in order. Doc IDs are collected in order within a
-  ///   [`DocIdStream`], and if called twice, all doc IDs from the second
-  ///   [`DocIdStream`] will be greater than all doc IDs from the first
-  ///   [`DocIdStream`].
-  /// - It is legal for callers to mix calls to
-  ///   [`LeafCollector::collect_stream`] and [`LeafCollector::collect`].
-  ///
-  /// # Default
-  ///
-  /// The default implementation calls `stream.for_each(|doc| self.collect(doc))`.
+  /// The default consumer calls [`Self::collect`] for each ID with the borrowed
+  /// scorer. If the stream supplies a score, it sets that score before collecting.
   fn collect_stream<DS: DocIdStream + ?Sized, SC: Scorable + ?Sized>(
     &mut self,
     stream: &mut DS,
@@ -99,31 +78,19 @@ pub trait LeafCollector: Display {
   ) -> Result<()> {
     collect_doc_stream(stream, scorer, |doc, scorer| self.collect(doc, scorer))
   }
-  /// Optionally returns an iterator over competitive documents.
-  ///
-  /// Collectors should delegate this method to their comparators if their
-  /// comparators provide skipping functionality over non-competitive docs.
-  ///
-  /// The returned iterator borrows the collector; its cursor persists across calls.
-  /// The default is `None`, meaning no competitive iterator is provided.
+  /// Optionally borrows a cursor over competitive documents. Delegate to the
+  /// comparators when they support skipping. The position persists across calls.
+  /// The default returns `None`.
   fn competitive_iterator(&mut self) -> Result<Option<Self::CompetitiveIterator<'_>>> {
     Ok(None)
   }
 
-  /// Hook that gets called once the leaf associated with this collector has
-  /// finished collecting successfully, including when a
-  /// [`CollectionTerminatedError`](crate::core::util::error::CollectionTerminatedError) is returned.
+  /// Finalizes this collector once after successful collection. The default searcher
+  /// also calls it when scoring terminates early or times out, or when no scorer
+  /// is available. Other errors may bypass this hook.
   ///
-  /// This is typically useful to compile data that has been collected on this
-  /// leaf, e.g. to convert facet counts on leaf ordinals to facet counts on
-  /// global ordinals.
-  ///
-  /// The default implementation does nothing.
-  ///
-  /// # Notes
-  ///
-  /// - It can be assumed that this method will only be called once per
-  ///   [`LeafCollector`] instance.
+  /// Use this hook, for example, to translate leaf facet counts to global ordinals.
+  /// The default does nothing.
   fn finish(&mut self) -> Result<()> {
     Ok(())
   }

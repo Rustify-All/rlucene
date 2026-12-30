@@ -275,7 +275,7 @@ fn test_sorted() -> Result<()> {
 
   Ok(())
 }
-// tries to make more dups than test_sorted
+// Short strings increase the chance of sharing an ordinal across documents.
 #[test]
 fn test_sorted_with_lots_of_dups() -> Result<()> {
   let mut random = random();
@@ -470,7 +470,7 @@ fn test_sorted_set_with_dups() -> Result<()> {
   };
 
   for _ in 0..num_docs {
-    // tries to make more dups than test_sorted_set
+    // Short strings also exercise duplicate values within a document.
     let mut doc = Document::new();
     let num_values = random.random_range(0..5);
     for _ in 0..num_values {

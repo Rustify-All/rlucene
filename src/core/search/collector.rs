@@ -45,12 +45,9 @@ pub trait Collector {
   where
     Self: 'a,
     IRC: IndexReaderContext + 'a;
-  /// Create a new [`LeafCollector`] to collect the given context.
-  ///
-  /// # Arguments
-  /// * `context` - next atomic reader context
-  /// * `weight` - weight used to produce scorers for the leaf
-  /// * `searcher` - searcher associated with the weight
+  /// Creates a [`LeafCollector`] for a leaf reader context. It may borrow the collector
+  /// for the duration of this visit. The searcher also supplies the optional weight used
+  /// to create scorers for the leaf.
   fn get_leaf_collector<'a, W, IRC, SIM>(
     &'a mut self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -66,8 +63,9 @@ pub trait Collector {
   /// Indicates what features are required from the scorer.
   fn score_mode(&self) -> ScoreMode;
 
-  /// Sets the [`Weight`] that produces scorers for the leaf collectors. This
-  /// makes [`Weight::count`] available when [`Self::get_leaf_collector`] is called.
+  /// Notifies the collector of the optional [`Weight`] before searching leaves. The default
+  /// does nothing. [`Self::get_leaf_collector`] receives the weight separately and can use
+  /// [`Weight::count`] when available.
   fn set_weight<W, IRC, SIM>(&self, _weight: Option<&W>) -> Result<()>
   where
     SIM: Similarity,

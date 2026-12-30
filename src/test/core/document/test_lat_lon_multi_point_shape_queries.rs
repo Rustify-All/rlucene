@@ -30,8 +30,8 @@ use crate::test::core::document::test_lat_lon_point_shape_queries::PointValidato
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::{Rng, RngExt};
 
-/// Random bounding box, line, and polygon query tests for random indexed arrays of
-/// latitude, longitude points.
+/// Exercises box, line, polygon, point and distance queries over `LatLonShape`.
+/// Each nonmissing value represents one to four geographic points.
 #[allow(dead_code)] // for quick search
 struct TestLatLonMultiPointShapeQueries;
 

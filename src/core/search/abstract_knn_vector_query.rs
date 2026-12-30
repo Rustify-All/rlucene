@@ -125,7 +125,8 @@ impl AbstractKnnVectorQueryDefaults {
         break;
       }
 
-      // A timeout leaves only a lower bound on the hit count.
+      // Keep the hits scored so far and mark the count as a lower bound. The count below
+      // still comes from the accepted-document iterator’s cost.
       if query_timeout.is_some_and(|qt| qt.should_exit()) {
         relation = GreaterThanOrEqualTo;
         break;
@@ -140,7 +141,8 @@ impl AbstractKnnVectorQueryDefaults {
       }
     }
 
-    // Remove any negative-score sentinels left in the queue.
+    // Scores are nonnegative. Discard the negative sentinels still occupying unused slots
+    // before draining the queue into descending score order.
     while queue.size() > 0
       && queue
         .top()
@@ -162,16 +164,16 @@ impl AbstractKnnVectorQueryDefaults {
     Ok(TopDocs::new(total_hits, top_score_docs))
   }
 }
-/// Uses [`KnnVectorsReader::search_f32`](crate::core::codecs::knn_vectors_reader::KnnVectorsReader::search_f32)
+/// Searches for up to `k` nearest neighbors. The vector encoding selects
+/// [`KnnVectorsReader::search_f32`](crate::core::codecs::knn_vectors_reader::KnnVectorsReader::search_f32)
 /// or [`KnnVectorsReader::search_u8`](crate::core::codecs::knn_vectors_reader::KnnVectorsReader::search_u8)
-/// to perform nearest neighbour search, depending on the vector encoding.
+/// for approximate search. Without a filter, search live documents with a visit limit of
+/// `i32::MAX`.
 ///
-/// This query also allows for performing a kNN search subject to a filter. In this case, it first
-/// executes the filter for each leaf, then chooses a strategy dynamically:
-///
-/// - If the filter cost is less than `k`, just execute an exact search
-/// - Otherwise run a kNN search subject to the filter
-/// - If the kNN search visits too many vectors without completing, stop and run an exact search
+/// With a filter, also require the vector field to exist and materialize live matches per leaf.
+/// If at most `k` candidates remain, score them exactly. For larger sets, try approximate
+/// search with a visit limit one greater than the candidate count. If traversal stops early,
+/// rescore the accepted documents exactly unless a timeout requires returning partial results.
 pub trait AbstractKnnVectorQuery: QueryBase + Sync {
   fn base(&self) -> &AbstractKnnVectorQueryBase;
   fn rewrite<IRC, SIM>(&self, index_searcher: &IndexSearcher<IRC, SIM>) -> Result<Query>
@@ -213,7 +215,8 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
     });
     let per_leaf_results = index_searcher.get_task_executor().invoke_all(tasks)?;
 
-    // Merge the sorted leaf results before retaining the global top k.
+    // Leaf searches have added their document bases. Merge the score-ordered lists and
+    // keep the global top k before rearranging hits by document ID for the rewritten query.
     let top_k = merge_leaf_results(self.base().k, per_leaf_results)?;
 
     if top_k.score_docs.is_empty() {
@@ -316,8 +319,8 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
       let query_timeout = time_limiting_knn_collector_manager.get_query_timeout();
 
       if cost <= query.base().k {
-        // If there are <= k possible matches, short-circuit and perform exact search, since HNSW
-        // must always visit at least k documents
+        // When there are at most k candidates, score them directly. Graph search would
+        // otherwise need to try to fill all k slots.
         return query.exact_search(
           ctx,
           BitSetIterator::new(accept_docs, cost as i64)?,
@@ -325,8 +328,8 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
           search,
         );
       }
-      // Perform the approximate kNN search
-      // We pass cost + 1 here to account for the edge case when we explore exactly cost vectors
+      // Allow one extra visit so visiting exactly as many vectors as there are candidates
+      // does not by itself signal early termination.
       let results = query.approximate_search(
         ctx,
         Some(&accept_docs),
@@ -335,7 +338,7 @@ pub trait AbstractKnnVectorQuery: QueryBase + Sync {
         search,
       )?;
 
-      // A timeout is the only reason to return partial results.
+      // Use complete results immediately. Only a timeout lets us keep an incomplete traversal.
       if results.total_hits.relation() == EqualTo
         || query_timeout.is_some_and(|qt| qt.should_exit())
       {
@@ -486,20 +489,8 @@ where
   let mut filter_iterator = FilteredDocIdSetIteratorImpl::new(live_docs, iterator);
   of(&mut filter_iterator, max_doc as usize)
 }
-/// Merges all segment-level kNN results to get the index-level kNN results.
-///
-/// Uses [`merge_top_docs`] to find the
-/// overall top `k`, which requires input results to be sorted.
-///
-/// This method is useful for reading and / or modifying the final results as needed.
-///
-/// # Arguments
-///
-/// * `per_leaf_results` - array of segment-level kNN results.
-///
-/// # Returns
-///
-/// index-level kNN results (no constraint on their ordering).
+/// Merges score-ordered leaf results with [`merge_top_docs`]. The first hit of the global
+/// top `k` supplies the maximum score before the rewrite sorts hits by document ID.
 fn merge_leaf_results<S>(k: usize, per_leaf_results: Vec<TopDocs<S>>) -> Result<TopDocs<S>>
 where
   S: ScoreDocLike,
@@ -663,7 +654,8 @@ impl Borrow<Vec<i32>> for DocAndScoreData {
   }
 }
 
-/// Caches the results of a KnnVector search: a list of docs and their scores
+/// Caches the global document IDs and scores from a kNN search. Creating a weight for a
+/// different top-level reader context returns an error.
 #[derive(Clone, Debug)]
 pub struct DocAndScoreQuery {
   data: DocAndScoreData,
@@ -672,17 +664,13 @@ pub struct DocAndScoreQuery {
   id: Identity,
 }
 impl DocAndScoreQuery {
-  /// Creation method
+  /// Builds a query from nonempty, parallel arrays of document IDs and scores.
   ///
-  /// # Arguments
-  ///
-  /// * `docs` - the global docids of documents that match, in ascending order
-  /// * `scores` - the scores of the matching documents
-  /// * `max_score` - the maximum score
-  /// * `segment_starts` - the offsets in `docs` and `scores` of the first match
-  ///   in each segment. A segment without matches uses the next segment's
-  ///   offset. The final entry is the exclusive end, `docs.len()`.
-  /// * `context_identity` - the identity of the reader context used to build the query.
+  /// - `docs` contains matching global document IDs in increasing order.
+  /// - `scores` holds the corresponding scores and `max_score` is their maximum.
+  /// - `segment_starts` gives the first array offset for each leaf. An empty leaf shares
+  ///   the next offset. The final entry is the exclusive end, `docs.len()`.
+  /// - `context_identity` identifies the top-level reader used to find these hits.
   pub fn new(
     docs: Vec<i32>,
     scores: Vec<f32>,

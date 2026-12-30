@@ -16,17 +16,14 @@
  */
 use crate::core::index::BytesRef;
 use crate::core::util::attribute::Attribute;
-/// The payload of a token.
+/// Optional bytes associated with a token occurrence. For fields that
+/// index positions, the postings writer stores nonempty payloads with
+/// their positions. Payload-aware queries can use them for scoring.
 ///
-/// The payload is stored in the index at each position, and can be used to
-/// influence scoring when using payload-based queries.
+/// Keep payloads small because the cost is incurred per occurrence.
+/// Some codecs can store fixed-length payloads more efficiently.
 ///
-/// **Note:** Because the payload will be stored at each position, it's usually
-/// best to use the minimum number of bytes necessary. Some codec
-/// implementations may optimize payload storage when all payloads have the same
-/// length.
-///
-/// See also: [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum)
+/// See [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum).
 pub trait PayloadAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;

@@ -30,15 +30,17 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
-/// A [`StoredFieldsFormat`] that compresses documents in chunks in order to
-/// improve the compression ratio.
+/// A [`StoredFieldsFormat`] that compresses documents together to exploit
+/// redundancy across fields and documents.
 ///
-/// For a chunk size of *chunkSize* bytes, this [`StoredFieldsFormat`] does not
-/// support documents larger than (`2^31 - chunk_size`) bytes.
+/// The writer checks the byte threshold after a complete document. A chunk
+/// can already contain up to `chunk_size - 1` bytes before the next document
+/// is added. To keep its end offset within a signed 32-bit integer, limit
+/// each encoded document to `2^31 - chunk_size` bytes.
 ///
-/// For optimal performance, you should use a
-/// [`MergePolicy`](crate::core::index::merge_policy::MergePolicy) that returns
-/// segments that have the biggest byte size first.
+/// For better merge performance, consider a
+/// [`MergePolicy`](crate::core::index::merge_policy::MergePolicy) that orders
+/// segments by decreasing size in bytes.
 #[derive(Clone)]
 pub struct Lucene90CompressingStoredFieldsFormat {
   format_name: Cow<'static, str>,
@@ -67,43 +69,25 @@ impl Lucene90CompressingStoredFieldsFormat {
       block_shift,
     )
   }
-  /// Create a new [`Lucene90CompressingStoredFieldsFormat`].
+  /// Configures the stored fields writer and the matching reader.
   ///
-  /// - `format_name` is the name of the format. This name will be used in the
-  ///   file formats to perform
-  ///   [`CodecUtil::check_index_header`](crate::core::codecs::codec_util::CodecUtil::check_index_header)
-  ///   header checks.
-  /// - `segment_suffix` is the segment suffix. This suffix is added to the
-  ///   result file name only if it's not the empty string.
-  /// - The `compression_mode` parameter allows you to choose between
-  ///   compression algorithms that have various compression and decompression
-  ///   speeds so that you can pick the one that best fits your indexing and
-  ///   searching throughput. You should never instantiate two
-  ///   [`Lucene90CompressingStoredFieldsFormat`]s that have the same name but
-  ///   different [`CompressionMode`](crate::core::codecs::compression::compression_mode::CompressionMode)s.
-  /// - `chunk_size` is the minimum byte size of a chunk of documents. A value
-  ///   of `1` can make sense if there is redundancy across fields.
-  /// - `max_docs_per_chunk` is an upper bound on how many docs may be stored
-  ///   in a single chunk. This is to bound the CPU costs for highly
-  ///   compressible data.
+  /// - `format_name` identifies the format in the [index header](crate::core::codecs::codec_util::CodecUtil::check_index_header).
+  ///   Use a distinct name for each incompatible compression mode.
+  /// - A nonempty `segment_suffix` is included in the file names.
+  /// - `compression_mode` selects the compressor and decompressor. Choose the
+  ///   balance of compression ratio, indexing speed and retrieval speed that
+  ///   suits the workload.
+  /// - `chunk_size` is the uncompressed byte threshold for flushing. Setting it
+  ///   to one permits compression across fields of a single document. Larger
+  ///   chunks may compress better but require more memory at indexing time and
+  ///   can slow retrieval, depending on how much of the index is cached.
+  /// - `max_docs_per_chunk` bounds the work per chunk even for tiny documents.
+  ///   Reaching this limit or finishing the segment can produce a smaller chunk.
+  /// - `block_shift` sets the number of entries per monotonic index block to
+  ///   `1 << block_shift`.
   ///
-  /// Higher values of `chunk_size` should improve the compression ratio but
-  /// will require more memory at indexing time and might make document
-  /// loading a little slower (depending on the size of your OS cache
-  /// compared to the size of your index).
-  ///
-  /// - `format_name`: the name of the [`StoredFieldsFormat`]
-  /// - `compression_mode`: the
-  ///   [`CompressionMode`](crate::core::codecs::compression::compression_mode::CompressionMode)
-  ///   to use
-  /// - `chunk_size`: the minimum number of bytes of a single chunk of stored
-  ///   documents
-  /// - `max_docs_per_chunk`: the maximum number of documents in a single
-  ///   chunk
-  /// - `block_shift`: the log in base 2 of number of chunks to store in an
-  ///   index block
-  ///
-  /// See [`CompressionMode`](crate::core::codecs::compression::compression_mode::CompressionMode).
+  /// Returns an error if either limit is below one or the block shift lies
+  /// outside the range supported by the direct monotonic writer.
   pub fn with_suffix<N: Into<Cow<'static, str>>, S: Into<Cow<'static, str>>>(
     format_name: N,
     segment_suffix: S,

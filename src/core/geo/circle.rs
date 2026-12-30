@@ -24,15 +24,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::number::format_java_float;
 use std::fmt::{Display, Formatter};
 
-/// Represents a circle on the earth's surface.
-///
-/// NOTES:
-///
-/// 1. Latitude/longitude values must be in decimal degrees.
-/// 2. Radius must be in meters.
-/// 3. For more advanced GeoSpatial indexing and query operations see the `spatial-extras`
-///    module
-///
+/// A circle on the Earth's surface. The center is in decimal degrees and
+/// the radius is in meters. For additional geographic operations, see
+/// Lucene's Java `spatial-extras` module.
 
 #[derive(Clone, Debug)]
 pub struct Circle {
@@ -47,7 +41,9 @@ pub struct Circle {
 }
 
 impl Circle {
-  /// Creates a new circle from the supplied latitude/longitude center and a radius in meters..
+  /// Creates a circle centered at `(lat, lon)`. Latitude must be in `[-90, 90]`
+  /// and longitude in `[-180, 180]`. A finite radius of zero is allowed.
+  /// Negative or nonfinite radii return an error.
   pub fn new(lat: f64, lon: f64, radius_meters: f64) -> Result<Self> {
     GeoUtils::check_latitude(lat)?;
     GeoUtils::check_longitude(lon)?;

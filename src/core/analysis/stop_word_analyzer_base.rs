@@ -26,10 +26,11 @@ pub trait StopWordAnalyzerBase: Analyzer {
   /// Returns the analyzer's immutable stop word set, or an empty set if it has none.
   fn get_stop_words(&self) -> &CharArraySet;
 }
-/// Initializes the analyzer's stop words from the supplied set or an empty set.
+/// Clones the supplied set, preserving its case sensitivity, or creates
+/// an empty set when no stop words were supplied.
 pub(crate) fn init_stop_wors(stop_words: Option<&CharArraySet>) -> CharArraySet {
   match stop_words {
-    // Analyzers should store stop words in a character array set.
+    // Keep the analyzer's stop words independent of the caller's set.
     Some(v) => v.clone(),
     None => CharArraySet::empty_set(),
   }

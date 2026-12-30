@@ -32,7 +32,10 @@ enum JsonValue {
 
 /// Extracts a Polygon or MultiPolygon from GeoJSON. The geometry may appear
 /// directly, inside a Feature, or in a FeatureCollection containing a single
-/// polygonal Feature. A MultiPolygon represents a union of polygons.
+/// polygonal Feature. A MultiPolygon yields one polygon per member.
+/// Coordinates must be longitude/latitude pairs. The first ring is the
+/// shell and subsequent rings are holes. An explicit `crs.properties.name`
+/// must identify OGC CRS84.
 ///
 /// ```json
 /// {
@@ -318,7 +321,7 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
         },
       };
 
-      // lon, lat ordering in GeoJSON!
+      // GeoJSON supplies longitude first. Polygon::new takes the latitude vector first.
       lons.push(lon);
       lats.push(lat);
     }
@@ -356,7 +359,8 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
       let value = if ch == '[' {
         self.parse_array(child_path.get_or_insert_with(|| format!("{}.[]", path)))?
       } else if ch == '{' {
-        // Only used when parsing the features in a FeatureCollection.
+        // Recurse into array objects so a FeatureCollection can supply its
+        // geometry. Only the extracted geometry needs to survive this call.
         self.parse_object(child_path.get_or_insert_with(|| format!("{}.[]", path)))?;
         JsonValue::Null
       } else if ch == '-' || ch == '.' || ch.is_ascii_digit() {
@@ -426,8 +430,9 @@ impl<'a> SimpleGeoJSONPolygonParser<'a> {
           let codepoint = i32::from_str_radix(&hex, 16).map_err(|_| {
             LuceneError::number_format(format!(r#"For input string: "{hex}" under radix 16"#))
           })?;
-          // StringBuilder.append(int) writes the decimal value. The next iteration reads
-          // the four hex digits at the current position.
+          // Preserve the Java parser's integer append and cursor position.
+          // Append the decimal value, then read the same four hex digits
+          // as ordinary characters on the following iterations.
           result.push_str(&codepoint.to_string());
         } else if escaped == '\\' {
           result.push('\\');

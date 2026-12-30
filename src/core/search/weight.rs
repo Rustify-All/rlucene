@@ -71,17 +71,10 @@ where
   SIM: Similarity,
   IRC: IndexReaderContext,
 {
-  /// Returns [`Matches`](crate::core::search::matches::Matches) for a specific document, or `None`
-  /// if the document does not match the parent query.
-  ///
-  /// A query match that contains no position information (for example, a
-  /// Point or DocValues query) will return
-  /// [`MATCH_WITH_NO_TERMS`](crate::core::search::matches_utils::MATCH_WITH_NO_TERMS).
-  ///
-  /// # Parameters
-  /// - `context`: the reader's context to create the
-  ///   [`Matches`](crate::core::search::matches::Matches) for
-  /// - `doc`: the document's id relative to the given context's reader
+  /// Checks the leaf-relative `doc` and returns `Ok(None)` for a miss. The default
+  /// requests a scorer with lead cost one and verifies the candidate when a
+  /// two-phase iterator is present. A match returns `MatchWithNoTerms`, as for
+  /// point or doc values queries. Implementations can supply positional details.
   fn matches<'a>(
     &'a self,
     context: &'a LeafReaderContext<IRCLeafReader<IRC>>,
@@ -125,29 +118,12 @@ where
   /// Borrow the query represented by this weight without allocating or cloning it.
   fn get_query(&self) -> QueryRef<'_>;
 
-  /// Optional method that delegates to [`Weight::scorer_supplier`].
+  /// Requests a scorer from [`Weight::scorer_supplier`] with lead cost `i64::MAX`.
+  /// Each request builds an iterator over matching documents in this leaf.
+  /// A search may request multiple scorers for the same [`LeafReaderContext`].
   ///
-  /// Returns a [`Scorer`] which can iterate in order over all matching documents
-  /// and assign them a score. A scorer for the same [`LeafReaderContext`] instance
-  /// may be requested multiple times as part of a single search call.
-  ///
-  /// # Notes
-  ///
-  /// - May return `None` if no documents will be scored by this query.
-  /// - The returned [`Scorer`] does **not** have [`LeafReader::get_live_docs`]
-  ///   applied; callers must check live docs on top.
-  ///
-  /// # Parameters
-  ///
-  /// - `context`: the [`LeafReaderContext`] for which to return the [`Scorer`].
-  ///
-  /// # Returns
-  ///
-  /// An optional [`Scorer`] for this leaf.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if a low-level I/O error occurs.
+  /// Returns `Ok(None)` if no supplier is available. The caller must apply
+  /// [`LeafReader::get_live_docs`] separately. I/O errors propagate.
   fn scorer(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -197,10 +173,8 @@ where
   ) -> Result<Option<Self::ScorerSupplier>>
   where
     IndexSearcher<IRC, SIM>: Sync;
-  /// Helper method that delegates to [`Weight::scorer_supplier`].
-  ///
-  /// A bulk scorer for the same [`LeafReaderContext`] instance may be requested
-  /// multiple times as part of a single search call.
+  /// Requests a supplier, marks it as a top-level scoring clause and asks it
+  /// for a bulk scorer. A search can do this repeatedly for the same leaf.
   fn bulk_scorer(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -219,34 +193,14 @@ where
     scorer_supplier.bulk_scorer(context, searcher)
   }
 
-  /// Counts the number of live documents that match this weight's parent query
-  /// in a leaf.
+  /// Returns the number of live documents matching the query in the leaf
+  /// identified by `context`. The default returns `-1` to indicate that no
+  /// efficient count is available.
   ///
-  /// # Default
-  ///
-  /// The default implementation returns `-1` for every query. This indicates
-  /// that the count could not be computed in sub-linear time.
-  ///
-  /// # Notes
-  ///
-  /// - Specific query types should implement this to provide other accurate
-  ///   sub-linear implementations (that actually return the count).
-  ///   For example, see how [`QueryBase::create_weight`](crate::core::search::query::QueryBase::create_weight) does it.
-  /// - This method is used by [`IndexSearcher::count`](crate::core::search::index_searcher::IndexSearcher::count) to count hits.
-  ///
-  /// # Parameters
-  ///
-  /// - `context`: the [`LeafReaderContext`] for which to return the count.
-  /// - `searcher`: the searcher to use when counting requires creating a scorer.
-  ///
-  /// # Returns
-  ///
-  /// An integer count of the number of matches, or `-1` if it cannot be
-  /// determined efficiently.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if a low-level I/O error occurs.
+  /// Implementations may use the supplied searcher to obtain an exact
+  /// count in sublinear time. [`IndexSearcher::count`](crate::core::search::index_searcher::IndexSearcher::count)
+  /// can use that result to avoid iterating all hits. Errors reading the
+  /// index propagate to the caller.
   fn count(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -378,7 +332,8 @@ where
   }
 }
 
-/// Just wraps a Scorer and performs top scoring using it.
+/// Delivers hits from a scorer to a leaf collector, using a whole-leaf loop
+/// when possible and a bounded loop for ranges or document masks.
 pub struct DefaultBulkScorer<S> {
   pub(crate) scorer: S,
 }
@@ -415,7 +370,8 @@ where
     };
 
     let scorer = &mut self.scorer;
-    // Share the scoring loops after registering the scorer and probing the collector.
+    // In tests, share the scoring loops across concrete types after setting
+    // the scorer and probing the collector for competitive iteration.
     #[cfg(test)]
     let (scorer, collector, accept_docs) = (
       scorer as &mut dyn TestScorer,
@@ -448,7 +404,8 @@ where
     Default
   }
 }
-/// Internal supplier that wraps a single scorer.
+/// Supplies one scorer. Taking it directly or wrapping it in a bulk scorer
+/// consumes the stored value. Further requests return an error.
 pub struct DefaultScorerSupplier<S> {
   pub(crate) scorer: Option<S>,
 }
@@ -517,8 +474,9 @@ where
   }
 }
 
-// Share the collector loop across scorer types. The scorer is only used to
-// produce doc IDs, so the collector can select its comparator once per batch.
+// Batch up to 256 document IDs for collectors that accept unscored streams.
+// The collector can select its comparator once per batch. The supplied
+// score placeholder is independent of the iterator.
 struct DocIdBatch<'a>(&'a [i32]);
 
 impl DocIdStream for DocIdBatch<'_> {
@@ -548,7 +506,7 @@ fn score_all_unscored<C: LeafCollector, D: DocIdSetIterator>(
       match docs.next_doc() {
         Ok(doc) if doc != NO_MORE_DOCS => buffer[i] = doc,
         end => {
-          // Preserve all hits seen before the end of the leaf or an error.
+          // Deliver the partial batch before returning the end marker or error.
           if i != 0 {
             collector.collect_stream(&mut DocIdBatch(&buffer[..i]), &mut score)?;
           }
@@ -560,8 +518,10 @@ fn score_all_unscored<C: LeafCollector, D: DocIdSetIterator>(
   }
 }
 
-/// Specialized method to bulk-score all hits;
-/// we separate this from scoreRange to help out hotspot. See [`LUCENE-5487`](https://issues.apache.org/jira/browse/LUCENE-5487">LUCENE-5487)
+/// Collects all remaining hits without a document mask, range checks or
+/// competitive skipping. For a two-phase scorer, verify each candidate
+/// before collecting it. Keeping this loop separate from [`score_range`]
+/// avoids range-specific checks on every hit. See [LUCENE-5487](https://issues.apache.org/jira/browse/LUCENE-5487).
 fn score_all<S, CLC: LeafCollector + ?Sized>(
   collector: &mut CLC,
   scorer: &mut S,
@@ -592,8 +552,11 @@ where
   }
   Ok(())
 }
-/// Specialized method to bulk-score a range of hits;
-/// we separate this from scoreAll to help out hotspot. See [`LUCENE-5487`](https://issues.apache.org/jira/browse/LUCENE-5487">LUCENE-5487)
+/// Collects accepted hits in `min..max` and returns the first candidate
+/// at or beyond `max`, or `NO_MORE_DOCS`. Align the approximation with the
+/// competitive iterator when present and verify two-phase matches only
+/// after checking the document mask. The unrestricted loop is in
+/// [`score_all`]. See [LUCENE-5487](https://issues.apache.org/jira/browse/LUCENE-5487).
 fn score_range<S, CLC: LeafCollector + ?Sized, AB: Bits + ?Sized>(
   collector: &mut CLC,
   accept_docs: Option<&AB>,
@@ -632,7 +595,7 @@ where
   };
 
   if !has_two_phase && !has_competitive {
-    // Optimize simple iterators with collectors that can't skip
+    // An exact iterator without competitive skipping needs only the mask check.
     while doc < max {
       let is_accept = match accept_docs {
         None => true,

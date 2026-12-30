@@ -44,9 +44,11 @@ pub struct EdgeTree {
   pub(crate) right: Option<Box<EdgeTree>>,
 }
 impl EdgeTree {
-  /// helper bytes to signal if a point is on an edge, it is within the edge tree or disjoint
+  /// An even number of ray crossings, with no boundary hit.
   pub(crate) const FALSE: u8 = 0x00;
+  /// An odd number of ray crossings, with no boundary hit.
   pub(crate) const TRUE: u8 = 0x01;
+  /// A boundary hit takes precedence over crossing parity.
   pub(crate) const ON_EDGE: u8 = 0x02;
   fn new(x1: f64, y1: f64, x2: f64, y2: f64, low: f64, max: f64) -> Self {
     Self {
@@ -124,6 +126,8 @@ impl EdgeTree {
       }
 
       if let Some(left) = &self.left {
+        // XOR combines crossing parity. Return an edge hit immediately
+        // so a second hit at a shared vertex cannot cancel its flag.
         res ^= left.contains_pn_poly(x, y);
         if (res & 0x02) == 0x02 {
           return Self::ON_EDGE;
@@ -142,7 +146,7 @@ impl EdgeTree {
     debug_assert!((Self::FALSE..=Self::ON_EDGE).contains(&res));
     res
   }
-  /// returns true if the provided x, y point lies on the line
+  /// Tests whether the point lies within the bounds of a collinear edge in this subtree.
   pub(crate) fn is_point_online(&self, x: f64, y: f64) -> bool {
     if y <= self.max {
       let a1x = self.x1;
@@ -253,7 +257,9 @@ impl EdgeTree {
     }
     false
   }
-  /// Returns true if the box crosses any edge in this edge subtree
+  /// Tests edges against the rectangle. An endpoint inside or on the box
+  /// suffices. Otherwise `include_boundary` controls whether the side
+  /// intersection tests count touching as well as proper crossings.
   pub(crate) fn crosses_box(
     &self,
     min_x: f64,
@@ -383,7 +389,9 @@ impl EdgeTree {
     false
   }
 }
-/// Creates an edge interval tree from a set of geometry vertices.
+/// Builds an interval tree from consecutive vertex pairs. The coordinate
+/// slices must have equal lengths and at least two entries. Repeat the
+/// first vertex at the end to include a closing edge.
 pub(crate) fn create_tree(x: &[f64], y: &[f64]) -> Result<EdgeTree> {
   if x.len() != y.len() {
     return Err(LuceneError::illegal_argument(
@@ -423,7 +431,8 @@ pub(crate) fn create_tree(x: &[f64], y: &[f64]) -> Result<EdgeTree> {
     ));
   }
 
-  // Sort the edges before taking successive medians to build a balanced tree.
+  // Sort by lower y, breaking ties by upper y before the maxima
+  // are expanded to include descendant edges.
   edges.sort_by(|left, right| {
     let ret = CoreHelper::compare_f64(left.low, right.low);
     if ret.is_eq() {

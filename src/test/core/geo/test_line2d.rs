@@ -23,7 +23,7 @@ use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Line and triangle relations.
 struct TestLine2D;
 
 #[test]

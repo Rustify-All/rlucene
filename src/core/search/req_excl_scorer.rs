@@ -43,8 +43,9 @@ impl<S1: Scorer, S2: Scorer> ReqExclScorer<TwoPhaseIteratorImpl1<S1, S2>> {
   pub(crate) fn prepare(mut req_scorer: S1, mut excl_scorer: S2) -> Result<Tpi<S1, S2>> {
     let match_cost = match_cost(&mut req_scorer, &mut excl_scorer)?;
 
-    // The scorers provide their own approximations. For a single-phase scorer the approximation
-    // is exact, so check it before an expensive confirmation.
+    // A single-phase approximation is exact, so check it before a two-phase
+    // confirmation. When both need confirmation, choose the lower match cost
+    // and prefer the required clause on ties.
     let check_req = match req_scorer.has_two_phase_iterator() {
       TwoPhaseState::Yes => match excl_scorer.has_two_phase_iterator() {
         TwoPhaseState::Yes => req_scorer.match_cost() <= excl_scorer.match_cost(),
@@ -293,7 +294,7 @@ where
         return self.req_scorer.matches();
       }
     }
-    // Check the cheaper required clause first. If it fails, the exclusion result is irrelevant.
+    // The required clause was selected first. A miss avoids the exclusion check.
     let req_match = self.req_scorer.matches()?;
     match req_match {
       true => {
@@ -410,10 +411,8 @@ where
 
 pub type Tpi<S1, S2> =
   TwoPhaseIteratorEnum2<TwoPhaseIteratorImpl1<S1, S2>, TwoPhaseIteratorImpl2<S1, S2>>;
-/// Estimated number of operations for `DocIdSetIterator::advance`.
-/// This is likely completely wrong,
-/// especially given that the cost of this method usually depends on how far you want to advance,
-/// but it's probably better than nothing.
+/// Fixed estimate for advancing the exclusion approximation. The actual cost
+/// depends in part on the distance advanced.
 const ADVANCE_COST: i32 = 10;
 fn match_cost<S1, S2>(req_scorer: &mut S1, excl_scorer: &mut S2) -> Result<f32>
 where
@@ -425,21 +424,22 @@ where
   let mut match_cost: f32 = 2.0;
 
   if req_scorer.has_two_phase_iterator() == TwoPhaseState::Yes {
-    // this two-phase iterator must always be matched
+    // Budget a required confirmation for every candidate, even though an
+    // exclusion checked first can sometimes avoid it.
     match_cost += req_scorer.match_cost();
   }
-  // match cost of the prohibited clause: we need to advance the approximation
-  // and match the two-phased iterator
+  // Estimate the cost of advancing and checking the prohibited clause.
   let excl_match_cost = {
     let extra = excl_scorer.match_cost();
     (ADVANCE_COST as f32) + extra
   };
-  // Upper bound on the fraction of documents matched by the required approximation that
-  // are also matched by the excluded approximation.
+  // Use estimated candidate counts to approximate how often both
+  // approximations can land on the same document.
   let req_cost = req_scorer.approx_cost()?;
   let excl_cost = excl_scorer.approx_cost()?;
 
-  // Upper bound on the fraction of required candidates that can also reach an exclusion check.
+  // Cap the estimated overlap at one. If the required cost is nonpositive,
+  // assume full overlap. Otherwise a nonpositive exclusion cost contributes nothing.
   let ratio = if req_cost <= 0 {
     1.0
   } else if excl_cost <= 0 {

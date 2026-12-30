@@ -43,8 +43,7 @@ pub trait MutablePointTree: PointTree {
   /// Save the i-th value into the j-th position in temporary storage.
   fn save(&mut self, i: usize, j: usize);
 
-  /// Restore values between i-th and j-th (excluding) in temporary storage
-  /// into original storage.
+  /// Restores the saved points in `i..j` to the same range in the tree.
   fn restore(&mut self, i: usize, j: usize);
 }
 

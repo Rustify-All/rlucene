@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// Tests a borrowed value and distinguishes a negative result from an error.
 pub trait Predicate<T> {
   fn test(&self, t: &T) -> Result<bool>;
 }

@@ -31,7 +31,7 @@ use std::marker::PhantomData;
 /// Represents hits returned.
 #[derive(Clone)]
 pub struct TopDocs<S> {
-  /// The total number of hits for the query.
+  /// The hit count and whether it is exact or a lower bound.
   pub total_hits: TotalHits,
 
   /// The top hits for the query.
@@ -60,8 +60,8 @@ impl<S> TopDocs<S> {
 pub fn merge_top_field_docs<I>(
   sort: &Sort,
   top_n: usize,
-  // The reason the type of shard_hits is Vec<TopDocs<TopFieldScoreDoc>> instead of Vec<TopFieldDocs>
-  // is that the field property inside TopFieldDocs is currently unused.
+  // The supplied sort determines the criteria. Each shard need only
+  // provide its TopDocs with the per-hit sort values.
   shard_hits: I,
 ) -> Result<TopFieldDocs>
 where
@@ -86,7 +86,9 @@ where
 {
   merge_top_field_docs_with_comparator(sort, start, top_n, shard_hits, DefaultTieBreaker::default())
 }
-/// Pass in a custom tie breaker for ordering results
+/// Merges field-sorted hits with a custom tie-breaker, skipping `start` and
+/// returning at most `size` hits. Supply values for each sort field. Hits must
+/// consistently use assigned shard indices or the sentinel `-1`.
 pub fn merge_top_field_docs_with_comparator<C, I>(
   sort: &Sort,
   start: usize,
@@ -134,10 +136,9 @@ where
 {
   merge_top_docs_with_comparator(start, top_n, shard_hits, DefaultTieBreaker::default())
 }
-/// Same as above, but accepts the passed in tie breaker.
-///
-/// All hits must use a consistent `shard_index`: either every hit has a shard index or every
-/// hit has the sentinel `-1`, indicating that all hits belong to the same searcher.
+/// Merges by descending score with a custom tie-breaker, skipping `start` and
+/// returning at most `size` hits. All inputs must already be sorted. Use assigned
+/// shard indices consistently, or `-1` throughout for the same searcher.
 pub fn merge_top_docs_with_comparator<C, S, I>(
   start: usize,
   size: usize,
@@ -186,7 +187,7 @@ where
   }
 }
 
-/// Default comparator
+/// Order ties by increasing shard index, then increasing document ID.
 #[derive(Default)]
 struct DefaultTieBreaker {
   shard_cmp: ShardIndexTieBreaker,
@@ -235,9 +236,8 @@ impl std::fmt::Display for ShardRef {
     )
   }
 }
-/// Use the tie breaker if provided.
-/// If the tie breaker returns `0`, signifying equal values,
-/// we use hit indices to tie break intra-shard ties.
+/// Apply the supplied tie-breaker. If it also reports a tie, prefer the
+/// smaller position in the corresponding shard’s result list.
 pub(crate) fn tie_break_less_than<C, S>(
   first: &ShardRef,
   first_doc: &S,
@@ -252,17 +252,15 @@ where
   let value = tie_breaker.compare(first_doc, second_doc)?;
 
   if value == 0 {
-    // Equal Values
-    // Tie break in same shard: resolve however the
-    // shard had resolved it:
+    // The positions within the two input lists must then distinguish the hits.
     debug_assert!(first.hit_index != second.hit_index);
     return Ok(first.hit_index < second.hit_index);
   }
 
   Ok(value < 0)
 }
-/// Auxiliary method used by the `merge` implementations.
-/// A sort value of `None` indicates that documents should be sorted by score.
+/// Merge preordered shard results using the queue’s score or field comparator.
+/// Sum counts from all shards, but only copy hits in the requested window.
 fn merge_aux<C, S, B>(
   mut queue: PriorityQueue<ShardRef, C>,
   start: usize,
@@ -315,8 +313,8 @@ where
       let hit = &shard.score_docs[ref_.hit_index];
       ref_.hit_index += 1;
 
-      // Even when ties do not use shard indices, reject a mix of hits with and
-      // without an assigned shard index.
+      // Check shard-index consistency on each visited hit, including hits
+      // skipped for pagination, even with a custom tie-breaker.
       if hit_upto > 0 && unset_shard_index != (hit.shard_index() == -1) {
         return Err(LuceneError::illegal_argument(
           "Inconsistent order of shard indices",
@@ -378,7 +376,8 @@ where
     let second_scorer_doc = &second_shard_hits.score_docs[second.hit_index];
     let first_scorer_doc_score = first_scorer_doc.score();
     let second_scorer_doc_score = second_scorer_doc.score();
-    // For a relevance merge, higher scores come first. Break ties only on equal scores.
+    // Prefer the larger score. Fall back to the tie-breaker when neither
+    // score compares larger.
     if first_scorer_doc_score < second_scorer_doc_score {
       Ok(false)
     } else if first_scorer_doc_score > second_scorer_doc_score {
@@ -409,7 +408,8 @@ where
   pub fn new(sort: &Sort, shard_hits: &'a [B], tie_breaker: C) -> Result<Self> {
     for (shard_index, shard) in shard_hits.iter().enumerate() {
       let shard = shard.borrow();
-      // Reject hits without sort values up front, before comparing hits from different shards.
+      // Require the field-hit variant up front. Comparisons below assume its
+      // values correspond to the supplied sort criteria.
       for score_doc in &shard.score_docs {
         if score_doc.as_field().is_none() {
           return Err(LuceneError::illegal_argument(format!(

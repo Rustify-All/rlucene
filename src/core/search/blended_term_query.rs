@@ -42,17 +42,12 @@ use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// A [`Query`] that blends index statistics across multiple terms. This is particularly useful
-/// when several terms should produce identical scores, regardless of their index statistics.
+/// Blends term statistics to reduce the scoring advantage of a rare alternative. At rewrite
+/// time each term receives the largest document frequency and the sum of total term
+/// frequencies across the alternatives. Per-term boosts and individual postings still apply.
 ///
-/// For instance imagine that you are resolving synonyms at search time, all terms should produce
-/// identical scores instead of the default behavior, which tends to give higher scores to rare
-/// terms.
-///
-/// An other useful use-case is cross-field search: imagine that you would like to search for
-/// `john` on two fields: `first_name` and `last_name`. You might not want to give a higher weight
-/// to matches on the field where `john` is rarer, in which case [`BlendedTermQuery`] would help as
-/// well.
+/// For example, use this for synonyms at search time or to search for `john` in both
+/// `first_name` and `last_name` without favoring the field where the name is rarer.
 ///
 /// This API is experimental.
 #[derive(Clone)]
@@ -73,8 +68,8 @@ impl BlendedTermQuery {
     debug_assert!(terms.len() == boosts.len());
     debug_assert!(terms.len() == contexts.len());
     let len = terms.len();
-    // Sort the terms together with their boosts and states so equality and hashing are
-    // independent of insertion order.
+    // Sort by term for stable comparison and hashing across permutations of distinct terms.
+    // Move each boost and optional state with its term.
     let sub = InPlaceMergeSorterImpl::new(terms.as_mut(), boosts.as_mut(), contexts.as_mut());
     let mut sorter = InPlaceMergeSorter::new(sub);
     sorter.sort(0, len)?;
@@ -188,9 +183,8 @@ impl QueryBase for BlendedTermQuery {
       }
     }
 
-    // Compute aggregated doc freq and total term freq
-    // df will be the max of all doc freqs
-    // ttf will be the sum of all total term freqs
+    // Retain the individual leaf states but give each term the maximum document frequency
+    // and the sum of all total term frequencies.
     let mut df = 0;
     let mut ttf = 0;
 
@@ -305,11 +299,7 @@ impl Builder {
   }
 }
 impl Builder {
-  /// Set the [`RewriteMethod`]. Default is to use
-  /// [`DisjunctionMaxRewrite`].
-  ///
-  /// See also:
-  /// - [`RewriteMethod`]
+  /// Selects how the term queries are combined. Defaults to [`DisjunctionMaxRewrite`].
   pub fn set_rewrite_method<T>(&mut self, rewrite_method: T) -> &mut Self
   where
     T: Into<RewriteMethodEnum>,
@@ -318,10 +308,7 @@ impl Builder {
     self
   }
 
-  /// Add a new [`Term`] to this builder, with a default boost of `1`.
-  ///
-  /// See also:
-  /// - [`Self::add_with_boost`]
+  /// Adds a [`Term`] with a boost of `1.0`. See [`Self::add_with_boost`].
   pub fn add<TermInput>(&mut self, term: TermInput) -> Result<&mut Self>
   where
     TermInput: Into<Term>,
@@ -340,8 +327,9 @@ impl Builder {
     self.add_with_term_states(term, boost, None)
   }
 
-  /// Adds a [`Term`] with the supplied boost and optional context.
-  /// Pass existing [`TermStates`] to reuse the states collected for this term.
+  /// Adds a term and boost. Supplied [`TermStates`] must contain statistics for this term
+  /// and belong to the reader used at rewrite time. Missing states are built during rewrite.
+  /// Adding a term beyond the configured clause limit returns an error.
   pub fn add_with_term_states<TermInput>(
     &mut self,
     term: TermInput,
@@ -381,11 +369,7 @@ impl Default for DisjunctionMaxRewrite {
   }
 }
 impl DisjunctionMaxRewrite {
-  /// This [`RewriteMethod`] will create [`DisjunctionMaxQuery`] instances that have the provided tie
-  /// breaker.
-  ///
-  /// See also:
-  /// - [`DisjunctionMaxQuery`]
+  /// Creates a rewrite that passes this tie-break multiplier to [`DisjunctionMaxQuery`].
   pub fn new(tie_breaker_multiplier: f32) -> Self {
     Self {
       tie_breaker_multiplier,
@@ -462,10 +446,9 @@ impl Hash for RewriteMethodEnum {
 }
 
 impl Eq for RewriteMethodEnum {}
-/// A [`RewriteMethod`] that adds all sub queries to a
-/// [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery). This [`RewriteMethod`] is
-/// useful when matching on several fields is considered better than having a good match on a single
-/// field.
+/// Combines term queries as `Should` clauses of a
+/// [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery) so matches on
+/// multiple fields can contribute to the score.
 #[derive(Default, Clone, Hash)]
 pub struct BooleanRewrite;
 impl RewriteMethod for BooleanRewrite {

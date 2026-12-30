@@ -31,7 +31,8 @@ use crate::impl_from_for_enum;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-/// A hit queue for sorting documents by one or more fields.
+/// Marker for the field-sorted hit queue. [`create`] builds a [`PriorityQueue`]
+/// of [`Entry`] values with a single-field or multi-field comparator.
 pub struct FieldValueHitQueue;
 /// Constructs the comparators in sort order and preallocates room for
 /// `size` hits. Use [`create`] to check that `fields` is nonempty.
@@ -69,17 +70,9 @@ pub fn new(
   };
   PriorityQueue::new(size, comparator)
 }
-/// Creates a hit queue sorted by the given list of fields.
-///
-/// **NOTE:**
-/// The queue preallocates storage for `size` hits.
-///
-/// # Arguments
-///
-/// * `fields` – SortField array we are sorting by in priority order (highest priority first);
-///   cannot be empty.
-/// * `size` – The number of hits to retain.
-///   Must be greater than zero.
+/// Creates a queue with room for `size` hits. Supply at least one field in
+/// order of decreasing priority. Only the first comparator can prune hits.
+/// With secondary sort keys it must retain ties on the first field.
 pub fn create(
   fields: &[SortFieldEnum],
   size: usize,
@@ -131,7 +124,7 @@ impl fmt::Display for Entry {
   }
 }
 
-/// An implementation of FieldValueHitQueue which is optimized in case there is just one comparator.
+/// Compares slots by the only sort key, applying its direction before breaking ties.
 pub struct OneComparatorComparator {
   pub(crate) one_comparator: Box<[FieldComparatorEnum]>,
   pub(crate) one_reverse_mul: Box<[i32]>,
@@ -165,7 +158,7 @@ impl Compare<Entry> for OneComparatorComparator {
     }
   }
 }
-/// An implementation of FieldValueHitQueue which is optimized in case there is more than one comparator.
+/// Compares slots using multiple sort keys, each with its own sort direction.
 pub struct MultiComparatorsComparator {
   /// Sort criteria in decreasing priority.
   pub(crate) comparators: Box<[FieldComparatorEnum]>,
@@ -264,18 +257,9 @@ impl PriorityQueue<Entry, FieldValueHitQueueComparator> {
       CompareEnum2::B(multi_comp) => &mut multi_comp.comparators,
     }
   }
-  /// Given a queue [`Entry`], creates a corresponding [`FieldDoc`] that contains the values used to sort the
-  /// given document. These values are not the raw values out of the index, but the internal
-  /// representation of them. This allows the search hit to be collated with hits from other
-  /// searchers.
-  ///
-  /// # Arguments
-  ///
-  /// * `entry` – The [`Entry`] used to create a [`FieldDoc`].
-  ///
-  /// # Returns
-  ///
-  /// The newly created [`FieldDoc`].
+  /// Copies the document ID and score into a [`FieldDoc`] and reads the sort values
+  /// from the entry’s slot in comparator order. These are the representations used
+  /// to merge hits across searchers. A missing value gets its own enum variant.
   pub(crate) fn fill_fields(&self, entry: Entry) -> FieldDoc {
     let comparators = self.get_comparators();
     let n = comparators.len();
@@ -337,6 +321,7 @@ impl TopFieldScoreDoc {
       _ => None,
     }
   }
+  /// Borrows the sort values of a field hit. Other hit variants return an error.
   pub fn fields(&self) -> Result<&[FieldsValue]> {
     match self {
       TopFieldScoreDoc::Field(fd) => Ok(fd.fields.as_slice()),

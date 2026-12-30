@@ -25,14 +25,16 @@ use crate::core::util::io_utils::IOUtils;
 use crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter;
 use std::sync::Arc;
 
-/// Builds an index for a block-based codec. For each compressed stored
-/// fields block, two direct monotonic writers record its first document ID
-/// and its starting file pointer in parallel sequences.
+/// Builds the chunk index for stored fields and term vectors.
 ///
-/// A reader binary-searches the document ID sequence to locate the block,
-/// then uses the same index in the pointer sequence to seek to that block.
+/// During indexing, two temporary streams accumulate document counts and
+/// file-pointer deltas. At finish, two direct monotonic writers encode the
+/// first document ID and starting file pointer of each chunk. Both sequences
+/// have one extra entry for the end of the last chunk, so adjacent entries
+/// also give the document count and byte length.
 ///
-/// This is an internal API.
+/// A reader binary-searches the document IDs, then looks up the corresponding
+/// file pointer at the same index. This is an internal API.
 pub struct FieldsIndexWriter<D>
 where
   D: Directory,
@@ -87,7 +89,7 @@ where
     codec_name: &'static str,
     id: [u8; StringHelper::ID_LENGTH],
     block_shift: i32,
-    io_context: IOContext, // TODO:avoid copy? could wrap with Rc?
+    io_context: IOContext, // TODO: Consider sharing the context used for temporary and final outputs.
   ) -> Result<Self> {
     let mut docs_out = with_index_label(codec_name, "-doc_ids", |label| {
       dir.create_temp_output(name, label, &io_context)

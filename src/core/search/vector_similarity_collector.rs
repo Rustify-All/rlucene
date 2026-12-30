@@ -22,7 +22,7 @@ use crate::core::search::total_hits::{Relation, TotalHits};
 use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
-/// Perform a similarity-based graph search.
+/// Collects graph-search hits meeting an inclusive similarity threshold.
 pub struct VectorSimilarityCollector {
   traversal_similarity: f32,
   result_similarity: f32,
@@ -32,19 +32,13 @@ pub struct VectorSimilarityCollector {
 }
 
 impl VectorSimilarityCollector {
-  /// Perform a similarity-based graph search.
+  /// Retains each submitted hit whose similarity is at least `result_similarity`.
+  /// The traversal cutoff starts at negative infinity and follows the highest
+  /// similarity seen so far, capped at `traversal_similarity`. This lets the graph
+  /// search improve its candidates before reaching that threshold.
   ///
-  /// The graph is traversed until no better scoring nodes are available, or
-  /// the best candidate has a score below `traversal_similarity`. All
-  /// traversed nodes with scores above `result_similarity` are collected.
-  ///
-  /// # Arguments
-  ///
-  /// * `traversal_similarity` - (lower) similarity score threshold for graph
-  ///   traversal.
-  /// * `result_similarity` - (higher) similarity score threshold for result
-  ///   collection.
-  /// * `visit_limit` - The maximum number of nodes to visit.
+  /// `visit_limit` bounds visits. Returns an error if `traversal_similarity` is
+  /// greater than `result_similarity`.
   pub fn new(
     traversal_similarity: f32,
     result_similarity: f32,
@@ -106,8 +100,8 @@ impl KnnCollector for VectorSimilarityCollector {
   }
 
   fn top_docs(&mut self) -> Result<TopDocs<ScoreDoc>> {
-    // Results are not returned in a sorted order to prevent unnecessary
-    // calculations (because we do not need to maintain a queue of the top `k` hits)
+    // Transfer the hits in collection order without sorting or maintaining a
+    // top-k heap. Report visits, with a lower bound on early termination.
     let relation = if AbstractKnnCollector::early_terminated(self) {
       Relation::GreaterThanOrEqualTo
     } else {

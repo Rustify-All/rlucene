@@ -37,10 +37,12 @@ pub(crate) struct DocValuesLongHashSet {
   pub(crate) max_value: i64,
 }
 impl DocValuesLongHashSet {
-  /// Construct a set. Values must be in sorted order.
+  /// Builds a set from nondecreasing input. The first and last entries
+  /// supply the bounds. Duplicates count once, and `i64::MIN` is tracked
+  /// separately because it also marks empty slots in the probe table.
   pub(crate) fn new(values: &[i64]) -> Result<Self> {
     let table_size: i32 = (values.len() as i64 * 3 / 2).try_convert()?;
-    let bits = PackedInts::bits_required(table_size as i64)?; // make it a power of 2
+    let bits = PackedInts::bits_required(table_size as i64)?; // A power-of-two table lets probes wrap with a mask.
     let table_size = (1i32 << bits) as usize;
     debug_assert!(table_size >= (values.len() * 3 / 2));
     let mut table = vec![MISSING; table_size];
@@ -98,8 +100,8 @@ impl DocValuesLongHashSet {
       i = (i + 1) & mask;
     }
   }
-  /// check for membership in the set.
-  /// You should use `min_value` and `max_value` to guide/terminate iteration before calling this.
+  /// Checks membership by linear probing. When scanning sorted doc values,
+  /// skip values below `min_value` and stop above `max_value` before probing.
   pub(crate) fn contains(&self, l: i64) -> bool {
     if l == MISSING {
       return self.has_missing_value;
@@ -118,11 +120,11 @@ impl DocValuesLongHashSet {
       i = (i + 1) & self.mask;
     }
   }
-  /// number of elements in the set
+  /// Returns the number of distinct values, including `i64::MIN` if present.
   pub(crate) fn size(&self) -> usize {
     self.size
   }
-  /// returns a stream of all values contained in this set
+  /// Collects all distinct values into a [`HashSet`] for tests.
   #[cfg(test)]
   pub fn stream(&self) -> HashSet<i64> {
     let mut set = HashSet::with_capacity(self.size);

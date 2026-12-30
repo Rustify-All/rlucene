@@ -264,12 +264,14 @@ where
       (self.retention_query_supplier)()?,
       all_docs_reader,
       &mut |iterator| {
-        // We only need a single hit; there is no need to check soft deletes.
+        // One hit on the all-docs view suffices here. This test uses the retention query
+        // alone, without requiring the soft-delete field.
         has_match = iterator.next_doc()? != NO_MORE_DOCS;
         Ok(())
       },
     )?;
-    // A scorer with no hits must return false; only a missing scorer delegates.
+    // An empty scorer gives a definite false. Only the absence of a scorer falls through
+    // to the wrapped policy.
     if has_scorer {
       return Ok(has_match);
     }
@@ -295,6 +297,8 @@ where
         let num_deleted_docs = reader.num_deleted_docs()?;
         let all_docs_reader = new_reader_with_live_docs(reader, None, max_doc, None)?;
         let query = build_retention_query(&self.field, (self.retention_query_supplier)()?)?;
+        // Start from the reader’s full delete count. Each retention hit that was deleted
+        // reduces the number of documents the merge can reclaim.
         let mut num_deleted_docs = num_deleted_docs;
         let has_scorer = (self.matching_docs)(query, all_docs_reader, &mut |iterator| {
           let mut doc_id = iterator.next_doc()?;
@@ -519,7 +523,9 @@ where
   };
   let max_doc = reader.max_doc()?;
   let max_doc_usize = max_doc as usize;
-  // Only search deleted documents.
+  // Expose the complement of the live-docs mask to the retention query. The query also
+  // requires the soft-delete field. Check each hit against the live bits below because
+  // we consume the scorer directly.
   let mut deleted_docs = FixedBitSet::new(max_doc_usize);
   for doc_id in 0..max_doc_usize {
     if !live_docs.get(doc_id)? {
@@ -542,7 +548,7 @@ where
     while doc_id != NO_MORE_DOCS {
       if !retained_docs.get(doc_id as usize)? {
         retained_docs.set(doc_id as usize)?;
-        // If we bring one back to live, we need to account for it.
+        // Count each newly set bit once so the merged reader reports the adjusted live count.
         extra_live_docs += 1;
       }
       doc_id = iterator.next_doc()?;

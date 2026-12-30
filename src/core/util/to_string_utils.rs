@@ -27,6 +27,8 @@ impl ToStringUtils {
     format!("0x{x:016x}")
   }
 
+  /// Displays the selected bytes as UTF-8, falling back to the byte representation
+  /// for invalid text. An empty backing buffer is displayed as `null`.
   pub fn bytes_ref_to_string<AV>(b: &BytesRef<AV>) -> String
   where
     AV: SharedAccessVec<u8> + ByteSource,

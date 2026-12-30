@@ -46,7 +46,10 @@ use std::sync::{Arc, LazyLock};
 pub trait MatchesTestBase {
   fn context(&self) -> &MatchesTestContext;
 
-  /// For a given query and field, check that expected matches are retrieved.
+  /// Checks matches for the requested field twice using fresh iterators.
+  /// Each row of `expected` begins with a global document ID, followed by
+  /// groups of four integers giving start and end positions, then start and
+  /// end offsets. A row containing only the ID expects no matches for the field.
   fn check_matches(&self, q: Query, field: &str, expected: &[&[i32]]) -> Result<()> {
     let searcher = &self.context().searcher;
     let rewritten = searcher.rewrite(q)?;
@@ -75,7 +78,9 @@ pub trait MatchesTestBase {
     Ok(())
   }
 
-  /// For a given query and field, check the expected numbers of query labels.
+  /// Checks the number of distinct query labels per document for `field`.
+  /// The slice index is the global document ID. Repeated matches from the
+  /// same shared query count once, using pointer identity to distinguish labels.
   fn check_label_count(&self, q: Query, field: &str, expected: &[usize]) -> Result<()> {
     let searcher = &self.context().searcher;
     let rewritten = searcher.rewrite(q)?;
@@ -105,7 +110,9 @@ pub trait MatchesTestBase {
     Ok(())
   }
 
-  /// Given a matches iterator, check its start/end positions and offsets.
+  /// Skips the document ID in `expected[0]` and checks each match in order
+  /// against its start position, end position, start offset and end offset.
+  /// The iterator must consume exactly the supplied groups of four.
   fn check_field_matches<M: crate::core::search::matches_iterator::MatchesIterator>(
     &self,
     mut iterator: M,
@@ -139,7 +146,9 @@ pub trait MatchesTestBase {
     Ok(())
   }
 
-  /// Check that matches are returned from expected documents without positions.
+  /// Uses one flag per global document ID. A matching document must have
+  /// at least one match for `field`, with start position `-1` for every match.
+  /// A false flag expects the query to return no matches for that document.
   fn check_no_positions_matches(&self, q: Query, field: &str, expected: &[bool]) -> Result<()> {
     let searcher = &self.context().searcher;
     let rewritten = searcher.rewrite(q)?;
@@ -167,7 +176,9 @@ pub trait MatchesTestBase {
     Ok(())
   }
 
-  /// Check that matches contain the expected named-query wrapper names.
+  /// Compares the set of matching wrapper names for each document with
+  /// the corresponding row in `expected_names`. Order and duplicates do
+  /// not matter. A document without matches must have an empty row.
   fn check_sub_matches(&self, q: Query, expected_names: &[&[&str]]) -> Result<()> {
     let searcher = &self.context().searcher;
     let rewritten = searcher.rewrite(q)?;
@@ -225,7 +236,10 @@ pub trait MatchesTestBase {
     Ok(())
   }
 
-  /// Check each document's term submatches against the expected matches.
+  /// Checks term submatches for `field`. Index `expected` by global document
+  /// ID and then by the order of the outer matches. Each inner slice gives
+  /// the expected start positions and offset pairs in any order. An empty
+  /// document row expects no matches for the field.
   fn check_term_matches(&self, q: Query, field: &str, expected: &[&[&[TermMatch]]]) -> Result<()> {
     let searcher = &self.context().searcher;
     let rewritten = searcher.rewrite(q)?;

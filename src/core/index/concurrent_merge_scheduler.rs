@@ -69,44 +69,40 @@ thread_local! {
     const { RefCell::new(None) };
 }
 
-/// Dynamic default for `max_thread_count` and `max_merge_count`, based on CPU core count.
-/// `max_thread_count` is set to `max(1, cpu_core_count/2)`. `max_merge_count`
-/// is set to `max_thread_count + 5`.
+/// Use automatic limits when both settings have this value. Initialization uses
+/// `max(1, core_count / 2)` large merge threads and allows five additional merges.
 pub const AUTO_DETECT_MERGES_AND_THREADS: i32 = -1;
 
-/// Used for testing.
-///
-/// This API is intended for internal use.
+/// Environment variable used by tests to override available parallelism when
+/// computing the non-rotational defaults. Internal use only.
 pub const DEFAULT_CPU_CORE_COUNT_PROPERTY: &str = "lucene.cms.override_core_count";
 
-/// Floor for IO write rate limit (we will never go any lower than this)
+/// Lower bound for the adaptive target in MiB per second.
 const MIN_MERGE_MB_PER_SEC: f64 = 5.0;
 
-/// Ceiling for IO write rate limit (we will never go any higher than this)
+/// Upper bound for the adaptive target in MiB per second.
 const MAX_MERGE_MB_PER_SEC: f64 = 10240.0;
 
-/// Initial value for IO write rate limit when do_auto_io_throttle is true
+/// Initial per-merge target in MiB per second when automatic throttling is enabled.
 const START_MB_PER_SEC: f64 = 20.0;
 
-/// Merges below this size are not counted in the max_thread_count, i.e. they can freely run in their
-/// own thread (up until max_merge_count).
+/// Size threshold in MiB. Merges strictly above it count toward the pause limit.
+/// At the threshold a merge is already eligible for parallel work and automatic
+/// throttling. All sizes count toward the limit on outstanding merges.
 const MIN_BIG_MERGE_MB: i64 = 50;
 
-/// A [`MergeScheduler`] that runs each merge using a separate thread.
+/// A [`MergeScheduler`] that starts one background thread per merge. Use
+/// [`Self::set_max_merges_and_threads`] to limit both outstanding merges and
+/// large merges allowed to make progress concurrently.
 ///
-/// Specify the max number of threads that may run at once, and the maximum number of simultaneous
-/// merges with [`ConcurrentMergeScheduler::set_max_merges_and_threads`].
+/// The default scheduler pauses the largest excess merges by setting their write
+/// rate to zero. Smaller merges can continue, but they still count toward the limit
+/// on outstanding merges. When that limit is reached and work is pending, a thread
+/// producing new segments may have to wait.
 ///
-/// If the number of merges exceeds the max number of threads then the largest merges are paused
-/// until one of the smaller merges completes.
-///
-/// If more than [`ConcurrentMergeScheduler::get_max_merge_count`] merges are requested then this
-/// scheduler will forcefully throttle the incoming threads by pausing until one or more merges
-/// complete.
-///
-/// This scheduler sets defaults based on Rust's view of the CPU count, and it assumes a solid state
-/// disk (or similar). If you have a spinning disk and want to maximize performance, use
-/// [`ConcurrentMergeScheduler::set_default_max_merges_and_threads`].
+/// Automatic limits assume non-rotational storage and use the available CPU
+/// parallelism. For a spinning disk, pass `true` to
+/// [`Self::set_default_max_merges_and_threads`].
 #[derive(Clone)]
 pub struct ConcurrentMergeScheduler {
   shared: Arc<ConcurrentMergeSchedulerShared>,
@@ -124,19 +120,19 @@ struct ConcurrentMergeSchedulerShared {
 }
 
 pub(crate) struct Inner {
-  /// List of currently active merge work.
+  /// Registered merge states, including threads that are paused or starting up.
   merge_threads: Vec<Arc<MergeThreadState>>,
   active_merge_order: Vec<usize>,
   // Limit concurrent large merges by pausing the largest first. Small merges
   // can still run. At max_merge_count, producers may have to wait as well.
   max_thread_count: i32,
-  // Max number of merges we accept before forcefully throttling the incoming threads.
+  // Outstanding merge limit at which a producer with more work may have to wait.
   max_merge_count: i32,
-  /// How many merge threads have kicked off (this is use to name them).
+  /// Next sequence number for naming a merge thread, allocated before spawn.
   merge_thread_count: usize,
-  /// Current IO writes throttle rate
+  /// Current per-merge target for automatic write throttling in MiB per second.
   target_mb_per_sec: f64,
-  /// true if we should rate-limit writes for each merge
+  /// Whether to adapt the write rate for eligible merges as the backlog changes.
   do_auto_io_throttle: bool,
   force_merge_mb_per_sec: f64,
   suppress_exceptions: bool,
@@ -750,7 +746,7 @@ impl Default for ConcurrentMergeScheduler {
 }
 
 impl ConcurrentMergeScheduler {
-  /// Sole constructor, with all settings set to default values.
+  /// Creates a scheduler with automatic concurrency limits and adaptive write throttling disabled.
   pub fn new() -> Self {
     Self::with_hook(ConcurrentMergeSchedulerHook::Default)
   }
@@ -779,14 +775,14 @@ impl ConcurrentMergeScheduler {
     }
   }
 
-  /// Expert: directly set the maximum number of merge threads and simultaneous merges allowed.
+  /// Sets both concurrency limits. Pass [`AUTO_DETECT_MERGES_AND_THREADS`] for both
+  /// to request automatic selection. Otherwise both must be positive and
+  /// `max_thread_count` must not exceed `max_merge_count`.
   ///
-  /// - `max_merge_count`: the maximum number of simultaneous merges. If a merge is necessary
-  ///   yet we already have this many threads running, the incoming thread (calling
-  ///   `add_document` or `update_document`) blocks until a merge thread completes. Only the
-  ///   smallest `max_thread_count` merges run at a time.
-  /// - `max_thread_count`: the maximum number of simultaneous merge threads running at once.
-  ///   This must be <= `max_merge_count`.
+  /// - `max_merge_count` limits outstanding merges, including paused merges. With
+  ///   another merge pending, an indexing thread may wait for capacity.
+  /// - `max_thread_count` limits active merges larger than 50 MiB. The default
+  ///   scheduler pauses the largest excess merges first.
   pub fn set_max_merges_and_threads(
     &self,
     max_merge_count: i32,
@@ -826,10 +822,9 @@ impl ConcurrentMergeScheduler {
     Ok(())
   }
 
-  /// Sets max merges and threads to proper defaults for rotational or non-rotational storage.
-  ///
-  /// - `spins`: `true` selects defaults for rotational storage; `false` selects defaults for
-  ///   non-rotational storage such as solid-state drives.
+  /// Sets default limits for the storage type. With `spins` set, allow one active
+  /// large merge and six outstanding merges. Otherwise use half the available CPU
+  /// parallelism (at least one) and allow five more outstanding merges.
   pub fn set_default_max_merges_and_threads(&self, spins: bool) {
     let mut inner = self.shared.inner.lock();
     if spins {
@@ -840,40 +835,39 @@ impl ConcurrentMergeScheduler {
         .map(|count| count.get() as i32)
         .unwrap_or(1);
 
-      // Let tests override this to help reproducing a failure on a machine that has a different
-      // core count than the one where the test originally failed:
+      // Let tests reproduce another machine's parallelism. Ignore a missing or
+      // unparseable environment value.
       if let Ok(value) = std::env::var(DEFAULT_CPU_CORE_COUNT_PROPERTY)
         && let Ok(parsed) = value.parse::<i32>()
       {
         core_count = parsed;
       }
 
-      // If you are indexing at full throttle, how many merge threads do you need to keep up? It
-      // depends: for most data structures, merging is cheaper than indexing/flushing, but for knn
-      // vectors, merges can require about as much work as the initial indexing/flushing. Plus
-      // documents are indexed/flushed only once, but may be merged multiple times.
-      // Here, we assume an intermediate scenario where merging requires about as much work as
-      // indexing/flushing overall, so we give half the core count to merges.
+      // Merging is often cheaper than indexing and flushing, but merging nearest-neighbor
+      // vectors can cost as much as building them. A document can also be merged several
+      // times after its initial flush. Budget half the available parallelism for merges
+      // as a compromise when indexing at full speed.
       inner.max_thread_count = cmp::max(1, core_count / 2);
       inner.max_merge_count = inner.max_thread_count + 5;
     }
   }
 
-  /// Set the per-merge IO throttle rate for forced merges (default: `f64::INFINITY`).
+  /// Sets the write limit for each forced merge in MiB per second and updates current
+  /// merges. The default is `f64::INFINITY`.
   pub fn set_force_merge_mb_per_sec(&self, v: f64) -> Result<()> {
     let mut inner = self.shared.inner.lock();
     inner.force_merge_mb_per_sec = v;
     self.update_merge_threads(&mut inner)
   }
 
-  /// Get the per-merge IO throttle rate for forced merges.
+  /// Returns the configured write limit for each forced merge in MiB per second.
   pub fn get_force_merge_mb_per_sec(&self) -> f64 {
     self.shared.inner.lock().force_merge_mb_per_sec
   }
 
-  /// Turn on dynamic IO throttling, to adaptively rate limit writes bytes/sec to the minimal rate
-  /// necessary so merges do not fall behind. By default this is disabled and writes are not
-  /// rate-limited.
+  /// Enables adaptive write throttling and resets the target to 20 MiB per second.
+  /// The scheduler adjusts it as merges start, aiming to avoid a backlog. Automatic
+  /// throttling is off by default. Forced merges use their own limit.
   pub fn enable_auto_io_throttle(&self) -> Result<()> {
     let mut inner = self.shared.inner.lock();
     inner.do_auto_io_throttle = true;
@@ -895,8 +889,8 @@ impl ConcurrentMergeScheduler {
     self.shared.inner.lock().do_auto_io_throttle
   }
 
-  /// Returns the currently set per-merge IO writes rate limit, if `enable_auto_io_throttle` was
-  /// called, else `f64::INFINITY`.
+  /// Returns the adaptive target in MiB per second, or `f64::INFINITY` when automatic
+  /// throttling is disabled. Paused and forced merges may have different limits.
   pub fn get_io_rate_limit_mb_per_sec(&self) -> f64 {
     let inner = self.shared.inner.lock();
     if inner.do_auto_io_throttle {
@@ -913,7 +907,7 @@ impl ConcurrentMergeScheduler {
     self.shared.inner.lock().max_thread_count
   }
 
-  /// See `set_max_merges_and_threads`.
+  /// Returns the outstanding merge limit. See [`Self::set_max_merges_and_threads`].
   pub fn get_max_merge_count(&self) -> i32 {
     self.shared.inner.lock().max_merge_count
   }
@@ -934,9 +928,8 @@ impl ConcurrentMergeScheduler {
     debug_assert!(removed, "merge thread was not found");
   }
 
-  /// Called whenever the running merges have changed, to set merge IO limits. This method sorts the
-  /// merge threads by their merge size in descending order and then pauses/unpauses threads from
-  /// first to last -- that way, smaller merges are guaranteed to run before larger ones.
+  /// Updates write rates after a change in the running merges. The default hook
+  /// orders them by decreasing estimated size and pauses the largest excess merges.
   fn update_merge_threads(&self, inner: &mut Inner) -> Result<()> {
     self.hook.update_merge_threads(self, inner)
   }
@@ -974,7 +967,7 @@ impl ConcurrentMergeSchedulerDefaults {
     D: Directory,
     CR: CodecReader,
   {
-    // Don't do multithreaded merges for small merges.
+    // Run tasks within a small merge directly on its merge thread.
     if merge.estimated_merge_bytes.load(Ordering::SeqCst) < MIN_BIG_MERGE_MB * 1024 * 1024 {
       Ok(Arc::clone(
         scheduler
@@ -991,12 +984,11 @@ impl ConcurrentMergeSchedulerDefaults {
     _scheduler: &ConcurrentMergeScheduler,
     inner: &mut Inner,
   ) -> Result<()> {
-    // Only look at threads that are alive and not in the process of stopping (i.e. have an active
-    // merge):
+    // Only live threads participate in the size ordering and rate updates.
     let mut thread_idx = 0;
     while thread_idx < inner.merge_threads.len() {
       if !inner.merge_threads[thread_idx].is_alive() {
-        // Prune any dead threads
+        // Discard a dead thread and inspect the entry that moved into this slot.
         inner.merge_threads.remove(thread_idx);
         continue;
       }
@@ -1007,7 +999,7 @@ impl ConcurrentMergeSchedulerDefaults {
     active_merges.clear();
     active_merges.extend(0..inner.merge_threads.len());
 
-    // Sort the merge threads, largest first:
+    // Sort indices by decreasing estimated bytes without moving the thread states.
     active_merges.sort_by(|left, right| {
       inner.merge_threads[*right]
         .estimated_merge_bytes
@@ -1048,7 +1040,7 @@ impl ConcurrentMergeSchedulerDefaults {
       } else if merge_thread.estimated_merge_bytes.load(Ordering::SeqCst)
         < MIN_BIG_MERGE_MB * 1024 * 1024
       {
-        // Don't rate limit small merges:
+        // Small ordinary merges bypass automatic throttling. Forced merges were handled above.
         f64::INFINITY
       } else {
         inner.target_mb_per_sec
@@ -1098,8 +1090,8 @@ impl ConcurrentMergeSchedulerDefaults {
 }
 
 impl ConcurrentMergeScheduler {
-  /// Wait for any running merge threads to finish. This call is not interruptible as used by
-  /// `close`.
+  /// Waits for other tracked merge threads to finish. The default close path uses
+  /// this wait before releasing its cached intra-merge executor.
   pub fn sync(&self) -> Result<()> {
     let mut inner = self.shared.inner.lock();
     // A merge thread can call sync itself. Waiting for that thread to exit would deadlock.
@@ -1113,7 +1105,8 @@ impl ConcurrentMergeScheduler {
       while to_sync.is_alive() {
         self.shared.changed.wait(&mut inner);
       }
-      // A last state owner may contain a user error with a reentrant destructor.
+      // Release the last state reference outside the lock. Dropping a stored user
+      // error can call back into the scheduler.
       drop(inner);
       drop(to_sync);
       inner = self.shared.inner.lock();
@@ -1121,9 +1114,8 @@ impl ConcurrentMergeScheduler {
     Ok(())
   }
 
-  /// Returns the number of merge threads that are alive, ignoring the calling thread if it is a
-  /// merge thread. Note that this number is <= `merge_threads` size.
-  ///
+  /// Counts live, non-aborted merge threads other than the caller. Paused threads
+  /// are included. The count cannot exceed the number of registered threads.
   /// This API is intended for internal use.
   pub fn merge_thread_count(&self) -> usize {
     let inner = self.shared.inner.lock();
@@ -1174,10 +1166,8 @@ impl MergeScheduler for ConcurrentMergeScheduler {
         ))
       })?;
 
-    // Return a wrapped Directory which has rate-limited output.
-    // Note: the rate limiter is only per thread. So, if there are multiple merge threads running
-    // and throttling is required, each thread will be throttled independently.
-    // The implication of this, is that the total IO rate could be higher than the target rate.
+    // Wrap outputs with the limiter installed on this merge thread. Each merge has
+    // its own limit, so aggregate write throughput can exceed the per-merge target.
     Ok(RateLimitedDirectory::new(in_, rate_limiter))
   }
 
@@ -1238,12 +1228,13 @@ impl ConcurrentMergeScheduler {
     OneMerge<D, MS::Reader>: Send + 'static,
   {
     if trigger == MergeTrigger::Closing {
-      // Disable throttling on close:
+      // Raise the adaptive target to its maximum for closing. Pause rules and forced
+      // merge limits still apply.
       inner.target_mb_per_sec = MAX_MERGE_MB_PER_SEC;
       self.update_merge_threads(inner)?;
     }
 
-    // Iterate, pulling from the IndexWriter's queue of pending merges, until it's empty:
+    // Pull pending merges until the queue is empty or this thread must stop scheduling.
     loop {
       if !self.maybe_stall(inner, &merge_source)? {
         break;
@@ -1259,7 +1250,7 @@ impl ConcurrentMergeScheduler {
       let mut success = false;
       let setup_result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-          // Stalling has finished and this merge can now start on its own thread.
+          // Register the state and set its initial rate before spawning the merge thread.
           let new_merge_thread = self.get_merge_thread(inner, merge_source.clone(), merge)?;
           let merge_thread_state = &new_merge_thread.state;
           inner.merge_threads.push(merge_thread_state.clone());
@@ -1279,14 +1270,11 @@ impl ConcurrentMergeScheduler {
     Ok(())
   }
 
-  /// This is invoked by `merge` to possibly stall the incoming thread when there are too many
-  /// merges running or pending. The default behavior is to force this thread, which is producing too
-  /// many segments for merging to keep up, to wait until merges catch up. Applications that can take
-  /// other less drastic measures, such as limiting how many threads are allowed to index, can do
-  /// nothing here and throttle elsewhere.
-  ///
-  /// If this method wants to stall but the calling thread is a merge thread, it should return
-  /// false to tell caller not to kick off any new merges.
+  /// Asks the scheduling hook whether this thread may start another merge. The
+  /// default hook stalls a producer while the queue has pending work and the
+  /// outstanding merge limit is reached. A merge thread returns `false` in that
+  /// case so it can finish and release its slot. A custom hook may throttle
+  /// indexing elsewhere.
   fn maybe_stall<MS, D>(&self, inner: &mut MutexGuard<'_, Inner>, merge_source: &MS) -> Result<bool>
   where
     MS: MergeSource<D>,
@@ -1320,9 +1308,8 @@ impl ConcurrentMergeSchedulerDefaults {
         .iter()
         .any(|merge_thread| merge_thread.is_current_thread())
       {
-        // Never stall a merge thread since this blocks the thread from finishing and calling
-        // update_merge_threads, and blocking it accomplishes nothing anyway (it's not really a
-        // segment producer):
+        // Let a merge thread finish and update the other threads' rates. Waiting here
+        // would delay completion without slowing a producer of new segments.
         return Ok(false);
       }
 
@@ -1354,7 +1341,7 @@ impl ConcurrentMergeSchedulerDefaults {
 }
 
 impl ConcurrentMergeScheduler {
-  /// Does the actual merge, by calling `MergeSource::merge`.
+  /// Delegates the merge to the configured hook. The default calls `MergeSource::merge`.
   fn do_merge<MS, D>(&self, merge_source: &MS, merge: OneMerge<D, MS::Reader>) -> Result<()>
   where
     MS: MergeSource<D>,
@@ -1379,7 +1366,7 @@ impl ConcurrentMergeSchedulerDefaults {
 }
 
 impl ConcurrentMergeScheduler {
-  /// Create and return a new MergeThread
+  /// Builds the state and work for a single background merge without starting it.
   fn get_merge_thread<MS, D>(
     &self,
     inner: &mut Inner,
@@ -1432,7 +1419,7 @@ impl ConcurrentMergeScheduler {
       "caller is not a merge thread"
     );
 
-    // Let CMS run new merges if necessary:
+    // Try to schedule pending work before unregistering the current thread.
     let merge_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       match self.merge_locked(&mut inner, merge_source, MergeTrigger::MergeFinished) {
         Ok(()) => Ok(()),
@@ -1448,8 +1435,7 @@ impl ConcurrentMergeScheduler {
     }));
     Self::remove_merge_thread(&mut inner);
     self.update_merge_threads(&mut inner)?;
-    // In case we had stalled indexing, we can now wake up
-    // and possibly unstall:
+    // Wake waiting producers so they can recheck capacity.
     self.shared.changed.notify_all();
     unwrap_caught_result!(merge_result)
   }
@@ -1466,7 +1452,7 @@ struct MergeThreadState {
 }
 
 impl MergeThreadState {
-  /// Sole constructor.
+  /// Creates an inactive state with a rate limiter tied to this merge's progress.
   fn new<D, CR>(name: String, merge: &OneMerge<D, CR>) -> Self
   where
     D: Directory,
@@ -1502,7 +1488,7 @@ impl MergeThreadState {
   }
 }
 
-/// Runs a merge to execute a single merge, then exits.
+/// Owns one merge and its source until the background thread runs it.
 pub(crate) struct MergeThread<MS, D>
 where
   MS: MergeSource<D>,
@@ -1519,7 +1505,7 @@ where
   D: Directory + 'static,
   OneMerge<D, MS::Reader>: Send + 'static,
 {
-  /// Sole constructor.
+  /// Pairs the registered thread state with the merge and its source.
   fn new(state: Arc<MergeThreadState>, merge_source: MS, merge: OneMerge<D, MS::Reader>) -> Self {
     Self {
       state,
@@ -1631,7 +1617,7 @@ where
           .map(|result| result.as_ref().map_err(LuceneError::kind)),
         Ok(Err(LuceneErrorKind::MergeAborted(_)))
       ) {
-        // OK to ignore.
+        // An explicit merge abort is expected and needs no error report.
         Ok(())
       } else if !merge_scheduler.shared.inner.lock().suppress_exceptions {
         merge_scheduler.handle_merge_exception(merge_result)
@@ -1646,9 +1632,9 @@ where
   fn start(self, merge_scheduler: ConcurrentMergeScheduler) -> Result<()> {
     let state = self.state.clone();
     let thread_name = self.state.name.clone();
-    // WARNING: this must be set before spawning. After spawn succeeds, the caller immediately
-    // runs update_merge_threads; if the new thread has not entered its closure yet, leaving this
-    // false would let the scheduler prune a live merge thread.
+    // Mark the thread live before spawning. A scheduler update can run before the
+    // new thread enters its closure and would otherwise prune this state. Undo the
+    // mark if spawning fails.
     state.set_alive(true);
     match thread::Builder::new().name(thread_name).spawn(move || {
       // run reports failures before publishing completion to sync/close waiters.
@@ -1664,18 +1650,18 @@ where
 }
 
 impl ConcurrentMergeScheduler {
-  /// Called when a background merge thread returns an error.
+  /// Dispatches an unsuppressed merge error or panic to the configured handler.
   fn handle_merge_exception(&self, result: CaughtResult) -> Result<()> {
     self.hook.handle_merge_exception(self, result)
   }
 
-  /// Used for testing
+  /// Suppresses background merge failures for tests.
   #[cfg(test)]
   pub(crate) fn set_suppress_exceptions(&self) {
     self.shared.inner.lock().suppress_exceptions = true;
   }
 
-  /// Used for testing
+  /// Restores normal background failure handling after a test.
   #[cfg(test)]
   pub(crate) fn clear_suppress_exceptions(&self) {
     self.shared.inner.lock().suppress_exceptions = false;
@@ -1753,25 +1739,26 @@ impl ConcurrentMergeScheduler {
         .load(Ordering::SeqCst),
     );
     if merge_mb < MIN_BIG_MERGE_MB as f64 {
-      // Only watch non-trivial merges for throttling; this is safe because the MP must eventually
-      // have to do larger merges:
+      // Only tune for merges of at least 50 MiB. Smaller merges can run frequently
+      // without indicating that larger merges are falling behind.
       return Ok(());
     }
 
     let now = Instant::now();
 
-    // Compare this merge with similarly sized running merges. Increase the target
-    // for new backlog, keep it for existing backlog, and reduce it only when clear.
+    // A backlog exists when another live merge of at least 50 MiB has run for over
+    // three seconds and its estimated size is strictly between 0.3 and 3 times the
+    // size being tested. Check the new merge first, then existing work.
     let new_backlog = Self::is_backlog(inner, now, new_merge_thread);
 
     let mut cur_backlog = false;
 
     if !new_backlog {
       if inner.merge_threads.len() > inner.max_thread_count as usize {
-        // If there are already more than the maximum merge threads allowed, count that as backlog:
+        // Count all registered threads here, including small merges and the new thread.
         cur_backlog = true;
       } else {
-        // Now see if any still-running merges are backlog'd:
+        // Check the existing merges for a similarly sized, long-running peer.
         for merge_thread in &inner.merge_threads {
           if Self::is_backlog(inner, now, merge_thread) {
             cur_backlog = true;
@@ -1782,7 +1769,7 @@ impl ConcurrentMergeScheduler {
     }
 
     if new_backlog {
-      // This new merge adds to the backlog: increase IO throttle by 20%
+      // The new merge adds to the backlog. Raise the target by 20% up to the ceiling.
       inner.target_mb_per_sec *= 1.20;
       if inner.target_mb_per_sec > MAX_MERGE_MB_PER_SEC {
         inner.target_mb_per_sec = MAX_MERGE_MB_PER_SEC;
@@ -1807,7 +1794,7 @@ impl ConcurrentMergeScheduler {
     Ok(())
   }
 
-  /// Calls the scheduler hook after the target I/O rate changes.
+  /// Invokes the rate hook after tuning, even when an existing backlog kept the target unchanged.
   fn target_mb_per_sec_changed(&self) {
     self.hook.target_mb_per_sec_changed(self)
   }

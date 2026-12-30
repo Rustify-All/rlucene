@@ -126,20 +126,14 @@ pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
     suffix: &str,
     context: &IOContext,
   ) -> Result<Self::IndexOutput>;
-  /// Ensures that any writings to these files are moved to stable storage
-  /// (made durable).
+  /// Makes writes to the named files durable on persistent storage. Lucene
+  /// uses this during commit so file contents survive an OS or machine crash.
+  /// In-memory directories have no durable copy to flush.
   ///
-  /// Lucene uses this to properly commit changes to the index, preventing
-  /// corruption in case of a machine or OS crash.
-  ///
-  /// # See Also
-  /// [`sync_metadata`](Directory::sync_metadata)
+  /// See [`Self::sync_metadata`] for changes to directory entries.
   fn sync(&self, names: &[String]) -> Result<()>;
-  /// Ensures that directory metadata, such as recent file renames, are moved
-  /// to stable storage.
-  ///
-  /// # See Also
-  /// [`sync`](Directory::sync)
+  /// Makes directory metadata such as recent renames durable on persistent
+  /// storage. See [`Self::sync`] for the contents of individual files.
   fn sync_metadata(&self) -> Result<()>;
   /// Renames `source` file to `dest` file where `dest` must not already exist
   /// in the directory.
@@ -166,10 +160,8 @@ pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
   /// Returns an error if the file does not exist or cannot be opened.
   fn open_input(&self, name: &str, context: &IOContext) -> Result<Self::IndexInput>;
 
-  /// Opens a checksum-computing stream for reading an existing file.
-  ///
-  /// # Errors
-  /// Returns an error if `name` does not exist or cannot be opened.
+  /// Opens `name` with a read-once context and computes a checksum as bytes
+  /// are consumed. Returns an error if the file cannot be opened.
   fn open_checksum_input(
     &self,
     name: &str,
@@ -189,15 +181,13 @@ pub trait Directory: Display + CloseableRef + HasIdentity + Send + Sync {
   /// # Arguments
   /// * `name` - The name of the lock file.
   fn obtain_lock(&self, name: &str) -> Result<Self::Lock>;
-  /// Copies an existing `src` file from directory `from` to a non-existent
-  /// file `dest` in this directory. The given [`IOContext`] is only used
-  /// for opening the destination file.
+  /// Copies `src` from `from` to a new file `dest` in this directory. The supplied
+  /// `context` applies to the destination. The source uses a read-once context.
+  /// Close the output before the input, preserving any earlier copy failure.
   ///
-  /// # Arguments
-  /// * `src` - The source file to copy.
-  /// * `from` - The directory containing the source file.
-  /// * `dest` - The destination file in this directory.
-  /// * `io_context` - The I/O context used for opening the destination file.
+  /// The destination must be unused. If copying fails, the default implementation
+  /// attempts to delete `dest` even if opening the source or creating the output
+  /// failed. A close failure alone does not trigger this cleanup.
   fn copy_from<D>(&self, from: &D, src: &str, dest: &str, context: &IOContext) -> Result<()>
   where
     Self: Sized,
@@ -1756,6 +1746,7 @@ impl HasIdentity for RawDirEnum {
 
 #[cfg(test)]
 impl CloseableRef for RawDirEnum {
+  /// Closes the underlying test directory and propagates its close error.
   fn close(&self) -> Result<()> {
     match self {
       Self::Nio(inner) => inner.close(),

@@ -18,10 +18,8 @@ use crate::core::index::query_timeout_impl::QueryTimeoutImpl;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// Query timeout abstraction that controls whether a query should continue or be stopped.
-///
-/// Can be set to the searcher through [`IndexSearcher::set_timeout`](crate::core::search::index_searcher::IndexSearcher::set_timeout),
-/// in which case bulk scoring will be time-bound.
+/// Cooperative stop check for query processing. [`IndexSearcher::set_timeout`](crate::core::search::index_searcher::IndexSearcher::set_timeout)
+/// installs it for bulk scoring. A timeout during collection marks the results as partial.
 pub trait QueryTimeout {
   /// Called to determine whether to stop processing a query.
   ///

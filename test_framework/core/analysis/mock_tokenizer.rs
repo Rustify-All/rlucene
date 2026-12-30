@@ -25,7 +25,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use rand::{Rng, RngExt};
 use std::sync::LazyLock;
 
-/// Behaves like a whitespace tokenizer.
+/// Splits on space, tab, carriage return and line feed. Other Unicode
+/// whitespace can occur within a token.
 pub static WHITESPACE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   CharacterRunAutomaton::new(
     Operations::determinize(
@@ -40,7 +41,7 @@ pub static WHITESPACE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   )
   .expect("")
 });
-/// Treats a nonempty input as one keyword.
+/// Matches the entire input, subject to the tokenizer's length limit.
 /// TODO: Emit an empty token for an empty reader as well.
 pub static KEYWORD: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   CharacterRunAutomaton::new(
@@ -57,8 +58,8 @@ pub static KEYWORD: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   .expect("")
 });
 
-/// Acts like LetterTokenizer.
-// the ugly regex below is incomplete Unicode 5.2 [:Letter:]
+/// Approximates letter tokenization with a subset of the Unicode 5.2
+/// letter ranges. The expression does not cover all Unicode letters.
 pub static SIMPLE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
   CharacterRunAutomaton::new(
     Operations::determinize(
@@ -80,15 +81,17 @@ pub static SIMPLE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
 ///
 /// See <https://issues.apache.org/jira/browse/LUCENE-10541>.
 pub const DEFAULT_MAX_TOKEN_LENGTH: i32 = 255;
-/// Tokenizer for testing.
+/// Tokenizer for testing token filters and other stream consumers. Choose
+/// [`WHITESPACE`], [`SIMPLE`] or [`KEYWORD`] to approximate the corresponding
+/// tokenizer, or supply a custom automaton.
 ///
-/// This tokenizer is a replacement for [`WHITESPACE`], [`SIMPLE`], and [`KEYWORD`]
-/// tokenizers. If you are writing a component such as a TokenFilter, it's a great idea to test it
-/// wrapping this tokenizer instead for extra checks. This tokenizer has the following behavior:
+/// The automaton sees the original input. When lowercasing is enabled, only
+/// the first scalar of each lowercase mapping is appended. The length limit
+/// counts appended `char` values, while offsets count UTF-16 units of input
+/// before any reader corrections.
 ///
-/// - An internal state-machine is used for checking consumer consistency. These checks can be
-///   disabled with [`MockTokenizer::set_enable_checks`].
-/// - For convenience, optionally lowercases terms that it outputs.
+/// A state machine checks the order of stream operations. Disabling these
+/// checks with [`Self::set_enable_checks`] leaves offset validation in place.
 pub struct MockTokenizer<R> {
   tokenizer_base: TokenizerBase,
   run_automaton: CharacterRunAutomaton,
@@ -97,9 +100,9 @@ pub struct MockTokenizer<R> {
   state: i32,
   off: i32,
 
-  // buffered state (previous codepoint and offset). we replay this once we
-  // hit a reject state in case it's permissible as the start of a new term.
-  // -1 indicates empty buffer
+  // Save the first rejected code point and its starting offset. It can
+  // start a new term, so replay it without advancing the input offset.
+  // A value of -1 means there is no buffered code point.
   buffered_code_point: i32,
   buffered_off: i32,
 
@@ -193,13 +196,14 @@ where
         Ok(if ret < 0 { ret } else { c[1] as i32 })
       },
       2 => {
-        // Read through the character-buffer adapter.
+        // Lucene uses a CharBuffer here. This reader uses the same one-element
+        // slice as the full-buffer case.
         let mut c = ['\0'; 1];
         let ret = self.tokenizer_base.input.read_buf(&mut c)?;
         Ok(if ret < 0 { ret } else { c[0] as i32 })
       },
       _ => {
-        // read()
+        // Read a single scalar directly.
         self.tokenizer_base.input.read()
       },
     }
@@ -318,7 +322,8 @@ where
         }
 
         if (self.tokenizer_base.token_stream_base.att.length()? as i32) < self.max_token_length {
-          // The rejected code point might start a new word. Replay it next time.
+          // Replay a rejected code point. At EOF `cp` is already the
+          // empty-buffer sentinel.
           self.buffered_code_point = cp;
           self.buffered_off = end_offset;
         } else {
@@ -357,7 +362,8 @@ where
           .att
           .set_offset(corrected_start_offset, corrected_end_offset)?;
 
-        // Either rejection ended the longest match, or input ended in an accepting state.
+        // Emit on rejection. At EOF or the length limit, the current
+        // automaton state must accept the text accumulated so far.
         if self.state == -1 || self.run_automaton.base.is_accept(self.state)? {
           self.stream_state = State::Increment;
           return Ok(true);

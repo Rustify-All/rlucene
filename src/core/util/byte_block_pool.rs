@@ -42,6 +42,7 @@ pub struct ByteBlockPool {
   buffers: smallvec::SmallVec<Vec<u8>, 1>,
   // Current head buffer's index
   pub(crate) buffer_upto: Option<usize>,
+  /// Supplies and recycles the byte blocks used by the pool.
   allocator: AllocatorByteEnum,
   /// Offset from the start of the first buffer to the start of the current
   /// buffer, which is `buffer_upto * BYTE_BLOCK_SIZE`. The buffer pool
@@ -287,13 +288,8 @@ impl ByteBlockPool {
     let length = bytes.len();
     self.append_range(bytes, 0, length)
   }
-  /// Appends the bytes from a source [`ByteBlockPool`] at a given offset and
-  /// length.
-  ///
-  /// # Arguments
-  /// * `src_pool` - The source pool to copy from.
-  /// * `src_offset` - The source pool offset.
-  /// * `length` - The number of bytes to copy.
+  /// Copies `length` bytes from `bytes` starting at `offset`. The source range
+  /// may span several destination blocks in the pool.
   pub fn append_range(&mut self, bytes: &[u8], mut offset: usize, length: usize) -> Result<()> {
     let mut bytes_left = length;
     let mut buffer_upto = self.buffer_upto.unwrap_or_default();

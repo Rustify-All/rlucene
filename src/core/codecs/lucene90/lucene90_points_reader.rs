@@ -229,7 +229,8 @@ where
       let data_in = self.data_in.lock();
       IOUtils::close([self.index_in.as_ref(), &*data_in])?;
     }
-    // Free up heap:
+    // Detach the field readers under the write lock and release our
+    // references after unlocking. Other holders may still own a reader.
     let readers = std::mem::replace(
       &mut *self.readers.write(),
       PointReaders::Dense(Box::default()),
@@ -276,7 +277,8 @@ where
   }
 }
 
-// Keep small and sparse field-number domains in their existing hash table.
+// Use direct field-number lookup for at least 64 readers when the slot
+// count is at most twice the reader count. Otherwise keep the hash table.
 enum PointReaders<I: IndexInput> {
   Dense(Box<[Option<Arc<BKDReader<I>>>]>),
   Sparse(HashMap<i32, Arc<BKDReader<I>>>),

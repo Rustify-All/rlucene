@@ -44,27 +44,23 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
-/// Sorts by field's natural Term sort order, using ordinals.
-///
-/// This is functionally equivalent to
-/// [`TermValComparator`](crate::core::search::field_comparator::TermValComparator),
-/// but it first resolves the string to their relative ordinal positions
-/// (using the index returned by
-/// [`LeafReader::get_sorted_doc_values`]),
-/// and does most comparisons using the ordinals.
-///
-/// For medium to large results, this comparator will be much faster than
+/// Sorts hits by term bytes in the same order as
 /// [`TermValComparator`](crate::core::search::field_comparator::TermValComparator).
-/// For very small result sets it may be slower.
+/// [`LeafReader::get_sorted_doc_values`] supplies a leaf-local dictionary. Slots using
+/// the same dictionary compare by ordinal. Slots from different dictionaries compare
+/// by their saved byte sequences.
+///
+/// Ordinal comparisons can save work for medium or large result sets. For a small
+/// result set, resolving the ordinals may cost more than comparing bytes directly.
 pub struct TermOrdValComparator {
   /// Ords for each slot.
   pub(crate) ords: Box<[i32]>,
   /// Values for each slot.
   pub(crate) values: Box<[Option<BytesRef<Vec<u8>>>]>,
-  /// Identifies the reader that last copied a value into each slot.
-  /// Slots from the same reader can be compared by ordinal. Other comparisons use values.
+  /// Identifies the leaf dictionary in which each slot’s ordinal is valid. Translating an
+  /// exact bottom value to a new leaf can update this generation without copying the bytes.
   pub(crate) reader_gen: Box<[i32]>,
-  /// Gen of current reader we are on.
+  /// Generation of the current leaf’s dictionary.
   pub(crate) current_reader_gen: i32,
   pub(crate) field: String,
   reverse: bool,
@@ -73,7 +69,7 @@ pub struct TermOrdValComparator {
   pub(crate) bottom_value: Option<usize>,
   /// Bottom slot, or None if the queue isn't full yet.
   pub(crate) bottom_slot: Option<usize>,
-  /// Set by `set_top_value`.
+  /// Previous page’s term, owned directly or retained through the shared search-after hit.
   pub(crate) top_value: Option<TermTopValue>,
   /// -1 if missing values are sorted first, 1 if they are sorted last
   pub(crate) missing_sort_cmp: i32,
@@ -81,7 +77,7 @@ pub struct TermOrdValComparator {
   single_sort: bool,
   /// Whether this comparator is allowed to skip documents.
   can_skip_documents: bool,
-  /// Whether the collector is done with counting hits so that we can start skipping documents.
+  /// Whether the hit-count threshold has been reached, allowing competitive skipping.
   hits_threshold_reached: bool,
 }
 impl TermOrdValComparator {
@@ -135,14 +131,14 @@ impl FieldComparator for TermOrdValComparator {
   }
 
   fn set_top_value(&mut self, value: Self::V) -> Result<()> {
-    // None is fine: it means the last doc of the prior
-    // search was missing this value
+    // This setter takes ownership of the paging term. An unset top value leaves the leaf
+    // using the missing ordinal as its default.
     self.top_value = Some(TermTopValue::Owned(value));
     Ok(())
   }
 
   fn value(&self, slot: usize) -> Option<Self::V> {
-    // TODO IMPORTANT: avoid the clone here
+    // TODO: Avoid cloning the stored bytes when returning an owned slot value.
     self.values[slot].clone()
   }
 
@@ -186,7 +182,7 @@ impl FieldComparator for TermOrdValComparator {
     self.can_skip_documents = false;
   }
 }
-/// Retrieves the SortedDocValues for the field in this segment
+/// Opens the sorted DocValues dictionary and document cursor for this field and leaf.
 fn get_sorted_doc_values<LR>(context: &LeafReaderContext<LR>, field: &str) -> Result<Sorted<LR>>
 where
   LR: LeafReader,
@@ -200,13 +196,14 @@ where
 {
   /// Current reader's doc ord/values.
   terms_index: Box<D>,
-  /// True if current bottom slot matches the current reader.
+  /// Whether the bottom value has an exact ordinal or the missing sentinel in this leaf.
   pub(crate) bottom_same_reader: bool,
-  /// Cached bottom ordinal, equal to `ords[bottom_slot]` once the bottom slot is set.
+  /// Local bottom ordinal, or the ordinal just before the insertion point when the bottom
+  /// term is absent. In that case the slot keeps its original reader’s ordinal.
   pub(crate) bottom_ord: i32,
   pub(crate) top_same_reader: bool,
   pub(crate) top_ord: i32,
-  /// Which ordinal to use for a missing value.
+  /// Missing values use `-1` when sorted first and `i32::MAX` when sorted last.
   pub(crate) missing_ord: i32,
   competitive_iterator: Option<TermOrdValCompetitiveIterator<LR>>,
   dense: bool,
@@ -233,7 +230,8 @@ where
       -1
     };
     let (top_ord, top_same_reader) = if let Some(ref top_value) = comparator.top_value {
-      // Recompute `top_ord` and `top_same_reader`.
+      // Translate the paging term to this dictionary. On a miss, remember the ordinal
+      // immediately preceding its insertion point and mark it as inexact.
       let ord = terms_index.lookup_term(top_value.as_ref()?)?;
       if ord >= 0 {
         (ord, true)
@@ -283,7 +281,7 @@ where
         },
 
         Some(info) if *info.get_index_options() == IndexOptions::None => {
-          // No terms index
+          // DocValues can still supply sort keys, but no indexed postings are available.
           None
         },
 
@@ -300,7 +298,8 @@ where
           {
             terms
           } else {
-            // Missing values are always competitive, we can never skip.
+            // On this sparse field missing values sort first and there is no paging bound.
+            // Skipping by postings alone would discard potentially competitive documents.
             None
           }
         },
@@ -332,8 +331,9 @@ where
     {
       return Ok(());
     }
-    // This logic to figure out min and max ords is quite complex and verbose, can it be made
-    // simpler?
+    // Derive an inclusive range in this leaf’s dictionary. Ascending order uses the top
+    // for the lower bound and the bottom for the upper bound. Descending swaps the roles.
+    // TODO: Simplify the handling of missing values, absent terms and ties.
     let min_ord: i32;
     let max_ord: i32;
 
@@ -342,9 +342,8 @@ where
         if self.top_same_reader {
           min_ord = self.top_ord;
         } else {
-          // When the top value is absent from this segment, `top_ord` is set to the
-          // previous ord, and we are only interested in values that compare strictly greater than
-          // this.
+          // The previous page’s term is absent. Start at its insertion point, one past
+          // the cached predecessor.
           min_ord = self.top_ord + 1;
         }
       } else if comparator.sort_missing_last || self.dense {
@@ -355,7 +354,7 @@ where
       }
 
       if self.bottom_ord == self.missing_ord {
-        // The queue still contains missing values.
+        // The bottom uses the missing-value sentinel.
         if comparator.single_sort {
           // If there is no tie breaker, we can start ignoring missing values from now on.
           max_ord = self.terms_index.get_value_count()? - 1;
@@ -374,7 +373,7 @@ where
       }
     } else {
       if self.bottom_ord == self.missing_ord {
-        // The queue still contains missing values.
+        // The bottom uses the missing-value sentinel.
         if comparator.single_sort {
           // If there is no tie breaker, we can start ignoring missing values from now on.
           min_ord = 0;
@@ -402,7 +401,7 @@ where
     }
 
     if min_ord == -1 || max_ord == i32::MAX {
-      // Missing values are still competitive, we can't skip yet.
+      // A missing value may still compete. Postings can only enumerate documents with values.
       return Ok(());
     }
 
@@ -419,6 +418,8 @@ where
   }
   #[inline(always)]
   fn get_ord_for_doc(&mut self, doc: i32, use_postings: bool) -> Result<i32> {
+    // A postings hit identifies the sort ordinal directly only for a single-valued field.
+    // For a selected value among several, consult the DocValues cursor.
     if use_postings
       && self.single_valued
       && let Some(iterator) = self.competitive_iterator.as_ref()
@@ -509,11 +510,11 @@ where
     }
 
     if self.bottom_same_reader {
-      // ord is precisely comparable, even in the equal case
+      // An exact local ordinal or the shared missing sentinel can represent equality.
       Ok(self.bottom_ord - doc_ord)
     } else if self.bottom_ord >= doc_ord {
-      // the equals case always means bottom is > doc
-      // (because `set_bottom` sets `bottom_ord` to the lower bound):
+      // The bottom is absent. Its cached predecessor and every smaller term sort
+      // strictly before the bottom.
       Ok(1)
     } else {
       Ok(-1)
@@ -535,11 +536,10 @@ where
     }
 
     if self.top_same_reader {
-      // ord is precisely comparable, even in the equal case
+      // An exact paging ordinal or the shared missing sentinel can represent equality.
       Ok(self.top_ord - ord)
     } else if ord <= self.top_ord {
-      // the equals case always means doc is < value
-      // (because we set `top_ord` to the lower bound)
+      // The paging term is absent. Even the cached predecessor sorts strictly before it.
       Ok(1)
     } else {
       Ok(-1)
@@ -619,7 +619,7 @@ where
   max_doc: i32,
   dense: bool,
   doc: i32,
-  // Only valid after advancing to a document in the competitive postings.
+  // Use this ordinal only for a single-valued field at the current postings hit.
   postings_ord: i32,
   postings: VecDeque<LRPosting<LR>>,
   first_postings_ord: i32,
@@ -627,7 +627,7 @@ where
   terms: Option<LR::Terms>,
   // The sparse fallback is not part of the active postings cursor.
   docs_with_field: Option<Box<TermOrdValDocValues<LR>>>,
-  // if docs_with_field is active, dense must be false
+  // Use the docs-with-field fallback only on sparse fields before postings take over.
   using_skip: bool,
   disjunction: Option<PriorityQueue<PostingsDocAndOrd, PostingsDocAndOrdCmp>>,
 }
@@ -669,7 +669,9 @@ where
       disjunction: None,
     })
   }
-  /// Updates this iterator to match postings with term ordinals in `min_ord..=max_ord`.
+  /// Narrows the inclusive ordinal range. Use a postings union when the range fits both
+  /// `MAX_TERMS` and the clause limit. Wider ranges can still skip missing documents
+  /// on sparse fields.
   fn update(
     &mut self,
     doc_values: &mut impl SortedDocValues,
@@ -680,7 +682,8 @@ where
     let size = std::cmp::max(0, max_ord - min_ord + 1) as usize;
 
     if size > max_terms {
-      // Dense fields do not have a docs-with-field iterator to use for skipping.
+      // The range is too wide to open one postings list per term. For a sparse field,
+      // advance through documents with a value. A dense field has no such shortcut.
       self.using_skip = !self.dense;
     } else if !self.postings_init {
       self.init(doc_values, min_ord, max_ord)?;
@@ -708,9 +711,10 @@ where
 
     Ok(())
   }
-  /// For the first time, this iterator is allowed to skip documents.
-  /// It needs to pull [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum)s from the terms dictionary of the inverted index
-  /// and create a priority queue out of them.
+  /// Initializes the postings union for a small competitive range. Seek to the first term
+  /// by its DocValues bytes and then advance in dictionary order, relying on the same term
+  /// order in both indexes. The priority queue tracks the earliest document of each list.
+  /// An empty range builds an empty queue without opening a terms iterator.
   fn init(
     &mut self,
     doc_values: &mut impl SortedDocValues,
@@ -725,7 +729,7 @@ where
     debug_assert!(self.disjunction.is_none());
     if size > 0 {
       let min_term = doc_values.lookup_ord(min_ord)?.into_value().into_cow();
-      // An empty competitive range never needs an inverted terms iterator.
+      // A nonempty range needs indexed terms aligned with the DocValues dictionary.
       let mut terms = self
         .terms
         .as_ref()
@@ -809,14 +813,14 @@ where
           .advance(target)?;
         return Ok(self.doc);
       } else {
-        // We haven't started skipping yet
+        // Without a postings union or sparse fallback, every remaining ID is a candidate.
         self.doc = target;
         return Ok(self.doc);
       }
     };
 
     let Some(mut top) = disjunction.top_mut() else {
-      // priority queue is empty, none of the remaining documents are competitive
+      // An empty queue means the competitive range has no remaining documents.
       self.doc = NO_MORE_DOCS;
       return Ok(self.doc);
     };
@@ -845,7 +849,7 @@ where
   }
 }
 struct PostingsDocAndOrd {
-  // The one-based ordinal lets an empty heap slot use zero.
+  // Store ord + 1 in NonZeroU32 so an optional heap entry can use zero for absence.
   ord_plus_one: NonZeroU32,
   doc: i32,
 }

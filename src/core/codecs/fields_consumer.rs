@@ -39,22 +39,18 @@ use crate::core::util::error::lucene_error::Result;
 // TODO: Consider computing statistics centrally and exposing only iteration over fields, terms
 // and postings to the writer.
 pub trait FieldsConsumer: Closeable {
-  /// Write all fields, terms and postings. This is the "pull" API, allowing you to iterate more than
-  /// once over the postings, somewhat analogous to using a DOM API to traverse an XML tree.
+  /// Writes the fields, terms and postings of the target segment described
+  /// by `state` and `segment_info`. The writer pulls postings from `fields`
+  /// and can traverse them more than once.
   ///
-  /// # Notes
-  ///
-  /// - You must compute index statistics, including each Term’s `doc_freq` and `total_term_freq`, as
-  ///   well as the summary `sum_total_term_freq`, `sum_total_doc_freq` and `doc_count`.
-  /// - You must skip terms that have no docs and fields that have no terms, even though the
-  ///   provided [`Fields`] API will expose them; this typically
-  ///   requires lazily writing the field or
-  ///   term until you’ve actually seen the first term or document.
-  /// - The provided [`Fields`] instance is limited: you cannot
-  ///   call any methods that return
-  ///   statistics/counts; you cannot pass a present live docs when pulling docs/positions enums.
-  ///
-  /// `state` and `segment_info` must describe the segment being written.
+  /// - Compute `doc_freq` and `total_term_freq` for each term and accumulate
+  ///   `sum_total_term_freq`, `sum_doc_freq` and the distinct document count
+  ///   for each field. The input need not support statistics or count methods.
+  /// - A term may have no surviving documents and a field may have no surviving
+  ///   terms. Defer writing their entries until the first document or term is
+  ///   found so empty entries are omitted.
+  /// - Retrieve postings without supplying a live-docs mask. During a merge,
+  ///   the document mapping already handles deletions.
   fn write<D1, D2, F, N>(
     &mut self,
     state: &SegmentWriteState<D1>,
@@ -66,16 +62,17 @@ pub trait FieldsConsumer: Closeable {
     D1: Directory,
     F: Fields,
     N: NormsProducer;
-  /// Merges the fields from the readers in `merge_state`.
+  /// Merges postings into the target described by `state` and `segment_info`.
   ///
-  /// The default implementation skips and maps around deleted documents, and
-  /// calls [`Self::write`] with the merged [`Fields`] and the provided
-  /// [`NormsProducer`].
+  /// The default implementation checks each available producer and creates
+  /// a slice for its source reader. Advance the document base by every
+  /// reader's `max_doc`, even for readers without a producer, so the slices
+  /// stay aligned with the source document maps.
   ///
-  /// Implementations may provide this method to perform more sophisticated
-  /// merging strategies (such as bulk byte copying, etc.).
-  ///
-  /// `state` and `segment_info` must describe the target segment.
+  /// The mapped [`Fields`] view skips deletions and remaps surviving document
+  /// IDs. [`Self::write`] receives that view and the optional norms producer.
+  /// Implementations may override this method for strategies such as bulk
+  /// copying compatible encoded postings.
   fn merge<D1, D2, N, MS>(
     &mut self,
     state: &SegmentWriteState<D1>,

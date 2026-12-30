@@ -866,7 +866,7 @@ pub trait BaseSegmentInfoFormatTestCase:
   fn supports_has_blocks(&self) -> bool {
     true
   }
-  /// Whether this format records min versions.  */
+  /// Whether this format records the minimum version.
   fn supports_min_version(&self) -> bool {
     true
   }

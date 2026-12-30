@@ -107,14 +107,12 @@ where
         si.get_id(),
         "",
       )?;
-      // NOTE: data file is too costly to verify checksum against all the
-      // bytes on open, but for now we at least verify proper
-      // structure of the checksum footer: which looks
-      // for FOOTER_MAGIC + algorithmID. This is cheap and can detect some
-      // forms of corruption such as file truncation.
+      // On open, check the footer magic, algorithm ID and stored checksum
+      // structure. This can catch truncation without reading the entire
+      // data file to recompute its checksum.
       let _ = CodecUtil::retrieve_checksum(&mut handle)?;
-      // We also validate length, because e.g. if you strip 16 bytes off the
-      // .cfs we otherwise would not detect it:
+      // If the outer footer is missing, the last embedded footer may still
+      // look valid. The length derived from the entries catches that case.
       let length = IndexInput::length(&handle)?;
       if length != expected_length {
         return Err(LuceneError::corrupt_index(format!(
@@ -216,7 +214,7 @@ where
   I: IndexInput<IndexInput = I> + Send + Sync,
   I::RandomAccessSlice: Send + Sync,
 {
-  /// Returns an array of strings, one for each file in the directory.
+  /// Returns the full file names, including the segment prefix, in a vector.
   fn list_all(&self) -> Result<Vec<String>> {
     // TODO: Consider storing complete file names when reading the entries to avoid rebuilding
     // them on every listing.

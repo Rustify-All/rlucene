@@ -36,21 +36,23 @@ pub trait KnnVectorsReader: HnswGraphProvider + CloseableRef {
   fn check_integrity(&self) -> Result<()>;
 
   type FloatVectorValues: FloatVectorValues;
-  /// Returns the [`FloatVectorValues`] for the given `field`. The behavior is undefined if
-  /// the given field doesn't have KNN vectors enabled on its [`FieldInfo`](crate::core::index::field_info::FieldInfo). The return value is
-  /// never `None`.
+  /// Returns [`FloatVectorValues`] for `field`. Check that the
+  /// [`FieldInfo`](crate::core::index::field_info::FieldInfo) declares floating-point
+  /// vectors before calling. A successful lookup returns the values directly.
+  /// An unsupported field or mismatched encoding can produce an error.
   fn get_float_vector_values(&self, field: &str) -> Result<Self::FloatVectorValues>;
 
   type ByteVectorValues: ByteVectorValues;
-  /// Returns the [`ByteVectorValues`] for the given `field`. The behavior is undefined if
-  /// the given field doesn't have KNN vectors enabled on its [`FieldInfo`](crate::core::index::field_info::FieldInfo). The return value is
-  /// never `None`.
+  /// Returns [`ByteVectorValues`] for `field`. Check that the
+  /// [`FieldInfo`](crate::core::index::field_info::FieldInfo) declares byte
+  /// vectors before calling. A successful lookup returns the values directly.
+  /// An unsupported field or mismatched encoding can produce an error.
   fn get_byte_vector_values(&self, field: &str) -> Result<Self::ByteVectorValues>;
 
   type QuantizedByteVectorValues: QuantizedByteVectorValues;
 
-  /// Returns quantized vector values when this reader supports them; ordinary
-  /// vector readers return `None`.
+  /// Returns quantized byte vectors for the requested field when available.
+  /// The default implementation returns `Ok(None)`.
   fn get_quantized_vector_values(
     &self,
     _field: &str,
@@ -58,39 +60,29 @@ pub trait KnnVectorsReader: HnswGraphProvider + CloseableRef {
     Ok(None)
   }
 
+  /// Returns the scalar quantizer for this field when the reader provides
+  /// one. The default implementation returns `Ok(None)`.
   fn get_quantization_state(&self, _field: &str) -> Result<Option<ScalarQuantizer>> {
     Ok(None)
   }
 
-  /// Returns whether this reader is a flat vectors reader.
+  /// Reports whether flat vector access is available for the requested
+  /// field. The default is `false`.
   fn is_flat_vectors_reader(&self, _field: &str) -> bool {
     false
   }
 
-  /// Return the k nearest neighbor documents as determined by comparison of their vector values for
-  /// this field, to the given vector, by the field's similarity function. The score of each document
-  /// is derived from the vector similarity in a way that ensures scores are positive and that a
-  /// larger score corresponds to a higher ranking.
+  /// Searches the floating-point vector field `field` for neighbors of `target`.
+  /// The field must have vectors of the corresponding encoding. `accept_docs`
+  /// restricts eligible documents. Pass `None` to allow all documents.
   ///
-  /// The search is allowed to be approximate, meaning the results are not guaranteed to be the
-  /// true k closest neighbors. For large values of k (for example when k is close to the total
-  /// number of documents), the search may also retrieve fewer than k documents.
+  /// The field's similarity function ranks closer matches by higher scores.
+  /// Search may be approximate and may collect fewer than the requested number
+  /// of neighbors, especially when that number approaches the vector count.
   ///
-  /// The returned [`TopDocs`](crate::core::search::top_docs::TopDocs) will contain a [`ScoreDoc`](crate::core::search::score_doc::ScoreDoc) for each nearest neighbor, in
-  /// order of their similarity to the query vector (decreasing scores). The [`TotalHits`](crate::core::search::total_hits::TotalHits)
-  /// contains the number of documents visited during the search. If the search stopped early because
-  /// it hit `visited_limit`, it is indicated through the relation
-  /// `TotalHits.Relation.GREATER_THAN_OR_EQUAL_TO`.
-  ///
-  /// The behavior is undefined if the given field doesn't have KNN vectors enabled on its [`FieldInfo`](crate::core::index::field_info::FieldInfo).
-  /// The return value is never `None`.
-  ///
-  /// # Arguments
-  /// * `field` - the vector field to search
-  /// * `target` - the vector-valued query
-  /// * `knn_collector` - a KnnResults collector and relevant settings for gathering vector results
-  /// * `accept_docs` - [`Bits`] that represents the allowed documents to match, or `None`
-  ///   if they are all allowed to match.
+  /// Results and visit counts are recorded in `knn_collector`. With a top-k
+  /// collector, retrieving the results yields hits in descending score order.
+  /// The total counts visits and is a lower bound if the visit limit was reached.
   fn search_f32<B, K, TV>(
     &self,
     field: &str,
@@ -103,30 +95,17 @@ pub trait KnnVectorsReader: HnswGraphProvider + CloseableRef {
     B: Bits,
     K: KnnCollector;
 
-  /// Return the k nearest neighbor documents as determined by comparison of their vector values for
-  /// this field, to the given vector, by the field's similarity function. The score of each document
-  /// is derived from the vector similarity in a way that ensures scores are positive and that a
-  /// larger score corresponds to a higher ranking.
+  /// Searches the byte vector field `field` for neighbors of `target`.
+  /// The field must have vectors of the corresponding encoding. `accept_docs`
+  /// restricts eligible documents. Pass `None` to allow all documents.
   ///
-  /// The search is allowed to be approximate, meaning the results are not guaranteed to be the
-  /// true k closest neighbors. For large values of k (for example when k is close to the total
-  /// number of documents), the search may also retrieve fewer than k documents.
+  /// The field's similarity function ranks closer matches by higher scores.
+  /// Search may be approximate and may collect fewer than the requested number
+  /// of neighbors, especially when that number approaches the vector count.
   ///
-  /// The returned [`TopDocs`](crate::core::search::top_docs::TopDocs) will contain a [`ScoreDoc`](crate::core::search::score_doc::ScoreDoc) for each nearest neighbor, in
-  /// order of their similarity to the query vector (decreasing scores). The [`TotalHits`](crate::core::search::total_hits::TotalHits)
-  /// contains the number of documents visited during the search. If the search stopped early because
-  /// it hit `visited_limit`, it is indicated through the relation
-  /// `TotalHits.Relation.GREATER_THAN_OR_EQUAL_TO`.
-  ///
-  /// The behavior is undefined if the given field doesn't have KNN vectors enabled on its [`FieldInfo`](crate::core::index::field_info::FieldInfo).
-  /// The return value is never `None`.
-  ///
-  /// # Arguments
-  /// * `field` - the vector field to search
-  /// * `target` - the vector-valued query
-  /// * `knn_collector` - a KnnResults collector and relevant settings for gathering vector results
-  /// * `accept_docs` - [`Bits`] that represents the allowed documents to match, or `None`
-  ///   if they are all allowed to match.
+  /// Results and visit counts are recorded in `knn_collector`. With a top-k
+  /// collector, retrieving the results yields hits in descending score order.
+  /// The total counts visits and is a lower bound if the visit limit was reached.
   fn search_u8<B, K, TV>(
     &self,
     field: &str,
@@ -139,10 +118,8 @@ pub trait KnnVectorsReader: HnswGraphProvider + CloseableRef {
     B: Bits,
     K: KnnCollector;
 
-  /// Returns an instance optimized for merging. This instance may only be consumed in the thread
-  /// that called `get_merge_instance`.
-  ///
-  /// The default implementation returns `self`
+  /// Returns a reader optimized for merging. Use it only on the thread that requested it.
+  /// The default returns `Ok(None)`, so the caller keeps using the original reader.
   fn get_merge_instance(&self) -> Result<Option<Self>>
   where
     Self: Sized,
@@ -150,9 +127,8 @@ pub trait KnnVectorsReader: HnswGraphProvider + CloseableRef {
     Ok(None)
   }
 
-  /// Optional: reset or close merge resources used in the reader
-  ///
-  /// The default implementation is empty
+  /// Releases or resets resources used for merging. The default succeeds
+  /// without changing the reader.
   fn finish_merge(&self) -> Result<()> {
     Ok(())
   }

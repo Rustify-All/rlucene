@@ -53,7 +53,7 @@ use std::borrow::Borrow;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// Buffers up pending `[u8]` per doc, then flushes when segment flushes.
+/// Buffers at most one binary value per document for this field until the segment is flushed.
 pub(crate) struct BinaryDocValuesWriter {
   field_info: Arc<FieldInfo>,
   bytes_out: PagedBytesDataOutput,
@@ -268,7 +268,7 @@ where
   type DocValuesSkipper = DummyDocValuesSkipper;
 }
 
-// iterates over the values we have in ram
+// Reads buffered bytes in document order using the packed length of each present value.
 pub(crate) struct BufferedBinaryDocValues<D, DI, V = PackedLongValues> {
   value: BytesRefBuilder<Vec<u8>>,
   lengths_iterator: PackedLongValuesIterator<V>,
@@ -285,7 +285,8 @@ impl<D, DI, V: Borrow<PackedLongValues>> BufferedBinaryDocValues<D, DI, V> {
   ) -> Result<Self> {
     let mut value = BytesRefBuilder::new();
     value.grow(max_length)?;
-    // Acquire owned lengths only after grow succeeds, preserving the original clone order.
+    // Request the lengths only after the buffer grows successfully. Flush can borrow
+    // them, while an independent iterator clones them here.
     Ok(Self {
       value,
       lengths_iterator: PackedLongValuesIterator::new(lengths())?,
@@ -467,6 +468,7 @@ impl BinaryDVs {
 
 use crate::core::util::array_util::ArrayUtil;
 
-// 4 kB block sizes for PagedBytes storage:
+// Use 4 KiB blocks for paged byte storage.
 const BLOCK_BITS: usize = 12;
+/// Maximum number of bytes in a single binary doc value.
 const MAX_LENGTH: usize = ArrayUtil::MAX_ARRAY_LENGTH;

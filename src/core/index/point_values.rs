@@ -77,20 +77,18 @@ use std::sync::Arc;
 /// For custom shapes, combine one or more numeric dimensions, pack a custom
 /// encoding into `BinaryPoint`, or define a field with the required point layout.
 pub trait PointValues {
-  /// Returns minimum value for each dimension, packed, or None if `size()` is
-  /// `0`
+  /// Returns the packed minimum for each indexed dimension, or `None` for an empty field.
   fn get_min_packed_value(&self) -> Result<Option<Cow<'_, [u8]>>>;
 
-  /// Returns maximum value for each dimension, packed, or None if `size()` is
-  /// `0`
+  /// Returns the packed maximum for each indexed dimension, or `None` for an empty field.
   fn get_max_packed_value(&self) -> Result<Option<Cow<'_, [u8]>>>;
 
-  /// Returns how many dimensions are represented in the values
+  /// Returns the number of dimensions stored in each packed point.
   fn get_num_dimensions(&self) -> Result<usize>;
 
-  /// Returns how many dimensions are used for the index
+  /// Returns the number of dimensions used to index the points and bound tree cells.
   fn get_num_index_dimensions(&self) -> Result<usize>;
-  /// Returns the number of bytes per dimension
+  /// Returns the fixed byte width of each dimension.
   fn get_bytes_per_dimension(&self) -> Result<usize>;
 
   /// Returns the total number of indexed points across all documents.
@@ -100,11 +98,12 @@ pub trait PointValues {
   /// point.
   fn get_doc_count(&self) -> Result<i32>;
   type PointTree: PointTree;
+  /// Creates a cursor for navigating the point tree of this field.
   fn get_point_tree(&self) -> Result<Self::PointTree>;
 
-  /// Finds all documents and points matching the provided visitor.
-  /// This method does not enforce live documents, so it's up to the caller
-  /// to test whether each document is deleted, if necessary.
+  /// Traverses matching cells. Fully contained cells need only supply document IDs.
+  /// For crossing leaves the visitor checks the packed values. A document can occur
+  /// more than once, and callers must filter deleted documents when necessary.
   fn intersect<V>(&self, visitor: &mut V) -> Result<()>
   where
     V: IntersectVisitor,
@@ -117,9 +116,8 @@ pub trait PointValues {
     Ok(())
   }
 
-  /// Estimate the number of points that would be visited by `intersect`
-  /// with the given [`IntersectVisitor`]. This should run many times faster
-  /// than `intersect(IntersectVisitor)`.
+  /// Estimates matching points from the cell bounds and subtree sizes. This avoids
+  /// decoding individual point values, even at a leaf that crosses the query.
   fn estimate_point_count<V>(&self, visitor: &V) -> Result<i64>
   where
     V: IntersectVisitor,
@@ -130,11 +128,9 @@ pub trait PointValues {
     Ok(count)
   }
 
-  /// Estimate the number of documents that would be matched by `intersect`
-  /// with the given [`IntersectVisitor`]. This should run many times faster
-  /// than `intersect(IntersectVisitor)`.
-  ///
-  /// See also: [`DocIdSetIterator::cost`]
+  /// Estimates how many documents the visitor would match, converting the estimated
+  /// point count to a document count for multivalued fields.
+  /// See also [`DocIdSetIterator::cost`].
   fn estimate_doc_count<V>(&self, visitor: &V) -> Result<i64>
   where
     V: IntersectVisitor,
@@ -144,7 +140,7 @@ pub trait PointValues {
     let size: i64 = self.size()?.try_convert()?;
 
     if estimated_point_count >= size {
-      // All points match, so every document with this field is counted.
+      // Cap the estimate at the number of documents with points.
       Ok(doc_count)
     } else if size == doc_count || estimated_point_count == 0 {
       // An empty result or a single point per document needs no conversion to a document
@@ -161,6 +157,7 @@ pub trait PointValues {
         * (1.0
           - ((size - estimated_point_count) as f64 / size as f64)
             .powf(size as f64 / doc_count as f64))) as i64;
+      // Truncating a positive fractional estimate must leave at least one candidate.
       Ok(if doc_estimate == 0 { 1 } else { doc_estimate })
     }
   }
@@ -209,10 +206,9 @@ where
   Ok(count)
 }
 
-/// Return the minimum packed values across all leaves of the given [`IndexReader`].
-/// Leaves that do not have points for the given field are ignored.
-///
-/// See [`PointValues::get_min_packed_value`].
+/// Combines the packed minima of the available leaves independently for each
+/// indexed dimension. The resulting corner need not be an indexed point. Returns
+/// `None` if no leaf supplies a minimum. See [`PointValues::get_min_packed_value`].
 pub fn get_min_packed_value<IR>(reader: IR, field: &str) -> Result<Option<Vec<u8>>>
 where
   IR: IndexReader,
@@ -254,10 +250,9 @@ where
 
   Ok(min_value)
 }
-/// Return the maximum packed values across all leaves of the given [`IndexReader`].
-/// Leaves that do not have points for the given field are ignored.
-///
-/// See [`PointValues::get_max_packed_value`].
+/// Combines the packed maxima of the available leaves independently for each
+/// indexed dimension. The resulting corner need not be an indexed point. Returns
+/// `None` if no leaf supplies a maximum. See [`PointValues::get_max_packed_value`].
 pub fn get_max_packed_value<IR>(reader: IR, field: &str) -> Result<Option<Vec<u8>>>
 where
   IR: IndexReader,
@@ -301,9 +296,8 @@ where
   Ok(max_value)
 }
 
-/// Estimate if the point count that would be matched by `intersect`
-/// with the given [`IntersectVisitor`] is greater than or equal to the
-/// `upper_bound`.
+/// Tests whether the estimated matching point count reaches `upper_bound`.
+/// Stops visiting siblings once the accumulated estimate reaches that bound.
 pub(crate) fn is_estimated_point_count_greater_than_or_equal_to<V, T>(
   visitor: &V,
   point_tree: &mut T,
@@ -327,17 +321,15 @@ where
 
   match relation {
     Relation::CellOutsideQuery => {
-      // This cell is fully outside the query shape: stop recursing
+      // Prune this disjoint subtree.
     },
     Relation::CellInsideQuery => {
-      // This cell is fully inside the query shape: recursively add
-      // all points in this cell without filtering
+      // Every point qualifies. Visit the document IDs without decoding values.
       point_tree.visit_doc_ids(visitor)?;
     },
     Relation::CellCrossesQuery => {
-      // The cell crosses the shape boundary, or the cell fully
-      // contains the query, so we fall through and do
-      // full filtering:
+      // The cell overlaps the boundary or contains the query. Refine the test
+      // using the child bounds when available.
       if point_tree.move_to_child()? {
         loop {
           intersect_with_point_tree(visitor, point_tree)?;
@@ -347,7 +339,7 @@ where
         }
         point_tree.move_to_parent()?;
       } else {
-        // Leaf node; scan and filter all points in this block:
+        // At a crossing leaf, let the visitor test individual packed values.
         point_tree.visit_doc_values(visitor)?;
       }
     },
@@ -372,15 +364,16 @@ where
 
   match relation {
     Relation::CellOutsideQuery => {
-      // This cell is fully outside the query shape: no points added
+      // A disjoint subtree contributes nothing.
       Ok(0)
     },
     Relation::CellInsideQuery => {
-      // This cell is fully inside the query shape: add all points
+      // Use the subtree size without descending further.
       Ok(point_tree.size()?.try_convert()?)
     },
     Relation::CellCrossesQuery => {
-      // The cell crosses the shape boundary: keep recursing
+      // Pass each child only the remaining budget. Return to this node even
+      // when the estimate reaches the cutoff before the last child.
       if point_tree.move_to_child()? {
         let mut cost = 0;
         loop {
@@ -392,7 +385,7 @@ where
         point_tree.move_to_parent()?;
         Ok(cost)
       } else {
-        // Assume half the points matched
+        // Estimate half of a crossing leaf’s points, rounding up.
         let v: i64 = point_tree.size()?.try_convert()?;
         Ok((v + 1) / 2)
       }
@@ -408,7 +401,8 @@ pub enum Relation {
   CellInsideQuery,
   /// Return this if the cell and query do not overlap.
   CellOutsideQuery,
-  /// Return this if the cell partially overlaps the query.
+  /// Use this when the cell may contain both matches and nonmatches, including
+  /// when the query lies entirely inside the cell.
   CellCrossesQuery,
 }
 impl Relation {
@@ -420,7 +414,8 @@ impl Relation {
     }
   }
 }
-/// Basic operations to read the KD-tree.
+/// A cursor over a point tree. The default navigation, bounds, size and visitation
+/// methods return errors. Implementations supply the operations their readers support.
 pub trait PointTree: TryClone {
   /// Concrete mutable capability exposed by this tree.
   type MutablePointTree: MutablePointTree;
@@ -447,14 +442,14 @@ pub trait PointTree: TryClone {
     ))
   }
 
-  /// Return the minimum packed value of the current node.
+  /// Returns the packed lower bounds of the current cell.
   fn get_min_packed_value(&self) -> Result<Cow<'_, [u8]>> {
     Err(LuceneError::need_implemented(
       "get_min_packed_value not implement",
     ))
   }
 
-  /// Return the maximum packed value of the current node.
+  /// Returns the packed upper bounds of the current cell.
   fn get_max_packed_value(&self) -> Result<Cow<'_, [u8]>> {
     Err(LuceneError::need_implemented(
       "get_max_packed_value not implement",
@@ -466,7 +461,7 @@ pub trait PointTree: TryClone {
     Err(LuceneError::need_implemented("size not implement"))
   }
 
-  /// Visit all the docs below the current node.
+  /// Visits document IDs in the current subtree without requiring packed values.
   fn visit_doc_ids<IV>(&mut self, _visitor: &mut IV) -> Result<()>
   where
     IV: IntersectVisitor,
@@ -474,7 +469,7 @@ pub trait PointTree: TryClone {
     Err(LuceneError::need_implemented("visit_doc_ids not implement"))
   }
 
-  /// Visit all the docs and values below the current node.
+  /// Visits document IDs and packed values in the current subtree.
   fn visit_doc_values<IV>(&mut self, _visitor: &mut IV) -> Result<()>
   where
     IV: IntersectVisitor,
@@ -498,16 +493,14 @@ pub trait PointTree: TryClone {
     PointTreeEnum::Other(self)
   }
 }
-/// We recurse the [PointTree], using a provided instance of this to guide the
-/// recursion.
+/// Guides traversal of a [`PointTree`] and receives candidate documents and values.
 pub trait IntersectVisitor {
-  /// Called for all documents in a leaf cell that's fully contained by the
-  /// query. The consumer should blindly accept the doc ID.
+  /// Accepts a document ID without checking its point value when a cell is fully
+  /// contained in the query. The same document can have several matching points.
   fn visit(&mut self, doc_id: i32) -> Result<()>;
 
-  /// Similar to `visit(doc_id)`, but a bulk visit and implementations may
-  /// have their optimizations. Default implementation that iterates over
-  /// the provided [`DocIdSetIterator`].
+  /// Visits a batch of matching IDs. The default calls [`Self::visit`] for each ID
+  /// until the supplied [`DocIdSetIterator`] is exhausted.
   fn visit_with_iterator<I>(&mut self, iterator: &mut I) -> Result<()>
   where
     I: DocIdSetIterator,
@@ -522,10 +515,8 @@ pub trait IntersectVisitor {
     Ok(())
   }
 
-  /// Similar to `visit(doc_id)`, but a bulk visit and implementations may
-  /// have their optimizations. Even if the implementation does the same
-  /// thing as this method, this may be a speed improvement due to fewer
-  /// virtual calls.
+  /// Visits a batch of matching IDs from an [`IntsRef`]. The default walks only
+  /// the specified offset and length. Implementations may process the slice in bulk.
   fn visit_with_ints_ref(&mut self, ints_ref: &IntsRef<Vec<i32>>) -> Result<()> {
     self.default_visit_with_ints_ref(ints_ref)
   }
@@ -540,10 +531,9 @@ pub trait IntersectVisitor {
   /// and in the case of ties, in increasing doc ID order.
   fn visit_with_packed_value(&mut self, doc_id: i32, packed_value: &[u8]) -> Result<()>;
 
-  /// Similar to `visit_with_packed_value(doc_id, packed_value)` but in this
-  /// case the `packed_value` can have more than one `doc_id` associated to
-  /// it. The provided iterator should not escape the scope of this method
-  /// so that implementations of PointValues are free to reuse it.
+  /// Tests several documents sharing a packed value. The default calls
+  /// [`Self::visit_with_packed_value`] for each document. The iterator is borrowed
+  /// for this call so the producer can reuse it afterward.
   fn visit_iterator_with_packed_value<I>(
     &mut self,
     iterator: &mut I,
@@ -572,11 +562,11 @@ pub trait IntersectVisitor {
     Ok(())
   }
 
-  /// Called for non-leaf cells to test how the cell relates to the query,
-  /// to determine how to further recurse down the tree.
+  /// Classifies the current cell, including a leaf, to decide whether to skip it,
+  /// accept its document IDs or inspect it more closely.
   fn compare(&self, min_packed_value: &[u8], max_packed_value: &[u8]) -> Result<Relation>;
 
-  /// Notifies the caller that this many documents are about to be visited.
+  /// Gives a capacity hint for upcoming visits. The default does nothing.
   fn grow(&mut self, _count: usize) -> Result<()> {
     Ok(())
   }

@@ -95,31 +95,15 @@ pub trait HnswGraph {
   }
   /// Returns the number of levels of the graph
   fn num_levels(&self) -> Result<usize>;
-  /// Returns graph's entry point on the top level *
+  /// Returns the entry node on the highest level, if supplied by the graph.
   fn entry_node(&self) -> Result<Option<usize>>;
   type NodeIterator: NodesIterator;
-  /// Get all nodes on a given level as node 0th ordinals.
-  ///
-  /// The nodes are **NOT** guaranteed to be presented in any particular
-  /// order.
-  ///
-  /// # Arguments
-  ///
-  /// * `level` - Level for which to get all nodes.
-  ///
-  /// # Returns
-  ///
-  /// An iterator over nodes where `next_int()` returns the next node on the
-  /// level.
+  /// Iterates the nodes on `level` in unspecified order. Each item is the
+  /// node's level-zero ordinal, even when traversing a sparse upper level.
   fn get_nodes_on_level(&mut self, level: usize) -> Result<Self::NodeIterator>;
-  /// Executes an action with the [`NeighborArray`] connected to the given
-  /// node.
-  ///
-  /// # Arguments
-  ///
-  /// * `level` - The level of the graph.
-  /// * `node` - The node whose neighbors are returned, represented as an
-  ///   ordinal on level 0.
+  /// Runs an action on the neighbors of a node at the requested level and
+  /// returns the action's result. The node ID is its level-zero ordinal.
+  /// Graphs without borrowed neighbor access return an unsupported-operation error.
   fn with_neighbors<T, F>(&self, _level: usize, _node: usize, _action: F) -> Result<T>
   where
     F: FnOnce(&NeighborArray<true>) -> Result<T>,

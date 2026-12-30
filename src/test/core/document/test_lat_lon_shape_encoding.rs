@@ -25,7 +25,7 @@ use crate::test_framework::core::geo::geo_test_util::GeoTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::Rng;
 use rand::prelude::StdRng;
-/// Test case for LatLonShape encoding
+/// Runs the shared triangle encoding tests with longitude as x and latitude as y.
 pub struct TestLatLonShapeEncoding;
 
 impl BaseShapeEncodingTestCase for TestLatLonShapeEncoding {

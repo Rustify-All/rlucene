@@ -14,8 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Compares MemoryIndex with a RAM-resident directory. Queries over the same
-//! randomly generated document should return the same results.
+//! Compares a single document in MemoryIndex and a directory-backed index.
+//! The randomized query test uses a byte-buffer directory and checks hit
+//! counts. Separate tests compare reader data such as norms and term vectors.
 
 use crate::core::index::multi_doc_values::MultiDocValues;
 use crate::core::index::two_phase_commit::TwoPhaseCommit;
@@ -120,7 +121,8 @@ fn set_up() -> HashSet<&'static str> {
   queries
 }
 
-/// Reads a set of queries from a resource file.
+/// Collects distinct queries from an embedded resource. Trim each line
+/// and ignore blank lines and lines starting with `#` or `//`.
 fn read_queries(resource: &str) -> HashSet<&str> {
   resource
     .lines()
@@ -275,7 +277,9 @@ fn duell_readers(
   Ok(())
 }
 
-/// Runs each query against both indexes and compares the results.
+/// Parses each query separately for the two searches, using `foo` as
+/// the default field. Request one hit and compare total hit counts. The
+/// assertion does not compare scores.
 fn assert_all_queries(
   memory: &MemoryIndex,
   dir: Arc<DirEnum>,
@@ -515,7 +519,7 @@ fn test_passes_if_wrapped() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut rng);
   let mut stream = analyzer.token_stream_from_text("field", "hello there".into())?;
   mi.add_field_stream("field", &mut *stream)?;
-  // Wrapping the same query in SpanOrQuery worked.
+  // The extra SpanOrQuery wrapper must preserve the zero score for a missing term.
   assert!(mi.search(wrapped)?.abs() <= 0.00001);
   TestUtil::check_reader(mi.create_searcher()?.get_index_reader())
 }

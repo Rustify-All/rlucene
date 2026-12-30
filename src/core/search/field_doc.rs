@@ -30,8 +30,9 @@ pub type FieldsValue = FieldComparatorValue;
 pub struct FieldDoc {
   pub base: ScoreDoc,
   /// Sort values in the order specified by [`Sort`](crate::core::search::sort::Sort).
-  /// Each comes from the corresponding comparator's `value` method.
-  /// See [`IndexSearcher::search_with_sort`](crate::core::search::index_searcher::IndexSearcher::search_with_sort).
+  /// [`IndexSearcher::search_with_sort`](crate::core::search::index_searcher::IndexSearcher::search_with_sort)
+  /// uses the corresponding comparator’s slot value for each field, with
+  /// `FieldComparatorValue::Missing` for an absent value.
   pub fields: Vec<FieldsValue>,
 }
 

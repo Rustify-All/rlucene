@@ -24,7 +24,8 @@ use crate::core::util::{
 };
 use std::sync::Arc;
 
-/// Scalar type fixed by a buffered vector field's encoding.
+/// Scalar selected by the field encoding. Copy the requested number of components into
+/// an owned row using the matching byte or float view of the input.
 pub trait VectorElement: Clone + Send + Sync + 'static {
   fn copy_value<V: VectorInput + ?Sized>(value: &V, dimension: usize) -> Result<Box<[Self]>>;
 }
@@ -54,7 +55,8 @@ impl<'a> VectorSlices<'a> {
   }
 }
 
-/// Whole-field snapshots retain the existing copy-on-write ownership contract.
+/// Shares a whole field’s rows through an `Arc`. A snapshot can keep the old rows alive
+/// when a writer uses copy-on-write to modify its own buffer.
 #[derive(Clone)]
 pub enum VectorBuffers {
   Byte(Arc<Vec<Box<[u8]>>>),

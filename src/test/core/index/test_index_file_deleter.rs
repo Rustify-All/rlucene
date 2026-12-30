@@ -294,7 +294,7 @@ where
 }
 #[test]
 fn test_virus_scanner_doesnt_corrupt_index() -> Result<()> {
-  // TODO addVirusChecker is not implemented.
+  // The upstream regression needs a mock virus scanner that interferes with file deletion.
   test_not_required_in_rust_lucene!();
 }
 

@@ -23,13 +23,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
-/// Encapsulates sort criteria for returned hits.
-///
-/// A [`Sort`] can be created with no fields, yielding a value
-/// that instructs searches to return hits sorted by relevance; or it can be
-/// created with one or more [`SortField`]s.
-///
-/// See also: [`SortField`].
+/// Orders hits by a sequence of sort criteria. [`Sort::new`] supplies a single
+/// score criterion. Use [`Sort::with_fields`] to specify one or more fields.
 #[derive(Clone)]
 pub struct Sort {
   // Sort criteria in priority order.
@@ -42,9 +37,7 @@ impl Sort {
     let sort_field = SortFieldEnum::Sorter(SortField::get_field_doc()?);
     Self::with_fields(vec![sort_field])
   }
-  /// Represents sorting by computed relevance. Using this sort criteria returns the same results as
-  /// calling [`IndexSearcher::search`](crate::core::search::index_searcher::IndexSearcher::search) without explicit sort criteria,
-  /// only with slightly more overhead.
+  /// Returns the same score sort as [`Self::new`].
   pub fn get_relevance() -> Result<Self> {
     Self::new()
   }
@@ -60,10 +53,9 @@ impl Sort {
 }
 
 impl Sort {
-  /// Sorts by computed relevance.
-  ///
-  /// This is the same sort criteria as calling [`IndexSearcher::search`](crate::core::search::index_searcher::IndexSearcher::search)
-  /// without a sort criteria, only with slightly more overhead.
+  /// Sorts by decreasing score with document ID as the tie-breaker. This is the
+  /// usual relevance order of [`IndexSearcher::search`](crate::core::search::index_searcher::IndexSearcher::search).
+  /// An explicit field sort can add comparator overhead.
   pub fn new() -> Result<Self> {
     let sort_field = SortFieldEnum::Sorter(SortField::get_field_score()?);
     Self::with_fields(vec![sort_field])
@@ -105,8 +97,9 @@ impl Sort {
     std::mem::take(&mut self.fields)
   }
 
-  /// Rewrites the sort fields in this sort, returning a new sort if any field
-  /// changes during rewriting.
+  /// Rewrites each criterion in order. Returns `Ok(None)` if none supplies a
+  /// replacement. On the first replacement, copy the preceding criteria and
+  /// build a new sort with the remaining original or rewritten fields.
   pub fn rewrite<IRC, SIM>(&self, searcher: &IndexSearcher<IRC, SIM>) -> Result<Option<Self>>
   where
     SIM: Similarity,

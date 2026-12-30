@@ -368,6 +368,7 @@ impl Builder {
       .saturating_add(new_sub_size);
     Ok(())
   }
+  /// Returns the number of values appended to this builder so far.
   pub fn size(&self) -> i64 {
     self.size
   }

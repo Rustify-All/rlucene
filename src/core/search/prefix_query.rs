@@ -33,10 +33,8 @@ use crate::core::util::automation::automaton::Automaton;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
-/// A Query that matches documents containing terms with a specified prefix. A PrefixQuery is built
-/// by QueryParser for input like `app*`.
-///
-/// This query uses the [`ConstantScoreBlendedRewrite`] rewrite method.
+/// Matches terms beginning with the given byte prefix. The classic parser can
+/// produce this query for `app*`. [`Self::new`] uses [`ConstantScoreBlendedRewrite`].
 #[derive(Clone)]
 pub struct PrefixQuery {
   base: AutomatonQuery,
@@ -46,9 +44,7 @@ impl PrefixQuery {
     self.base.get_rewrite_method()
   }
 
-  /// Constructs a query for terms starting with `prefix`.
-  ///
-  /// Uses `CONSTANT_SCORE_BLENDED_REWRITE` as the default rewrite method.
+  /// Constructs a prefix query with the default [`ConstantScoreBlendedRewrite`].
   pub fn new<TermInput>(prefix: TermInput) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -181,7 +177,8 @@ impl Hash for PrefixQuery {
     self.base.hash(state);
   }
 }
-/// Build an automaton accepting all terms with the specified prefix.
+/// Builds a deterministic byte automaton. After the prefix bytes, the accepting
+/// state loops on every byte, so the prefix itself and any extension match.
 pub fn to_automaton(prefix: &BytesRef<Vec<u8>>) -> Result<Automaton> {
   let num_states_and_transitions = prefix.length + 1;
   let mut automaton =

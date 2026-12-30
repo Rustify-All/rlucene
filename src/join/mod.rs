@@ -14,7 +14,34 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Block joins between parent and child documents and joins based on shared field values.
+//! Joins between documents indexed in blocks or linked by shared field values.
+//!
+//! # Block joins
+//!
+//! Add each family as one block with `IndexWriter::add_documents`, children first and
+//! the parent last. A [`BitSetProducer`] identifies the parents in each leaf. Each
+//! parent ends the block that starts immediately after the preceding parent, or at
+//! the first document in the leaf.
+//!
+//! Use [`ToParentBlockJoinQuery`] to turn a query matching only children into a clause
+//! on their parents. To retrieve the best matching children for each parent hit,
+//! run [`ParentChildrenBlockJoinQuery`] with the same child query, parent filter and
+//! the hit's top-level document ID. For example, after searching for the top ten
+//! parents, request the top three children separately for each hit.
+//! [`ToChildBlockJoinQuery`] goes in the opposite direction, starting from a query
+//! that matches only parents.
+//!
+//! # Joins on field values
+//!
+//! [`JoinUtil::create_join_query`] runs `from_query` on the source searcher and
+//! collects the values of `from_field`. Run the returned query on the same searcher
+//! or a different one to find documents with any of those terms in `to_field`.
+//! Set `multiple_values_per_document` for a multi-valued source. Choose
+//! [`ScoreMode::Max`] to carry the highest source score for each term, or
+//! [`ScoreMode::None`] to avoid collecting scores.
+//!
+//! [`JoinUtil`] also supports numeric points and joins by global ordinal. The latter
+//! tie the collected ordinals to the original reader context.
 
 pub(crate) mod base_global_ordinal_scorer;
 pub mod bit_set_producer;

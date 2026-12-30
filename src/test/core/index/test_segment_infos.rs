@@ -45,7 +45,7 @@ use crate::test_framework::core::util::test_util::TestUtil;
 struct TestSegmentInfos;
 #[test]
 fn test_illegal_created_version() -> Result<()> {
-  // Test for an indexCreatedVersionMajor less than 6
+  // Reject an index created before major version 6.
   let result = SegmentInfos::<DummyDirectory>::new(5);
   assert!(result.is_err());
   if let Err(err) = result {
@@ -56,7 +56,7 @@ fn test_illegal_created_version() -> Result<()> {
     );
   }
 
-  // Test for an indexCreatedVersionMajor greater than LATEST.major
+  // Reject a creation version newer than the latest supported major version.
   let future_version = LATEST.major + 1;
   let result = SegmentInfos::<DummyDirectory>::new(future_version);
   assert!(result.is_err());

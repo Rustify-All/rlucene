@@ -190,6 +190,9 @@ fn clear_lock_held(path: &Path) -> Result<()> {
   Ok(())
 }
 
+/// An exclusive lock on an open file. Keep the canonical path and the metadata
+/// captured before opening the handle for validation. Close releases the OS lock
+/// and clears the process registration without deleting the lock file.
 pub struct NativeFSLock {
   file: RwLock<Option<File>>,
   pub(crate) path: PathBuf,
@@ -279,16 +282,15 @@ impl CloseableRef for NativeFSLock {
 }
 
 impl Lock for NativeFSLock {
-  /// Ensures the validity of the current lock.
+  /// Checks that the lock is still registered in this process, the handle is
+  /// present, its file is empty and the path’s timestamp still agrees with the
+  /// snapshot taken during acquisition. This checks local validity state without
+  /// attempting to reacquire the OS lock.
   ///
   /// # Errors
-  /// - Returns [`LuceneError::already_closed`] if:
-  ///   - The lock has already been released.
-  ///   - The lock file is no longer in the global lock map.
-  ///   - The file lock is no longer valid.
-  ///   - The lock file size is not 0.
-  ///   - The backing file creation time has changed.
-  /// - Returns an I/O error if the file descriptor or path metadata cannot be read.
+  /// Returns [`LuceneError::already_closed`] for a released, unregistered or
+  /// invalidated lock, a nonempty file or a changed timestamp. Metadata lookup
+  /// failures, including a missing path, propagate as I/O errors.
   fn ensure_valid(&self) -> Result<()> {
     if self.closed.load(Ordering::SeqCst) {
       return Err(LuceneError::already_closed(format!(
@@ -308,7 +310,7 @@ impl Lock for NativeFSLock {
     }
     drop(lock_held);
 
-    // The native lock may already have been invalidated.
+    // Check the local invalidation flag before borrowing the file handle.
     if !self.lock_valid.load(Ordering::SeqCst) {
       return Err(LuceneError::already_closed(format!(
         "File lock invalidated by an external force: {:?}",
@@ -334,8 +336,9 @@ impl Lock for NativeFSLock {
       )));
     }
 
-    // A missing path or changed creation time can mean someone replaced the
-    // lock file. The lock on the original file would no longer protect the path.
+    // A missing path or changed timestamp can indicate replacement. The OS
+    // lock on the old file would no longer protect the new one. Outside macOS,
+    // use modification time if creation time is unavailable.
     let metadata = fs::metadata(&self.path)
       .map_err(|e| LuceneError::io_with_path(self.path.to_string_lossy(), e))?;
     #[cfg(target_os = "macos")]

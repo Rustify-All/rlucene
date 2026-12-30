@@ -56,7 +56,10 @@ impl LargeNumHitsTopDocsCollector {
     }
   }
 
-  /// Returns the top documents collected so far.
+  /// Retrieves `how_many` hits in best-first order. The count must be
+  /// positive and no greater than the total number of hits seen. When the
+  /// queue is in use, request at most the number of entries still in it.
+  /// Retrieval removes those entries.
   pub fn top_docs_with_how_many(&mut self, how_many: usize) -> Result<TopDocs<ScoreDoc>> {
     if how_many == 0 || how_many > self.total_hits {
       return Err(LuceneError::illegal_argument(
@@ -69,8 +72,11 @@ impl LargeNumHitsTopDocsCollector {
 
     Ok(self.new_top_docs(Some(results)))
   }
-  /// Populates the results with the requested number of [`ScoreDoc`] values.
-  /// A collector returning a different hit type would customize this step.
+  /// Sorts the vector by descending score, breaking ties by increasing
+  /// document ID, and copies its leading hits. Once the vector has been
+  /// converted to a queue, pop the least competitive hits and fill the
+  /// result backwards. A partial request on this path consumes the
+  /// lowest-ranked entries still in the queue.
   fn populate_results(&mut self, how_many: usize) -> Result<Vec<ScoreDoc>> {
     if let Some(pq) = &mut self.pq {
       debug_assert!(self.total_hits > self.requested_hit_count);
@@ -92,9 +98,9 @@ impl LargeNumHitsTopDocsCollector {
     Ok(hits[..how_many].to_vec())
   }
 
-  /// Wraps the given hits in [`TopDocs`]. A caller can pass `None` to represent no results,
-  /// for example when no hits were collected or the requested count was invalid.
-  /// [`Self::top_docs_with_how_many`] rejects an invalid count before calling this helper.
+  /// Wraps the supplied hits in [`TopDocs`] with the exact total hit count.
+  /// For `None`, returns an empty result with zero hits. The public paging
+  /// method passes `Some` after validating the requested count.
   fn new_top_docs(&self, results: Option<Vec<ScoreDoc>>) -> TopDocs<ScoreDoc> {
     match results {
       None => EMPTY_TOP_DOCS.clone(),
@@ -102,7 +108,8 @@ impl LargeNumHitsTopDocsCollector {
     }
   }
 
-  /// Returns the top documents collected so far.
+  /// Requests as many hits as were collected, capped at the configured
+  /// limit. Returns an error if this count is zero.
   pub fn top_docs(&mut self) -> Result<TopDocs<ScoreDoc>> {
     self.top_docs_with_how_many(std::cmp::min(self.total_hits, self.requested_hit_count))
   }

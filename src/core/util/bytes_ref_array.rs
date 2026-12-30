@@ -30,8 +30,8 @@ use crate::core::util::{
   StableStringSorter, StableStringSorterBase, StringSorter, StringSorterBase, TryIntoInt,
 };
 
-/// A simple append-only random-access array that stores full copies of the
-/// appended bytes in a [`ByteBlockPool`].
+/// An append-only array with random access by insertion index. Each value is
+/// copied into a [`ByteBlockPool`] or, in compact mode, a contiguous byte buffer.
 ///
 /// # Note
 /// This struct is **not thread-safe!**
@@ -78,8 +78,8 @@ impl BytesRefArray {
   }
   /// Returns the nth element of this [`BytesRefArray`].
   ///
-  /// The returned bytes borrow the pool when the value is contained in one
-  /// block. Values spanning blocks own a copy.
+  /// Values in compact storage or in a single block are returned as slices.
+  /// Values spanning blocks own a copy.
   ///
   /// # Parameters
   /// - `index`: The index of the element to retrieve.
@@ -194,9 +194,7 @@ impl BytesRefArray {
   /// array. This is a non-destructive operation.
   ///
   /// # Parameters
-  /// - `comp`: The comparator to compare [`BytesRef`]s. A radix sort
-  ///   optimization is available if the comparator implements
-  ///   [`BytesRefComparator`].
+  /// - `comp`: The comparator used to order the indices by their byte sequences.
   /// - `stable`: Indicates if the sort needs to be stable.
   ///
   /// # Returns
@@ -231,6 +229,7 @@ impl BytesRefArray {
     }
     Ok(SortState::new(indices))
   }
+  /// Iterates over the stored values in insertion order.
   pub fn iterator(&'_ self) -> IndexedBytesRefIteratorImpl<'_> {
     IndexedBytesRefIteratorImpl::new(None, self)
   }
@@ -255,17 +254,6 @@ impl BytesRefArray {
     IndexedBytesRefIteratorImpl::new(Some(sort_state), self)
   }
 }
-/// Appends a copy of the given [`BytesRef`] to this [`BytesRefArray`].
-///
-/// # Parameters
-/// - `bytes`: The [`BytesRef`] to append.
-///
-/// # Returns
-/// The index of the appended bytes.
-///
-/// [`BytesRef`]
-///
-/// [`BytesRefArray`]
 impl<'a> SortableBytesRefArray<'a> for BytesRefArray {
   /// Appends a copy of `bytes` and returns its index in the array.
   fn append<AV: ByteSource>(&mut self, bytes: &BytesRef<AV>) -> Result<usize> {
@@ -337,19 +325,11 @@ impl<'a> SortableBytesRefArray<'a> for BytesRefArray {
     self.last_element
   }
 
-  /// Returns an [`IndexedBytesRefIterator`] with point-in-time semantics. The
-  /// iterator provides access to all [`BytesRef`] values appended so
-  /// far.
-  ///
-  /// # Parameters
-  /// - `comp`: An optional [`Comparator`](crate::core::util::comparator::Comparator) to specify the order of iteration.
-  ///   the iterator will iterate the byte values in the order specified by
-  ///   the comparator.
-  ///
-  /// # Note
-  /// - This is a non-destructive operation.
+  /// Iterator that borrows the array and owns the sorted indices.
   type Iter = IndexedBytesRefIteratorImpl<'a>;
 
+  /// Sorts the indices using `comp` and leaves the stored bytes in place.
+  /// Equal values need not retain their insertion order.
   fn iterator<C>(&'a self, comp: C) -> Result<Self::Iter>
   where
     C: BytesRefComparator<Cow<'a, Vec<u8>>>,

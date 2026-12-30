@@ -762,7 +762,7 @@ fn test_min_max_score() -> Result<()> {
   dir.close()
 }
 
-// FunctionQuery would be helpful, but join module doesn't depend on queries module.
+// Match documents that have the field and use its numeric doc value as the score.
 pub(crate) fn numeric_doc_values_score_query(field: &str) -> Query {
   NumericDocValuesScoreQuery {
     field_query: FieldExistsQuery::new(field),
@@ -849,7 +849,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
     _doc: i32,
     _searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Explanation> {
-    // The fixture returns null in Java. Weight requires a non-null Explanation.
+    // This fixture has no explanation. Report the unsupported operation through Result.
     Err(LuceneError::unsupported_operation(
       "No explanation for this test query",
     ))
@@ -1181,7 +1181,8 @@ fn test_rewrite() -> Result<()> {
       i32::MAX,
     )?;
     let rewritten = searcher.rewrite(join_query.clone())?;
-    // should simplify to GlobalOrdinalsQuery since min is set to 1
+    // With scoring disabled, a minimum of one and no upper limit require
+    // only the set of matching ordinals.
     assert!(matches!(rewritten, Query::GlobalOrdinals(_)));
     searcher.search(join_query, 1)?; // no exception due to missing rewrites
   }
@@ -1190,8 +1191,8 @@ fn test_rewrite() -> Result<()> {
   dir.close()
 }
 
-// TermsWithScoreCollector.MV.Avg forgets to grow beyond
-// TermsWithScoreCollector.INITIAL_ARRAY_SIZE
+// A single document with 300 join values forces the multi-valued average
+// collector to grow its score sums and occurrence counts together.
 #[test]
 fn test_overflow_terms_with_score_collector() -> Result<()> {
   test_300spartans(&mut random(), true, JoinScoreMode::Avg)
@@ -1273,8 +1274,8 @@ fn test_300spartans<R: Rng + ?Sized>(
   dir.close()
 }
 
-/// LUCENE-5487: verify a join query inside a SHOULD BQ will still use the join query's optimized
-/// BulkScorers
+/// LUCENE-5487 checks the optimized bulk scoring path for a join used as a
+/// `Should` clause in a Boolean query.
 #[test]
 fn test_inside_boolean_query() -> Result<()> {
   let mut random = random();
@@ -1392,9 +1393,8 @@ fn test_inside_boolean_query() -> Result<()> {
       Self: 'a;
 
     fn collect<SC: Scorable + ?Sized>(&mut self, doc_id: i32, _scorer: &mut SC) -> Result<()> {
-      // Hairy / evil (depends on how BooleanScorer
-      // stores temporarily collected docIDs by
-      // appending to head of linked list):
+      // Use collection order as an indirect check. Once document 5 has been
+      // collected, seeing document 1 would violate the expected order.
       if doc_id == 5 {
         self.saw_five = true;
       } else if doc_id == 1 {
@@ -2166,7 +2166,7 @@ fn test_single_value_random_join() -> Result<()> {
   )
 }
 
-// This test really takes more time, that is why the number of iterations are smaller.
+// Multi-valued joins are more expensive, so use fewer indexing and search iterations.
 #[test]
 fn test_multi_value_random_join() -> Result<()> {
   let mut random = random();
@@ -2439,11 +2439,9 @@ fn create_context<R: Rng + ?Sized>(
   let mut random_from = Vec::with_capacity(num_random_values);
   for _ in 0..num_random_values {
     let unique_random_value = loop {
-      // the trick is to generate values which will be ordered similarly for string, ints&longs,
-      // positive nums makes it easier
-      //
-      // Additionally in order to avoid precision loss when joining via a float field we can't
-      // generate values higher than 0xFFFFFF, so we can't use Integer#MAX_VALUE as upper bound here:
+      // Zero-padded hexadecimal strings sort in the same order as the nonnegative
+      // integers they encode. Keep the values below 0xFFFFFF so converting them
+      // to f32 for a floating-point join preserves every integer exactly.
       let next_int: u32 = random.random_range(0..0xFFFFFF);
       let value = format!("{next_int:08x}");
       debug_assert_eq!(next_int, u32::from_str_radix(&value, 16)?);

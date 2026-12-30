@@ -65,8 +65,9 @@
 //! * `Lucene90StoredFieldsFormat` maps each document number to field names and
 //!   values returned for a search hit, such as a title, URL or database key.
 //! * [`Lucene101PostingsFormat`](lucene101_postings_format::Lucene101PostingsFormat)
-//!   maintains the term dictionary across indexed fields. Each entry includes
-//!   a document frequency and pointers to frequency and proximity data.
+//!   uses the block tree term dictionary. Each term has a document frequency
+//!   and postings metadata. A single matching document can be identified
+//!   directly in the dictionary, without a document block.
 //!   The frequency data lists document numbers containing the term and, unless
 //!   only documents are indexed, the frequency in each document. Proximity
 //!   data records positions and is absent when all fields omit positions.
@@ -106,7 +107,8 @@
 //! | `.fnm` | Field information |
 //! | `.fdx`, `.fdt`, `.fdm` | Pointers to stored fields, field data and metadata |
 //! | `.tim`, `.tip`, `.tmd` | Term dictionary, its index and metadata |
-//! | `.doc` | Document IDs and frequencies for each term |
+//! | `.psm` | Impact limits and lengths of the postings files |
+//! | `.doc` | Document gaps, optional frequencies and inline skip data |
 //! | `.pos` | Term positions |
 //! | `.pay` | Per-position character offsets and user payloads |
 //! | `.nvd`, `.nvm` | Norm data and metadata for field lengths and scoring factors |
@@ -120,11 +122,10 @@
 //!
 //! ## Write lock
 //!
-//! A writer holds the write lock while adding or removing documents so that
-//! only one writer can modify an index at a time. By default the lock file is
-//! `write.lock` in the index directory. Lucene's convention for a separate
-//! lock directory uses `XXXX-write.lock`, with a unique prefix derived from
-//! the full index path. With native locks, the file can outlive the lock.
+//! `IndexWriter` obtains `write.lock` from the directory when it opens and
+//! holds it across document changes and commits. The directory's locking
+//! implementation determines how writers exclude one another. With native
+//! locks, the file can outlive the lock.
 //!
 //! # Format history
 //!

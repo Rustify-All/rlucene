@@ -17,6 +17,7 @@
 use crate::core::util::packed::{Format, is_supported};
 
 pub trait FormatBehavior {
+  /// Returns the identifier used to record this format in the packed data header.
   fn get_id(&self) -> u32;
   /// Returns the number of bytes needed to store `value_count` values of
   /// `bits_per_value` bits each.
@@ -56,6 +57,7 @@ pub trait FormatBehavior {
     0.0
   }
 
+  /// Returns the overhead in bits per value divided by `bits_per_value`.
   fn overhead_ratio(&self, bits_per_value: i32) -> f32 {
     debug_assert!(
       self.is_supported(bits_per_value),

@@ -30,7 +30,9 @@ use std::borrow::Borrow;
 pub struct QueryTermExtractor;
 
 impl QueryTermExtractor {
-  /// Extracts the term texts of a query and their weights.
+  /// Extracts weighted terms from all fields, excluding prohibited clauses.
+  /// Each occurrence visited contributes an entry, even if its text and
+  /// weight duplicate an earlier entry.
   pub fn get_terms<Q: QueryBase>(query: &Q) -> Result<Vec<WeightedTerm>> {
     Self::get_terms_with_prohibited(query, false)
   }

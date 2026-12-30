@@ -37,13 +37,15 @@ use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Internal rewrite strategy that keeps only the top terms in a priority
-/// queue. It is public so span queries can also use it.
+/// Keeps the most competitive terms in a bounded priority queue for multi-term
+/// rewrites, including span queries. Higher boosts win, with smaller term bytes
+/// breaking ties. Emit the retained terms in byte order.
 pub trait TopTermsRewrite: TermCollectingRewrite {
-  /// return the maximum priority queue size
+  /// Returns the requested number of terms to retain.
   fn get_size(&self) -> usize;
-  /// Return the maximum size of the priority queue (for boolean rewrites this is
-  /// [`get_max_clause_count`](crate::core::search::index_searcher::get_max_clause_count)).
+  /// Returns the rewrite-specific limit, such as
+  /// [`get_max_clause_count`](crate::core::search::index_searcher::get_max_clause_count)
+  /// for Boolean rewrites. The smaller of this and [`Self::get_size`] limits the queue.
   fn get_max_size(&self) -> usize;
   fn default_rewrite<IRC, Q, SIM>(
     &self,

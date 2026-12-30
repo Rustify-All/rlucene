@@ -27,7 +27,7 @@ use rand::{Rng, RngExt};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-/// Basic tests of PerFieldPostingsFormat.
+/// Runs the shared postings tests with a randomized per-field codec.
 #[allow(dead_code)] // for quick search
 struct TestPerFieldPostingsFormat {
   codec: RandomCodec,

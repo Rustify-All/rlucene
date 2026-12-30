@@ -23,7 +23,8 @@ use crate::core::util::error::lucene_error::Result;
 pub trait BytesTermAttribute: TermToBytesRefAttribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
-  /// Sets the term’s [`BytesRef`].
+  /// Sets the raw term bytes, transferring ownership to the attribute.
+  /// Pass `None` to clear the term.
   fn set_bytes_ref(&mut self, bytes: Option<BytesRef<Vec<u8>>>) -> Result<()>;
 }
 

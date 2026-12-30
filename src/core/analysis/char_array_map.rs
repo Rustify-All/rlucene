@@ -65,7 +65,8 @@ impl<T> CharArrayMap<T> {
     self.put_all_with(v, |k| k.as_ref().chars().collect());
   }
 
-  /// Copies mappings using the string representation of each key.
+  /// Consumes the entries and stores each value under its key's
+  /// `Display` representation, using this map's case sensitivity.
   pub fn put_all_any<I, V>(&mut self, v: I)
   where
     I: IntoIterator<Item = (V, T)>,
@@ -136,6 +137,9 @@ impl<T> CharArrayMap<T> {
   }
 
   fn with_str_key<R>(&self, key: &str, lookup: impl FnOnce(&[char]) -> R) -> R {
+    // Look up short keys in the stack buffer. If the string has more
+    // than 32 characters, keep this normalized prefix and convert only
+    // the remaining characters into the growable buffer.
     let mut scratch = ['\0'; 32];
     let mut chars = key.chars();
     let normalize = |c| if self.ignore { lowercase(&c) } else { c };
@@ -235,7 +239,8 @@ fn norm_owned(ignore: bool, mut key: Vec<char>) -> Vec<char> {
       }
     }
     if changed {
-      // Changed keys previously used a freshly collected, compact buffer.
+      // Trim spare capacity after folding, as when collecting the changed
+      // characters into a fresh key buffer.
       key.shrink_to_fit();
     }
   }

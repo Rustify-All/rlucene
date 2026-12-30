@@ -38,6 +38,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::LazyLock;
 
+/// Indexes a one-dimensional point and sorted numeric doc values without a stored field.
 pub static FIELD_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
@@ -52,7 +53,7 @@ pub static FIELD_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   ft
 });
 
-/// Indexed as SortedNumeric DocValue, and stored.
+/// Indexes a one-dimensional point and sorted numeric doc values, and stores the original value.
 pub static FIELD_TYPE_STORED: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = expect_invariant!(
     FieldType::from_ref(&*FIELD_TYPE),
@@ -123,18 +124,13 @@ impl IntField {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a range query for integer values.
+  /// Matches the inclusive interval `lower_value..=upper_value`. The query
+  /// can use the index sort when applicable and otherwise falls back to
+  /// the point index or sorted numeric doc values.
   ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value = i32::MIN` or `upper_value = i32::MAX`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass `lower_value + 1` or `upper_value - 1`.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
+  /// Use `i32::MIN` or `i32::MAX` for an unbounded end. For an exclusive
+  /// bound use `checked_add(1)` on the lower end or `checked_sub(1)` on the
+  /// upper end. Overflow means the interval is empty.
   pub fn new_range_query<T>(
     field: T,
     lower_value: i32,

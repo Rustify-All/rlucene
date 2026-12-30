@@ -33,7 +33,9 @@ use crate::test::core::document::base_xy_shape_test_case::{
 use rand::Rng;
 use std::sync::Arc;
 
-/// Hooks for shared tests of `XYShape` doc values.
+/// Supplies shapes and validators for `XYShape` doc values. The shared
+/// box tests cover `Intersects`, `Within` and `Disjoint`. Each fixture decides
+/// whether to run the other four query checks.
 pub trait BaseXYShapeDocValueTestCaseHook: BaseXYShapeTestCaseHook {
   fn verify_random_line_queries<IR: IndexReader>(
     &self,
@@ -112,7 +114,8 @@ impl<H: BaseXYShapeDocValueTestCaseHook> BaseSpatialTestCase
     )
   }
 
-  /// Factory method to create a new line query.
+  /// Passes the lines to the shape doc values geometry builder, which
+  /// currently returns an `IllegalState` error for this unsupported operation.
   fn new_line_query(
     &self,
     field: &str,
@@ -122,7 +125,8 @@ impl<H: BaseXYShapeDocValueTestCaseHook> BaseSpatialTestCase
     ShapeDocValuesField::new_geometry_query(field, query_relation, [lines])
   }
 
-  /// Factory method to create a new polygon query.
+  /// Passes the polygons to the shape doc values geometry builder, which
+  /// currently returns an `IllegalState` error for this unsupported operation.
   fn new_polygon_query(
     &self,
     field: &str,
@@ -147,7 +151,7 @@ impl<H: BaseXYShapeDocValueTestCaseHook> BaseSpatialTestCase
     _query_relation: QueryRelation,
     _circle: Self::Circle,
   ) -> Result<Query> {
-    // The geographic distance query expects a Circle, but this fixture supplies XYCircle.
+    // This fixture has no distance query for circles over Cartesian shape doc values.
     Err(LuceneError::unsupported_operation(
       "distance queries are unsupported for XY shape doc values",
     ))

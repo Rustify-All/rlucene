@@ -35,12 +35,15 @@ use crate::core::search::weight::Weight;
 use crate::core::util::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use std::hash::{Hash, Hasher};
-/// A query that uses either an index structure (points or terms) or doc values in order to run a
-/// query, depending which one is more efficient. This is typically useful for range queries, whose
-/// [`Weight::scorer`] is costly to create since it usually needs to sort large lists of doc ids.
-/// For instance, for a field that both indexed [`LongPoint`](crate::core::document::long_point::LongPoint)s and
-/// [`SortedNumericDocValuesField`](crate::core::document::sorted_numeric_doc_values_field::SortedNumericDocValuesField)s with the same values, an efficient range query could be
-/// created by doing:
+/// Chooses between two queries with identical matches and scores. An index
+/// structure such as points or terms can provide a good lead iterator, but
+/// building the scorer for a range may require sorting many document IDs.
+/// Doc values can check candidates from a selective lead at lower setup cost.
+///
+/// For example, index the same values with
+/// [`LongPoint`](crate::core::document::long_point::LongPoint) and
+/// [`SortedNumericDocValuesField`](crate::core::document::sorted_numeric_doc_values_field::SortedNumericDocValuesField),
+/// then combine the two range queries.
 ///
 /// ```text
 /// let point_query = LongPoint::new_range_query(field, min_value, max_value)?;
@@ -48,19 +51,17 @@ use std::hash::{Hash, Hasher};
 /// let query = IndexOrDocValuesQuery::new(point_query, dv_query);
 /// ```
 ///
-/// The above query will be efficient as it will use points in the case that they perform better,
-/// ie. when we need a good lead iterator that will be almost entirely consumed; and doc values
-/// otherwise, ie. in the case that another part of the query is already leading iteration but we
-/// still need the ability to verify that some documents match.
+/// The scorer supplier chooses doc values only when the estimated lead cost is
+/// below the index iterator’s cost shifted right by three. Bulk scoring uses
+/// the index, while single-document match checks and explanations use doc values.
 ///
-/// Some field types that work well with [`IndexOrDocValuesQuery`] are
-/// [`IntField`](crate::core::document::int_field::IntField), [`LongField`](crate::core::document::long_field::LongField),
-/// [`FloatField`](crate::core::document::float_field::FloatField), [`DoubleField`](crate::core::document::double_field::DoubleField), and
-/// [`KeywordField`](crate::core::document::keyword_field::KeywordField). These fields provide both an indexed structure
-/// and doc values.
-///
-/// **NOTE** This query currently only works well with point range/exact queries and their
-/// equivalent doc values queries.
+/// This works especially well for point ranges and exact matches.
+/// [`IntField`](crate::core::document::int_field::IntField),
+/// [`LongField`](crate::core::document::long_field::LongField),
+/// [`FloatField`](crate::core::document::float_field::FloatField),
+/// [`DoubleField`](crate::core::document::double_field::DoubleField) and
+/// [`KeywordField`](crate::core::document::keyword_field::KeywordField) all
+/// supply both an index structure and doc values.
 #[derive(Clone, Debug)]
 pub struct IndexOrDocValuesQuery {
   index_query: Box<Query>,
@@ -352,10 +353,9 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // At equal costs, doc values tend to be worse than points since they
-    // still need to perform one comparison per document while points can
-    // do much better than that given how values are organized. So we give
-    // an arbitrary 8x penalty to doc values.
+    // Doc values still require checking each candidate, while points can
+    // accept entire cells. Bias the choice toward the index by a factor
+    // of eight, including equality at the rounded-down threshold.
     let threshold = self.cost(context, searcher)? >> 3;
     if threshold <= lead_cost {
       self.index_scorer_supplier.get(lead_cost, context, searcher)
@@ -372,8 +372,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // Bulk scorers need to consume the entire set of docs, so using an
-    // index structure should perform better
+    // Bulk scoring does not supply a selective lead cost. Use the index scorer.
     self.index_scorer_supplier.bulk_scorer(context, searcher)
   }
 

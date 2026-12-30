@@ -1999,6 +1999,9 @@ where
   }
 }
 
+/// Uses the configured maximum score when the requested range spans at least `max_range`
+/// beyond the later of the current document and the last shallow target. Shorter ranges
+/// delegate to the wrapped scorer.
 #[derive(Clone, Debug)]
 pub struct MaxScoreWrapperQuery {
   query: Box<Query>,

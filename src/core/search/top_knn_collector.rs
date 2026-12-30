@@ -25,19 +25,19 @@ use crate::core::util::TryIntoInt;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::hnsw::neighbor_queue::NeighborQueue;
 
-/// [`TopKnnCollector`] is a specific [`KnnCollector`] implementation.
-/// A min-heap is used to keep track of the currently collected vectors,
-/// allowing for efficient updates as better vectors are collected.
+/// Keeps at most `k` neighbors in a min-heap with the least competitive hit
+/// at the root. [`KnnCollector::top_docs`] drains the heap in reverse result
+/// order and reports the number of visits, marked as a lower bound if the
+/// search terminated early.
 pub struct TopKnnCollector {
   queue: NeighborQueue<false>,
   base: AbstractKnnCollectorBase,
 }
 
 impl TopKnnCollector {
-  /// # Arguments
-  ///
-  /// * `k` - the number of neighbors to collect
-  /// * `visit_limit` - how many vector nodes the results are allowed to visit
+  /// Retains up to `k` neighbors and uses `visit_limit` as the graph traversal
+  /// budget. The minimum competitive similarity is negative infinity until
+  /// the queue is full.
   pub fn new(k: usize, visit_limit: usize) -> Result<Self> {
     let base = AbstractKnnCollectorBase::new(k, visit_limit);
     Ok(Self {

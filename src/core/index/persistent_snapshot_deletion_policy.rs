@@ -34,20 +34,14 @@ use crate::test_framework::core::util::failure_context::{
   ExecutionMethod, ExecutionOwner, ExecutionScope,
 };
 
-/// A [`SnapshotDeletionPolicy`] which adds a persistence layer so that snapshots can be
-/// maintained across the life of an application. The snapshots are persisted in a [`Directory`]
-/// and are committed as soon as [`Self::snapshot`] or [`Self::release`] is called.
+/// Persists the snapshot reference counts of a [`SnapshotDeletionPolicy`] in a
+/// [`Directory`] so snapshots survive application restarts. Snapshot and release
+/// operations save the updated counts before returning success. Use [`Self::release_gen`]
+/// to release a reference from an earlier run by commit generation.
 ///
-/// **NOTE:** Sharing [`PersistentSnapshotDeletionPolicy`]s that write to the same directory across
-/// [`IndexWriter`](crate::core::index::index_writer::IndexWriter)s will corrupt snapshots. You
-/// should make sure every [`IndexWriter`](crate::core::index::index_writer::IndexWriter) has its
-/// own [`PersistentSnapshotDeletionPolicy`] and that they all write to a different [`Directory`].
-/// It is OK to use the same Directory that holds the index.
-///
-/// This struct adds a [`Self::release_gen`] method to release commits from a previous snapshot's
-/// [`IndexCommit::get_generation`](crate::core::index::index_commit::IndexCommit::get_generation).
-///
-/// # Experimental
+/// Give each writer its own snapshot policy and persistence directory. Concurrent
+/// policies writing the same snapshot files can corrupt them. A writer may use its
+/// own index directory for this purpose. This API is experimental.
 pub struct PersistentSnapshotDeletionPolicy<D> {
   /// Wrapped in-memory snapshot deletion policy.
   pub base: SnapshotDeletionPolicy<D>,
@@ -76,15 +70,9 @@ impl<D> PersistentSnapshotDeletionPolicy<D>
 where
   D: Directory,
 {
-  /// [`PersistentSnapshotDeletionPolicy`] wraps another [`IndexDeletionPolicy`] to enable flexible
-  /// snapshotting, passing [`OpenMode::CreateOrAppend`] by default.
-  ///
-  /// # Parameters
-  ///
-  /// * `primary` - the [`IndexDeletionPolicy`] that is used on non-snapshotted commits.
-  ///   Snapshotted commits, by definition, are not deleted until explicitly released via
-  ///   [`Self::release`].
-  /// * `dir` - the [`Directory`] which will be used to persist the snapshots information.
+  /// Wraps `primary` using [`OpenMode::CreateOrAppend`]. Load snapshot counts from
+  /// `dir` when available. The primary policy may delete commits only after all
+  /// snapshot references to them have been released.
   pub fn new<T>(primary: T, dir: Arc<D>) -> Result<Self>
   where
     T: Into<IndexDeletionPolicyEnum<D>>,
@@ -92,18 +80,10 @@ where
     Self::with_open_mode(primary, dir, OpenMode::CreateOrAppend)
   }
 
-  /// [`PersistentSnapshotDeletionPolicy`] wraps another [`IndexDeletionPolicy`] to enable flexible
-  /// snapshotting.
-  ///
-  /// # Parameters
-  ///
-  /// * `primary` - the [`IndexDeletionPolicy`] that is used on non-snapshotted commits.
-  ///   Snapshotted commits, by definition, are not deleted until explicitly released via
-  ///   [`Self::release`].
-  /// * `dir` - the [`Directory`] which will be used to persist the snapshots information.
-  /// * `mode` - specifies whether a new index should be created, deleting all existing snapshots
-  ///   information immediately, or open an existing index, initializing the struct with the
-  ///   snapshots information.
+  /// Wraps `primary` and stores snapshot metadata in `dir`. The open mode applies
+  /// to the snapshot files. [`OpenMode::Create`] clears prior snapshot metadata,
+  /// [`OpenMode::Append`] requires existing metadata and [`OpenMode::CreateOrAppend`]
+  /// allows an empty directory. The primary policy still manages unprotected commits.
   pub fn with_open_mode<T>(primary: T, dir: Arc<D>, mode: OpenMode) -> Result<Self>
   where
     T: Into<IndexDeletionPolicyEnum<D>>,
@@ -132,8 +112,8 @@ where
     Ok(policy)
   }
 
-  /// Snapshots the last commit. Once this method returns, the snapshot information is persisted in
-  /// the directory.
+  /// Retains another reference to the latest commit and persists the new counts.
+  /// On persistence failure, attempt to undo the in-memory reference.
   pub fn snapshot(&self) -> Result<Arc<CommitPoint<D>>> {
     let _guard = self.base.lock();
     let index_commit = self.base.snapshot()?;
@@ -151,8 +131,9 @@ where
     Ok(index_commit)
   }
 
-  /// Deletes a snapshotted commit. Once this method returns, the snapshot information is persisted
-  /// in the directory.
+  /// Releases one snapshot reference and persists the counts. The commit becomes
+  /// eligible for deletion by the primary policy when its last reference is released.
+  /// A persistence failure restores the in-memory reference.
   pub fn release(&self, commit: &Arc<CommitPoint<D>>) -> Result<()> {
     let _guard = self.base.lock();
     self.base.release(commit)?;
@@ -169,12 +150,9 @@ where
     unwrap_caught_result!(result)
   }
 
-  /// Deletes a snapshotted commit by generation. Once this method returns, the snapshot information
-  /// is persisted in the directory.
-  ///
-  /// # See Also
-  ///
-  /// [`IndexCommit::get_generation`](crate::core::index::index_commit::IndexCommit::get_generation)
+  /// Releases one reference by commit generation and persists the updated counts.
+  /// Unlike [`Self::release`], this path does not restore the in-memory reference if
+  /// persistence fails. See [`IndexCommit::get_generation`](crate::core::index::index_commit::IndexCommit::get_generation).
   pub fn release_gen(&self, generation: i64) -> Result<()> {
     let _guard = self.base.lock();
     self.base.release_gen(generation)?;
@@ -229,7 +207,7 @@ where
 
     if next_write_gen > 0 {
       let last_save_file = format!("{SNAPSHOTS_PREFIX}{}", next_write_gen - 1);
-      // The error is acceptable: the snapshot likely did not exist.
+      // The new file has been synced. Removing its predecessor is best effort.
       IOUtils::delete_files_ignoring_exceptions(
         self.dir.as_ref(),
         std::iter::once(&last_save_file),
@@ -261,23 +239,25 @@ where
     }
   }
 
-  /// Returns all IndexCommits held by at least one snapshot.
+  /// Returns the distinct retained commit points currently known to the base policy.
   pub fn get_snapshots(&self) -> Vec<Arc<CommitPoint<D>>> {
     self.base.get_snapshots()
   }
 
-  /// Returns the total number of snapshots currently held.
+  /// Returns the sum of all snapshot reference counts, counting repeated snapshots
+  /// of the same commit separately.
   pub fn get_snapshot_count(&self) -> i32 {
     self.base.get_snapshot_count()
   }
 
-  /// Retrieve an [`IndexCommit`](crate::core::index::index_commit::IndexCommit) from its generation;
-  /// returns `None` if this commit is not currently snapshotted.
+  /// Returns the retained commit point for this generation, if the base policy has
+  /// associated one with the saved reference count.
   pub fn get_index_commit(&self, generation: i64) -> Option<Arc<CommitPoint<D>>> {
     self.base.get_index_commit(generation)
   }
 
-  /// Reads the snapshots information from the given [`Directory`].
+  /// Loads reference counts from snapshot files, considering only generations newer
+  /// than the last one processed. Commit points are associated during initialization.
   fn load_prior_snapshots(&self) -> Result<()> {
     let guard = self.base.lock();
     let mut gen_loaded = -1;
@@ -308,7 +288,8 @@ where
               })();
               match result {
                 Err(error) if error.is_io_error() => {
-                  // Finish reading the candidates before reporting the first I/O error.
+                  // Save the first read error. After a successful close the generation and any
+                  // counts decoded so far are still installed below.
                   if io_error.is_none() {
                     io_error = Some(error);
                   }
@@ -331,14 +312,14 @@ where
     }
 
     if gen_loaded == -1 {
-      // Nothing was loaded...
+      // Consult the saved read error only if no generation was installed.
       if let Some(error) = io_error {
-        // ... not for lack of trying:
+        // Propagate the first saved I/O error.
         return Err(error);
       }
     } else {
       if snapshot_files.len() > 1 {
-        // Remove any broken / old snapshot files:
+        // Of the candidates visited above, keep only the selected generation.
         let current_file_name = format!("{SNAPSHOTS_PREFIX}{gen_loaded}");
         for file in snapshot_files {
           if current_file_name != file {

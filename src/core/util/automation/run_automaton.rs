@@ -81,7 +81,8 @@ impl RunAutomaton {
   /// Constructs a new [`RunAutomaton`] from a deterministic [`Automaton`].
   ///
   /// Parameters:
-  /// - `a`: an automaton
+  /// - `automaton` supplies the states and transitions.
+  /// - `alphabet_size` specifies the size of the input alphabet.
   ///
   /// Errors:
   /// - Returns an error if the automaton is not deterministic.

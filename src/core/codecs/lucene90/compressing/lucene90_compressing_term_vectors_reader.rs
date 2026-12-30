@@ -354,7 +354,7 @@ where
   }
   fn slice(input: &mut I) -> Result<Vec<u8>> {
     let length = input.read_vint()?.try_convert()?;
-    // Only retained metadata uses this helper; fill its final independent owner.
+    // Read the length-prefixed metadata into an independently owned buffer.
     let mut buf = vec![0; length];
     input.read_bytes(&mut buf, 0, length)?;
     Ok(buf)
@@ -502,8 +502,8 @@ where
 
   fn get(&mut self, doc: i32) -> Result<Option<Self::Fields>> {
     self.ensure_open()?;
-    // seek to the right place
-    // Reuse the cached start pointer for documents in the current chunk.
+    // Reuse the start pointer for the current chunk. Otherwise look it
+    // up in the index. Both paths read the chunk header again.
     let start_pointer = if self.is_loaded(doc) {
       self
         .block_state
@@ -513,9 +513,8 @@ where
       self.index_reader.get_start_pointer(doc)?
     };
     self.vectors_stream.seek(start_pointer)?;
-    // decode
-    // - docBase: first doc ID of the chunk
-    // - chunkDocs: number of docs of the chunk
+    // Read the first document ID, then discard the forced-flush flag
+    // in the low bit to recover the number of documents in the chunk.
     let doc_base = self.vectors_stream.read_vint()?;
     let chunk_docs = ((self.vectors_stream.read_vint()? as u32) >> 1) as i32;
     if doc < doc_base || doc >= doc_base + chunk_docs || (doc_base + chunk_docs) > self.num_docs {
@@ -549,10 +548,12 @@ where
       return Ok(None);
     }
 
-    // read field numbers that have term vectors
+    // The low five bits give the width of each packed field number.
+    // The high three encode the distinct count minus one, extended
+    // by a variable-length integer when all three are set.
     let field_nums = {
       let token = self.vectors_stream.read_byte()?;
-      debug_assert!(token != 0); // means no term vectors, cannot happen since we checked for numFields == 0
+      debug_assert!(token != 0); // A document with no vector fields returned above.
       let bits_per_field_num = (token & 0x1F) as i32;
       let mut total_distinct_fields = (token >> 5) as i32;
       if total_distinct_fields == 0x07 {
@@ -575,7 +576,7 @@ where
       field_nums
     };
 
-    // read field numbers and flags
+    // Resolve field-number indices and expand flags shared by a distinct field.
     let mut field_num_offs = smallvec::SmallVec::with_capacity(num_fields);
     let (flags, expanded_flags) = {
       let bits_per_off = bits_required((field_nums.len() - 1) as i64)?;
@@ -687,7 +688,8 @@ where
 
       self.reader.reset(total_terms);
 
-      // Sum the preceding suffix lengths to find this document's byte offset.
+      // Sum the suffix bytes in preceding documents. Their payload bytes
+      // are counted separately before decompression.
       #[allow(clippy::needless_range_loop)] // Preserve indexed failure timing for malformed chunks.
       for i in 0..skip {
         let mut remaining = num_terms[i];
@@ -817,7 +819,7 @@ where
       Vec::new()
     };
     let (start_offsets, lengths) = if total_offsets > 0 {
-      // average number of chars per term
+      // Read the offset predictor for every distinct field in the chunk.
       stack_or_heap_buffer!(chars_per_term, f32, field_nums.len(), 16, 0.0);
       for v in chars_per_term.iter_mut() {
         *v = f32::from_bits(self.vectors_stream.read_int()? as u32);
@@ -848,7 +850,8 @@ where
       for i in 0..num_fields {
         let f_start_offsets = &mut start_offsets[i];
         let f_positions = positions.get(i).map_or(&[][..], Vec::as_slice);
-        // patch offsets from positions
+        // Restore the predicted part of each start-offset delta while
+        // positions are still deltas. Fields without positions use zero.
         if !f_start_offsets.is_empty() && !f_positions.is_empty() {
           let field_chars_per_term = chars_per_term[field_num_offs[i]];
           let f_positions = &f_positions[..f_start_offsets.len()];
@@ -910,7 +913,9 @@ where
 
     if total_payloads > 0 {
       self.reader.reset(total_payloads);
-      // Sum payload lengths in earlier documents to locate this document's payload bytes.
+      // Count earlier payload bytes. Together with the preceding suffix
+      // bytes they determine the start of this document's range in the
+      // uncompressed byte sequence.
       let mut term_index = 0;
       for i in 0..skip {
         let f = i32::from(all_flags[i]);
@@ -973,7 +978,8 @@ where
 
       debug_assert_eq!(term_index, total_terms);
     }
-    // decompress data
+    // Request this document's suffixes and payloads together. The two
+    // ranges share a backing buffer, with the payloads following the suffixes.
     let mut suffix_bytes = BytesRef::new();
     self.decompressor.decompress(
       &mut self.vectors_stream,
@@ -1591,7 +1597,8 @@ impl TermsEnum for TVTermsEnum {
       }
     }
 
-    // linear scan
+    // Scan forward to the first term at or above the target. A backward
+    // seek resets the prefix decoder above before scanning from the start.
     loop {
       let term = self.next()?;
       match term {
@@ -1854,7 +1861,7 @@ impl PostingsEnum for TVPostingsEnum {
         idx + 1 >= self.term_freq
       },
       None => {
-        // -1 + 1
+        // No occurrence has been visited yet. Start at index zero.
         i = 0;
         self.term_freq == 0
       },

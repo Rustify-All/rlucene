@@ -257,6 +257,7 @@ impl CheckHits {
 
     Ok(())
   }
+  /// Checks each hit's explanation against its score without recursively validating sub-explanations.
   pub fn check_explanations<IRC, SIM>(
     query: &Query,
     default_field_name: &str,

@@ -18,7 +18,9 @@ use crate::core::util::attribute::Attribute;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::Display;
 
-/// The term text of a `Token`.
+/// The current token's term text, stored as Rust `char` values.
+/// Lengths and indices count Unicode scalar values. Source offsets
+/// from Lucene tokenizers count UTF-16 code units.
 pub trait CharTermAttribute: Attribute + Display {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
@@ -41,7 +43,10 @@ pub trait CharTermAttribute: Attribute + Display {
   ///
   /// **Note:** the returned slice may be larger than the valid length.
   fn buffer_mut(&mut self) -> &mut [char];
-  /// Returns the underlying character buffer, which may be longer than [`Self::length`].
+  /// Borrows the whole term buffer. Only the first [`Self::length`] characters
+  /// belong to the term. To edit them, use [`Self::buffer_mut`] or grow the
+  /// buffer with [`Self::resize_buffer`], then set the valid length with
+  /// [`Self::set_length`].
   fn buffer(&self) -> &[char];
 
   /// Grows the term buffer to at least `new_size`, preserving existing content.

@@ -108,7 +108,7 @@ fn test_max_position() -> Result<()> {
   let mut postings = get_term_postings_enum(&r, "foo", &BytesRef::from_string("foo"))?
     .expect("postings enum for term 'foo' must exist");
 
-  // "foo" appears in docID=0
+  // The first document contains `foo`.
   assert_eq!(0, postings.next_doc()?);
 
   // "foo" appears 2 times in the doc

@@ -39,18 +39,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::AtomicI32;
 
-/// Holds buffered deletes and updates, including deletions by docID, term, or
-/// query for a single segment.
+/// Buffers term and query deletes and per-field doc values updates.
+/// A per-thread writer owns its private buffer. The delete queue protects
+/// the global buffer with its lock.
 ///
-/// This structure is used to manage buffered pending deletes and updates that
-/// apply to the segment to be flushed. Once this deletes and updates are pushed
-/// (during a flush in `DocumentsWriter`), they are converted into a
-/// `FrozenBufferedUpdates` instance and forwarded to the
-/// `BufferedUpdatesStream`.
-///
-/// # Note
-/// - Instances of this structure are accessed either via a private instance on
-///   `DocumentWriterPerThread`, or while holding the `DocumentsWriterDeleteQueue` lock.
+/// When the updates are pushed, the frozen packet carries the term and
+/// query deletes and field updates into the update stream. Deletions by
+/// document ID are handled during flush.
 pub(crate) struct BufferedUpdates {
   // Mutations are either local to one indexing thread or serialized by the delete queue for its
   // global buffer.
@@ -123,9 +118,9 @@ impl BufferedUpdates {
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
       Ok(())
     }));
-    // Entry creation can reserve buckets even when constructing or updating the
-    // value fails or panics. Charge their inline payload before propagating the
-    // original failure; this counter also follows the map into a frozen packet.
+    // Inserting an entry can reserve buckets even if the update fails or panics.
+    // Charge the change in bucket storage before propagating the result. The counter
+    // moves with the map into a frozen packet.
     self
       .field_updates_bytes_used
       .add_and_get(size_of_hash_map(&self.field_updates).saturating_sub(old_map_size));
@@ -216,8 +211,8 @@ impl BufferedUpdates {
     self
       .num_field_updates
       .store(0, std::sync::atomic::Ordering::SeqCst);
-    // Inline values live in the map's heap allocation in Rust. Release it when
-    // resetting the flush-budget counter, just as we do for delete_queries.
+    // Drop the map to release its bucket storage as well as the boxed keys and buffers
+    // when resetting the flush budget, just as we do for delete_queries.
     self.field_updates = HashMap::new();
 
     let used = -self.bytes_used.get();
@@ -331,10 +326,7 @@ impl DeletedTerms {
       terms_size: 0,
     }
   }
-  /// Gets the newest document ID of the deleted term.
-  ///
-  /// Returns the newest document ID if the term exists, otherwise returns
-  /// `-1`.
+  /// Returns the stored document ID limit for this term, or `-1` if it has no pending delete.
   pub(crate) fn get(&self, term: &Term) -> Result<i32> {
     if let Some(hash) = self.delete_terms.get(&term.field) {
       hash.get(&term.bytes, &self.pool)
@@ -357,7 +349,7 @@ impl DeletedTerms {
   pub(crate) fn is_empty(&self) -> bool {
     self.terms_size == 0
   }
-  /// Just for test, not efficient.
+  /// Collects independent copies of all terms for tests and diagnostic output.
   pub(crate) fn key_set(&self) -> Result<HashSet<Term>> {
     let mut set = HashSet::with_capacity(self.terms_size as usize);
     for (field, hash) in &self.delete_terms {
@@ -368,10 +360,9 @@ impl DeletedTerms {
     Ok(set)
   }
 
-  /// Consume all terms in a sorted order.
-  ///
-  /// Note: This is a destructive operation as it calls
-  /// `BytesRefHash::sort()`.
+  /// Visits terms in field order and then byte order within each field. The callback
+  /// borrows the term bytes from the pool and receives the corresponding delete limit.
+  /// Sorting the IDs in each `BytesRefHash` destroys its lookup table.
   #[allow(clippy::type_complexity)]
   pub(crate) fn for_each_ordered<F>(&mut self, mut consumer: F) -> Result<()>
   where
@@ -419,7 +410,7 @@ impl Accountable for DeletedTerms {
   }
 }
 impl fmt::Display for DeletedTerms {
-  /// Used for `BufferedUpdates::VERBOSE_DELETES`.
+  /// Includes each term and its document ID limit in verbose delete diagnostics.
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     use std::fmt::Write as _;
 
@@ -478,6 +469,8 @@ impl BytesRefIntMap {
     }
     Ok(set)
   }
+  /// Records the latest deletion limit for this term. Returns `true` on first insertion
+  /// and `false` when replacing the limit for an existing term.
   fn put(&mut self, key: &BytesRef<Vec<u8>>, value: i32, pool: &mut ByteBlockPool) -> Result<bool> {
     debug_assert!(value >= 0, "Value must be non-negative.");
     let e = self.bytes_ref_hash.add(key, pool)?;

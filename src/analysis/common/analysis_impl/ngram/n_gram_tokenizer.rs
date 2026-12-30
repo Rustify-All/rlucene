@@ -27,8 +27,9 @@ pub const DEFAULT_MAX_NGRAM_SIZE: i32 = 2;
 
 /// Tokenizes the input into n-grams of the given sizes.
 ///
-/// Unlike Lucene's `NGramTokenFilter`, this tokenizer sets the start and end offsets
-/// so that the corresponding slice of the original input matches the term text.
+/// Unlike Lucene's `NGramTokenFilter`, this tokenizer computes offsets
+/// for each gram's own text. It counts UTF-16 code units in the input to
+/// the tokenizer and applies the reader's offset correction to both ends.
 ///
 /// For example, with `min_gram = 2` and `max_gram = 3`, the input `abcde` yields
 /// the following tokens in order.
@@ -61,8 +62,8 @@ pub struct NGramTokenizer<S = NGramTokenizerDefaults> {
   min_gram: i32,
   max_gram: i32,
   exhausted: bool,
-  last_checked_char: i32,   // Last offset in the buffer that we checked.
-  last_non_token_char: i32, // Last offset that we found to be a non-token character.
+  last_checked_char: i32,   // Rightmost checked code-point index.
+  last_non_token_char: i32, // Rightmost known separator index in the code-point buffer.
   edges_only: bool,         // Leading edge n-grams only.
   sub: S,
 }
@@ -129,8 +130,9 @@ impl<S: NGramTokenizerBase> NGramTokenizer<S> {
         "minGram must not be greater than maxGram",
       ));
     }
-    // Allow two UTF-16 units per code point and 1024 more for buffering
-    // so the tokenizer does not have to keep polling the reader.
+    // Lucene budgets two UTF-16 units per code point. Keep that capacity
+    // for the UTF-16 read limit even though each Rust char occupies one
+    // buffer slot. The extra 1024 units reduce calls to the reader.
     let term_buffer_size = max_gram.wrapping_mul(2);
     let size = term_buffer_size.wrapping_add(1024);
     if size < 2 {
@@ -170,7 +172,8 @@ impl<S: NGramTokenizerBase> TokenStream for NGramTokenizer<S> {
     // The loop terminates because every iteration either advances the buffer
     // with consume() or increases gram_size.
     loop {
-      // Compact.
+      // Move the unconsumed suffix to the front before refilling.
+      // Shift both cached indices by the same amount as the characters.
       if self.buffer_start >= self.buffer_end - self.max_gram - 1 && !self.exhausted {
         self
           .buffer
@@ -194,7 +197,8 @@ impl<S: NGramTokenizerBase> TokenStream for NGramTokenizer<S> {
         self.buffer_end += length as i32;
       }
 
-      // Should we go to the next offset?
+      // If the next size cannot fit, restart at the minimum size one
+      // code point later. Stop if even that gram would extend past EOF.
       if self.gram_size > self.max_gram
         || self.buffer_start.wrapping_add(self.gram_size) > self.buffer_end
       {
@@ -213,7 +217,8 @@ impl<S: NGramTokenizerBase> TokenStream for NGramTokenizer<S> {
 
       self.update_last_non_token_char()?;
 
-      // Retry if the term would include a non-token character.
+      // Skip starts whose gram contains a separator. In edge-only mode
+      // also skip starts inside a run, even if the gram itself is valid.
       let term_contains_non_token_char = self.last_non_token_char >= self.buffer_start
         && self.last_non_token_char < self.buffer_start.wrapping_add(self.gram_size);
       let is_edge_and_previous_char_is_token_char =
@@ -259,7 +264,7 @@ impl<S: NGramTokenizerBase> TokenStream for NGramTokenizer<S> {
       end_offset = end_offset.wrapping_add(self.buffer[i as usize].len_utf16() as i32);
     }
     end_offset = self.correct_offset(end_offset);
-    // Set final offset.
+    // Include the unconsumed suffix even when it was too short for a gram.
     self
       .base
       .get_attribute_source_mut()
@@ -299,6 +304,8 @@ impl<S: NGramTokenizerBase> NGramTokenizer<S> {
       .wrapping_add(self.gram_size)
       .wrapping_sub(1);
     if term_end > self.last_checked_char {
+      // Scan the newly covered range backwards. Only the rightmost
+      // separator can affect the next gram or its leading edge.
       for i in (self.last_checked_char + 1..=term_end).rev() {
         let &ch = self.buffer.get(i as usize).ok_or_else(|| {
           LuceneError::array_index_out_of_bounds("n-gram exceeds the character buffer size")
@@ -313,7 +320,8 @@ impl<S: NGramTokenizerBase> NGramTokenizer<S> {
     Ok(())
   }
 
-  /// Consume one code point.
+  /// Advance one buffer slot and add that character's UTF-16 width
+  /// to the input offset.
   fn consume(&mut self) -> Result<()> {
     let ch = self.buffer.get(self.buffer_start as usize);
     self.buffer_start = self.buffer_start.wrapping_add(1);

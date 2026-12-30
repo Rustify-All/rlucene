@@ -23,30 +23,30 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Represents a hierarchical relationship between [`IndexReader`] instances.
+/// Associates a reader with its position and identity in a reader context tree.
 pub trait IndexReaderContext {
   type IndexReader: IndexReader;
-  /// Returns the [`IndexReader`], this context represents.
+  /// Borrows the reader represented by this context.
   fn reader(&self) -> &Self::IndexReader;
   type LeafReader: LeafReader;
-  /// Returns the context's leaves if this context is a top-level context.
-  ///
-  /// # Error
-  ///
-  /// Returns [`LuceneErrorKind::UnsupportedOperation`](crate::core::util::error::lucene_error::LuceneErrorKind::UnsupportedOperation) if this is not a top-level context.
+  /// Borrows the leaves for this context. A composite context returns its flat
+  /// leaf list. A leaf context returns a one-element slice containing itself,
+  /// including when reached through a composite reader.
   fn leaves(&self) -> Result<&[LeafReaderContext<Self::LeafReader>]>;
 
   fn base(&self) -> &IndexReaderContextBase;
 }
 #[derive(Clone)]
 pub struct IndexReaderContextBase {
-  /// `true` if this context struct represents the top-level reader within the hierarchical context.
+  /// Top-level flag supplied at construction. The current builder also sets it
+  /// on individual leaves of a composite reader.
   pub is_top_level: bool,
 
-  /// The doc base for this reader in the parent, `0` if parent is `None`.
+  /// Document base supplied by the parent builder, or zero for a root.
   pub doc_base_in_parent: usize,
 
-  /// The ord for this reader in the parent, `0` if parent is `None`.
+  /// Ordinal supplied at construction. The flat composite builder passes zero
+  /// here and stores the leaf index in [`LeafReaderContext::ord`].
   pub ord_in_parent: i32,
   // A unique context identity that keeps no segment references alive.
   pub identity: Identity,

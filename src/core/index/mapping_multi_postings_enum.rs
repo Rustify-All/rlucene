@@ -27,7 +27,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Exposes flex API, merged from flex API of sub-segments, remapping docIDs (this is used for segment merging).
+/// Merges the input segments' postings, skipping deleted documents and
+/// translating live document IDs into the merged segment's numbering.
 pub struct MappingMultiPostingsEnum<PE, DM> {
   // Owns each segment's postings across terms. The merger stores slot indices.
   multi_docs_and_positions_enum: Option<MultiPostingsEnum<PE>>,
@@ -99,6 +100,8 @@ where
       doc_maps: maps,
     })
   }
+  /// Reuse this merger for a new term. Each active slice selects its document map
+  /// by reader index and its postings by slot in the supplied multi-segment iterator.
   pub(crate) fn reset(&mut self, postings_enum: MultiPostingsEnum<PE>) -> Result<&mut Self> {
     let count = postings_enum.get_num_subs();
     let subs = self.doc_id_merger.get_subs_vec();

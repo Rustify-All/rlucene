@@ -93,7 +93,8 @@ impl QueryScorer {
 
 impl<R: IndexReader> QueryScorer<R> {
   /// Highlights terms from `query` in `field` using the supplied [`IndexReader`] for
-  /// approximate TF-IDF scoring. Pass `None` to ignore field names.
+  /// approximate TF-IDF scoring. With `field` set to `None`, extraction
+  /// accepts all fields and uses zero for each term's document frequency.
   pub fn with_reader<Q: IntoQuery>(query: Q, reader: R, field: Option<&str>) -> Self {
     Self::init_query(
       query.into_query(),

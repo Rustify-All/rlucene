@@ -23,19 +23,15 @@ use crate::core::index::live_index_writer_config::LiveIndexWriterConfig;
 use crate::core::store::directory::Directory;
 use crate::core::util::error::lucene_error::Result;
 use parking_lot::MutexGuard;
-/// Default flushing implementation that writes new segments based on RAM usage and document count,
-/// depending on the [`IndexWriter`](crate::core::index::index_writer::IndexWriter)'s
-/// [`IndexWriterConfig`](crate::core::index::index_writer_config::IndexWriterConfig).
-/// It also applies pending deletes based on the number of buffered delete terms.
+/// Default flush policy using the live document and memory limits. Reaching the
+/// per-thread document limit marks the current writer pending and skips the RAM
+/// checks for this call.
 ///
-/// All [`IndexWriterConfig`](crate::core::index::index_writer_config::IndexWriterConfig) settings
-/// are used to mark [`IndexWriter`](crate::core::index::index_writer::IndexWriter) per-thread
-/// indexing buffers as flush-pending with respect to their live updates.
-///
-/// If
-/// [`IndexWriterConfig::set_ram_buffer_size_mb`](crate::core::index::index_writer_config::IndexWriterConfig::set_ram_buffer_size_mb)
-/// is enabled, the largest per-thread indexing buffer is marked as pending **iff** global active
-/// RAM consumption is `>=` the configured maximum RAM buffer.
+/// With RAM flushing enabled, reaching the limit in queued delete bytes requests
+/// that deletes be applied. In that case a writer is also selected only if active
+/// bytes alone reach the limit. Otherwise active and delete bytes count together
+/// toward selecting the largest eligible writer. Selecting a writer requires a
+/// per-thread change. Global deletes can only request that deletes be applied.
 pub struct FlushByRamOrCountsPolicy;
 impl Default for FlushByRamOrCountsPolicy {
   fn default() -> Self {
@@ -72,7 +68,7 @@ impl FlushByRamOrCountsPolicy {
     self.mark_largest_writer_pending(control, per_thread, inner, config)?;
     Ok(())
   }
-  /// Marks the most ram consuming active [`DocumentsWriterPerThread`] flush pending
+  /// Marks the eligible writer with the most committed bytes pending, if one exists.
   pub(crate) fn mark_largest_writer_pending<D, L>(
     &self,
     control: &DocumentsWriterFlushControl<D>,
@@ -126,11 +122,12 @@ impl FlushPolicy for FlushByRamOrCountsPolicy {
       && self.flush_on_doc_count(index_writer_config)
       && pt.get_num_docs_in_ram() >= index_writer_config.get_max_buffered_docs()
     {
-      // Flush this state by num docs
+      // The document limit takes precedence over both RAM checks.
       control.set_flush_pending(&pt.state, Some(inner), config)?;
       return Ok(());
     }
 
+    // Check the delete queue separately before combining it with active writer memory.
     if self.flush_on_ram(index_writer_config) {
       let limit = (index_writer_config.get_ram_buffer_size_mb() * 1024.0 * 1024.0) as i64;
       let active_ram = control.active_bytes(Some(inner));

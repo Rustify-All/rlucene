@@ -25,32 +25,24 @@ use strum_macros::{Display, EnumCount, FromRepr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd, FromRepr, EnumCount, Display)]
 #[repr(u8)]
-/// Vector similarity function; used in search to return top K most
-/// similar vectors to a target vector. This is a label describing the
-/// method used during indexing and searching of the vectors in order
-/// to determine the nearest neighbors.
+/// Selects the similarity used to index vectors and rank the nearest neighbors of a query.
+/// Higher scores indicate closer matches.
 pub enum VectorSimilarityFunction {
-  /// Euclidean distance
+  /// Scores squared Euclidean distance `d²` as `1 / (1 + d²)`.
   Euclidean,
-  /// Dot product. NOTE: this similarity is intended as an optimized
-  /// way to perform cosine similarity. In order to use it, all vectors
-  /// must be normalized, including both document and query vectors.
-  /// Using dot product with vectors that are not normalized can result
-  /// in errors or poor search results. Floating point vectors must be
-  /// normalized to be of unit length, while byte vectors should simply
-  /// all have the same norm.
+  /// Dot product for fast cosine ranking. Normalize both indexed and query vectors first.
+  /// Float vectors must have unit length and byte vectors should all have the same norm.
+  /// Otherwise vector magnitude can distort the ranking. Float scores use
+  /// `max((1 + dot) / 2, 0)`. Signed byte scores use `0.5 + dot / (32768 * dimension)`.
   DotProduct,
-  /// Cosine similarity. NOTE: the preferred way to perform cosine
-  /// similarity is to normalize all vectors to unit length, and
-  /// instead use [VectorSimilarityFunction::DotProduct]. You should
-  /// only use this function if you need to preserve the original
-  /// vectors and cannot normalize them in advance. The similarity
-  /// score is normalised to assure it is positive.
+  /// Computes cosine similarity from the original vectors when their magnitudes must be
+  /// preserved. For faster cosine ranking, normalize in advance and use [`Self::DotProduct`].
+  /// The score is `(1 + cosine) / 2` and can be zero. The float path also clamps negative
+  /// rounding errors to zero.
   Cosine,
-  /// Maximum inner product. This is like
-  /// [VectorSimilarityFunction::DotProduct], but does not require
-  /// normalization of the inputs. Should be used when the embedding
-  /// vectors store useful information within the vector magnitude.
+  /// Maximum inner product preserves the effect of vector magnitude without requiring
+  /// normalization. A negative dot product `x` scores `1 / (1 - x)`. Otherwise it scores
+  /// `1 + x`.
   MaximumInnerProduct,
 }
 impl VectorSimilarityFunction {
@@ -72,7 +64,7 @@ impl VectorSimilarityFunction {
     ][rng.random_range(0..Self::COUNT)]
   }
 }
-/// Use Default for padding
+/// Uses Euclidean similarity as the default, including for padding.
 impl Default for VectorSimilarityFunction {
   fn default() -> Self {
     VectorSimilarityFunction::Euclidean
@@ -81,11 +73,11 @@ impl Default for VectorSimilarityFunction {
 /// Scoring policy selected before entering a vector scoring loop.
 /// Concrete zero-sized policies preserve the same arithmetic as the metadata enum.
 pub trait VectorSimilarity: Copy + Send + Sync + std::fmt::Debug {
-  /// Built-in pure policies accept identical float bits from immutable indexed
-  /// storage. Custom policies retain their original buffer and slice identity.
+  /// Opt in when equal float bits from immutable mapped storage are interchangeable
+  /// with the original input. The default preserves the original slice for custom policies.
   const SUPPORTS_MAPPED_FLOAT_INPUT: bool = false;
 
-  /// Pure conversion for policies that use only the dot product.
+  /// Optional conversion from a float dot product alone to the final score.
   const SCORE_FROM_DOT: Option<fn(f32) -> f32> = None;
 
   fn function(self) -> VectorSimilarityFunction;
@@ -195,7 +187,7 @@ impl VectorSimilarityFunction {
       Self::MaximumInnerProduct => MaximumInnerProductSimilarity.compare_f32(v1, v2),
     }
   }
-  /// Compares vectors using the similarity recorded in field metadata.
+  /// Compares signed byte components stored as `u8` using the similarity in field metadata.
   pub fn compare_u8(&self, v1: &[u8], v2: &[u8]) -> Result<f32> {
     match self {
       Self::Euclidean => EuclideanSimilarity.compare_u8(v1, v2),

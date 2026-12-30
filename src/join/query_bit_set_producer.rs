@@ -92,7 +92,7 @@ impl BitSetProducer for QueryBitSetProducer {
       let scorer = weight.scorer(context, searcher)?;
 
       let set = match scorer {
-        None => None, // DocIdSet.EMPTY
+        None => None, // Cache the absence of a scorer as an empty result.
         Some(mut scorer) => {
           let bits = bit_set::of(&mut scorer, reader.max_doc()?.try_convert()?)?;
           Some(BitDocIdSet::new(Some(bits))?)
@@ -142,11 +142,11 @@ impl Hash for QueryBitSetProducer {
   }
 }
 
-// A present key with no set represents DocIdSet.EMPTY.
+// An entry containing None is a cached empty result. A missing key requires a search.
 type CachedDocIdSet = Option<BitDocIdSet<SparseFixedBitSetBitSet>>;
 
-// The synchronized weak-key map in QueryBitSetProducer. Rust core keys are values,
-// so the last reader sharing a core evicts its entry on close.
+// Keys are stored by value. The core's close listener holds a weak reference to
+// the cache and evicts the entry when the last reader sharing that core closes.
 #[derive(Default)]
 pub(crate) struct Cache {
   entries: Mutex<HashMap<CacheKey, CachedDocIdSet>>,

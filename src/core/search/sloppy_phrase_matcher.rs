@@ -55,26 +55,28 @@ pub type SloopyImpactsDISI<IE, SS> =
 pub struct SloppyPhraseMatcher<IE, SS> {
   slop: usize,
   num_postings: usize,
-  /// for advancing min position
+  /// Indices of phrase positions, ordered by document position minus query
+  /// offset so that the least adjusted position can be advanced first.
   pub(crate) pq: PriorityQueue<usize, PhraseQueueCmp>,
   capture_lead_match: bool,
 
   pub(crate) impacts_approximation: SloopyImpactsDISI<IE, SS>,
-  /// current largest phrase position
+  /// Largest adjusted position reached in this document.
   end: i32,
 
   lead_position: i32,
   lead_offset: i32,
   lead_end_offset: i32,
   lead_ord: usize,
-  /// flag indicating that there are repetitions (as checked in first candidate doc)
+  /// Whether any query term occurs more than once, checked on the first candidate.
   has_rpts: bool,
   // Discover the repetition groups only on the first candidate document.
   checked_rpts: bool,
   has_multi_term_rpts: bool,
-  /// in each group are PPs that repeats each other (i.e. same term), sorted by (query) offset
+  /// Indices of phrase positions in each repetition group, sorted by query offset.
+  /// Multi-term positions can link two positions with no term in common.
   rpt_groups: Vec<Vec<usize>>,
-  /// temporary stack for switching colliding repeating pps
+  /// Holds indices popped while restoring heap order after a collision.
   rpt_stack: smallvec::SmallVec<usize, 4>,
   rpt_bits: FixedBitSet,
 
@@ -195,7 +197,8 @@ where
     Ok(())
   }
 
-  /// advance a PhrasePosition and update `end`, return false if exhausted
+  /// Advances one posting and updates the largest adjusted position. Returns
+  /// `false` when that posting runs out of positions.
   fn advance_pp(&mut self, pp_idx: usize) -> Result<bool> {
     let pp = &mut self.pq.compare.phrase_positions[pp_idx];
     let postings = self
@@ -212,9 +215,10 @@ where
     Ok(true)
   }
 
-  /// pp was just advanced. If that caused a repeater collision, resolve by advancing the lesser of
-  /// the two colliding pps. Note that there can only be one collision, as by the initialization
-  /// there were no collisions before pp was advanced.
+  /// Resolve a collision introduced by advancing one member of a repetition
+  /// group. Advance the lesser of the pair, then check that member again since
+  /// it may now collide with a different member. Before each advance the other
+  /// members occupy distinct document positions.
   fn advance_rpts(&mut self, mut pp_idx: usize) -> Result<bool> {
     let Some(g) = self.pq.compare.phrase_positions[pp_idx].rpt_group else {
       return Ok(true); // not a repeater
@@ -238,10 +242,10 @@ where
       }
     }
 
-    // collisions resolved, now re-queue
-    // empty (partially) the queue until seeing all pps advanced for resolving collisions
+    // Pop entries until all marked indices have been seen. Save every popped
+    // entry, including those that did not participate in a collision.
     let mut n: usize = 0;
-    let num_bits = self.rpt_bits.length(); // largest bit we set
+    let num_bits = self.rpt_bits.length(); // Exclusive bound for testing a group index.
 
     // TODO: Track the number of marked positions as they change to avoid counting all set bits
     // here.
@@ -267,7 +271,7 @@ where
       }
     }
 
-    // add back to queue
+    // Reinsert in reverse order so the heap uses the new adjusted positions.
     for i in (0..n).rev() {
       self.pq.add(self.rpt_stack[i])?;
     }
@@ -275,7 +279,7 @@ where
     Ok(true)
   }
 
-  /// compare two pps, but only by position and offset
+  /// Compare adjusted positions, breaking ties by query offset.
   fn lesser(&self, pp1_idx: usize, pp2_idx: usize) -> usize {
     let pp1 = &self.pq.compare.phrase_positions[pp1_idx];
     let pp2 = &self.pq.compare.phrase_positions[pp2_idx];
@@ -287,7 +291,8 @@ where
     }
   }
 
-  /// Index of a pp2 colliding with pp, or None if there is no collision.
+  /// Returns the index within the repetition group of another member at the
+  /// same document position, or `None` when there is no collision.
   #[inline(always)]
   fn collide(&self, pp_idx: usize) -> Result<Option<usize>> {
     let tp_pos = self.tp_pos(pp_idx);
@@ -353,7 +358,7 @@ where
     Ok(())
   }
 
-  /// with repeats: not so simple.
+  /// Reposition every stream and resolve repetitions before rebuilding the heap.
   fn init_complex(&mut self) -> Result<bool> {
     self.place_first_positions()?;
     if !self.advance_repeat_groups()? {
@@ -363,7 +368,7 @@ where
     Ok(true) // PPs available
   }
 
-  /// move all PPs to their first position
+  /// Read the first occurrence of each posting in the current document.
   fn place_first_positions(&mut self) -> Result<()> {
     let impacts = self.impacts_approximation.iterator_mut();
     for pp in &mut self.pq.compare.phrase_positions {
@@ -371,7 +376,7 @@ where
     }
     Ok(())
   }
-  /// Fill the queue (all pps are already placed
+  /// Build the heap after all posting iterators have been positioned.
   fn fill_queue(&mut self) -> Result<()> {
     self.pq.clear();
     let len = self.pq.compare.phrase_positions.len();
@@ -472,8 +477,8 @@ where
     Ok(true) // PPs available
   }
 
-  /// sort each repetition group by (query) offset. Done only once (at first doc)
-  /// and allows to initialize faster for each doc.
+  /// Sort each group once by query offset and record each member’s index for
+  /// collision handling on subsequent documents.
   fn sort_rpt_groups(&mut self, mut rgs: Vec<Vec<usize>>) {
     for rg in &mut rgs {
       // sort by offset
@@ -592,7 +597,7 @@ where
     pp.position + pp.offset
   }
 
-  /// find repeating terms and assign them ordinal values
+  /// Assign a term its ordinal when it is seen for the second time.
   fn repeating_terms(&self) -> LinkedHashMap<Term, usize> {
     let mut tord = LinkedHashMap::new();
     let mut tcnt = HashMap::new();
@@ -627,8 +632,8 @@ where
     }
     rp
   }
-  /// bit-sets - for each repeating pp, for each of its repeating terms,
-  /// the term ordinal values is set
+  /// Build one bit set per repeating position. Each set bit identifies a repeated
+  /// term that can occur at that position.
   fn pp_terms_bit_sets(
     &self,
     rpp: &[usize],
@@ -651,8 +656,9 @@ where
 
     Ok(bb)
   }
-  /// union (term group) bit-sets until they are disjoint (O(n^^2)),
-  /// and each group have different terms
+  /// Merge intersecting sets until disjoint. Recheck each enlarged set because
+  /// it can now intersect a set skipped on the previous pass. This takes at most
+  /// quadratically many pairwise intersection checks.
   fn union_term_groups(&self, bb: &mut Vec<FixedBitSet>) {
     let mut i = 0;
     while i + 1 < bb.len() {
@@ -673,7 +679,7 @@ where
     }
   }
 
-  /// map each term to the single group that contains it
+  /// Map each repeated term to the unique merged group containing its ordinal.
   fn term_groups<'a>(
     &self,
     tord: &'a LinkedHashMap<Term, usize>,
@@ -724,9 +730,8 @@ where
   SS: SimScorer,
 {
   fn max_freq(&mut self) -> Result<f32> {
-    // every term position in each postings list can be at the head of at most
-    // one matching phrase, so the maximum possible phrase freq is the sum of
-    // the freqs of the postings lists.
+    // Each occurrence can lead at most one match in this traversal. Summing the
+    // posting frequencies therefore bounds the phrase frequency.
     let impacts = self.impacts_approximation.iterator_mut();
     let mut max_freq = 0f32;
     for phrase_position in &self.pq.compare.phrase_positions {
@@ -814,12 +819,9 @@ where
   }
 
   fn start_position(&self) -> i32 {
-    // when a match is detected, the top postings is advanced until it has moved
-    // beyond its successor, to ensure that the match is of minimal width.  This
-    // means that we need to record the lead position before it is advanced.
-    // However, the priority queue doesn't guarantee that the top postings is in fact the
-    // earliest in the list, so we need to cycle through all terms to check.
-    // this is slow, but Matches is slow anyway...
+    // To minimize the window we can advance the lead beyond the match.
+    // Include its saved position and scan all postings. The heap compares
+    // adjusted positions, so its minimum need not occur first in the document.
     let mut lead_position = self.lead_position;
 
     for pp in &self.pq.compare.phrase_positions {
@@ -842,12 +844,9 @@ where
   }
 
   fn start_offset(&self) -> Result<i32> {
-    // when a match is detected, the top postings is advanced until it has moved
-    // beyond its successor, to ensure that the match is of minimal width.  This
-    // means that we need to record the lead offset before it is advanced.
-    // However, the priority queue doesn't guarantee that the top postings is in fact the
-    // earliest in the list, so we need to cycle through all terms to check
-    // this is slow, but Matches is slow anyway...
+    // Include the start offset captured before advancing the lead. Finding
+    // the earliest offset takes a scan because heap order uses adjusted
+    // positions and says nothing about character offsets.
     let mut lead_offset = self.lead_offset;
 
     let len = self.pq.compare.phrase_positions.len();

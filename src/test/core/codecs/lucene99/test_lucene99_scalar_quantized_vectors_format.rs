@@ -276,13 +276,13 @@ fn test_limits() -> Result<()> {
 
 #[test]
 fn test_random_with_updates_and_graph() -> Result<()> {
-  // graph not supported
+  // The flat format builds no graph for the shared update test to inspect.
   Ok(())
 }
 
 #[test]
 fn test_search_with_visited_limit() -> Result<()> {
-  // search not supported
+  // This format performs no graph traversal to which a visit limit could apply.
   Ok(())
 }
 

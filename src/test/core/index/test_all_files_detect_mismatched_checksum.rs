@@ -48,7 +48,7 @@ use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
 use std::sync::Arc;
 
-/// Test that the default codec detects mismatched checksums at open or checkIntegrity time.
+/// Check that the default codec detects a bad checksum on open or during leaf integrity checks.
 #[allow(dead_code)] // for quick search
 struct TestAllFilesDetectMismatchedChecksum;
 

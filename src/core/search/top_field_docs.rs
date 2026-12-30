@@ -23,7 +23,7 @@ use crate::core::search::total_hits::TotalHits;
 #[derive(Default)]
 pub struct TopFieldDocs {
   pub base: TopDocs<TopFieldScoreDoc>,
-  /// The fields which were used to sort results by.
+  /// Sort criteria in decreasing order of precedence.
   pub fields: Vec<SortFieldEnum>,
 }
 impl Default for TopDocs<TopFieldScoreDoc> {
@@ -44,12 +44,8 @@ impl Clone for TopFieldDocs {
   }
 }
 impl TopFieldDocs {
-  /// Creates a set of top hits with the sort criteria used to collect them.
-  ///
-  /// # Parameters
-  /// - `total_hits`: Total number of hits for the query.
-  /// - `score_docs`: The top hits for the query.
-  /// - `fields`: The sort criteria used to find the top hits.
+  /// Collects `score_docs` and `fields` in their supplied order. The `total_hits`
+  /// count and its relation describe the query, even for an empty page.
   pub fn new<I, F>(total_hits: TotalHits, score_docs: I, fields: F) -> Self
   where
     I: IntoIterator<Item = TopFieldScoreDoc>,

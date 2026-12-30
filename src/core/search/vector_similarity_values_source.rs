@@ -42,7 +42,9 @@ pub(crate) trait VectorSimilarityValuesSource: DoubleValuesSource {
   ) -> Result<Option<Self::Scorer<LR>>>;
 }
 
-/// The vector scorer also serves as its document iterator.
+/// The scorer doubles as a forward-only document iterator. Reuse the current
+/// position for an equal ID and report no value for an earlier ID. Widen its
+/// similarity score from `f32` to `f64` independently of the query score.
 pub(crate) struct VectorSimilarityValues<S> {
   scorer: S,
 }

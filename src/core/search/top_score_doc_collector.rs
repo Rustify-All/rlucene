@@ -35,17 +35,13 @@ use crate::core::util::priority_queue::PriorityQueue;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// A [`Collector`] implementation that collects the top-scoring hits,
-/// returning them as a [`TopDocs`].
+/// Collects hits for [`IndexSearcher`] and returns [`TopDocs`] in decreasing
+/// score order, breaking ties by increasing document ID. Collect documents in
+/// increasing ID order so a later hit cannot win a tie with the queue bottom.
+/// The `CHECK_AFTER` parameter controls whether to check the pagination cursor.
 ///
-/// This is used by [`IndexSearcher`] to implement [`TopDocs`]-based search.
-/// Hits are sorted by descending score and then by ascending document ID.
-/// When you create an instance of this collector you should know in advance whether
-/// documents are going to be collected in doc ID order or not.
-///
-///
-/// **NOTE:** The values [`f32::NAN`] and [`f32::NEG_INFINITY`] are not valid scores.
-/// This collector will not properly collect hits with such scores.
+/// Scores of [`f32::NAN`] and [`f32::NEG_INFINITY`] are unsupported. The latter
+/// is the score used by prefilled sentinel entries.
 pub struct TopScoreDocCollector<const CHECK_AFTER: bool = true> {
   base: TopDocsCollectorBase<ScoreDoc, HitQueueComparator>,
   after: Option<ScoreDoc>,
@@ -159,7 +155,8 @@ impl<const CHECK_AFTER: bool> TopDocsCollector for TopScoreDocCollector<CHECK_AF
   }
 
   fn top_docs(&mut self) -> Result<Self::TopDocsLike> {
-    // The queue size bounds the valid hits; the range method clamps it after one scan.
+    // The queue size bounds the real hit count. The paging method excludes
+    // sentinels with one scan.
     self.top_docs_with_start_limit(0, self.base.pq.size() as i32)
   }
 
@@ -247,17 +244,16 @@ impl<'a, const CHECK_AFTER: bool> TopScoreDocLeafCollector<'a, CHECK_AFTER> {
     if self.base.base.total_hits > self.base.total_hits_threshold
       && let Some(pq_top) = self.base.base.pq.top()
     {
-      // since we tie-break on doc id and collect in doc id order, we can require the next float
-      // The queue top is always present since `TopScoreDocCollector` fills the queue with sentinel
-      // values if the top element is a sentinel value, its score will be -Infty and the below
-      // logic is still valid
+      // Later document IDs lose score ties, so require the next representable
+      // score above the queue bottom. Before the queue fills, the bottom is
+      // a sentinel with a score of negative infinity.
       let local_min_score = pq_top.score.next_up();
       if local_min_score > self.min_competitive_score {
         scorer.set_min_competitive_score(local_min_score)?;
         self.base.base.total_hits_relation = Relation::GreaterThanOrEqualTo;
         self.min_competitive_score = local_min_score;
-        // we don't use the next float but we register the document id so that other leaves or
-        // leaf partitions can require it if they are after the current maximum
+        // Publish the unrounded score and its document ID. Other leaves can
+        // exclude ties only if their IDs cannot beat this hit.
         if let Some(acc) = &self.base.min_score_acc {
           acc.accumulate(pq_top.doc, pq_top.score);
         }
@@ -304,10 +300,9 @@ impl<const CHECK_AFTER: bool> LeafCollector for TopScoreDocLeafCollector<'_, CHE
       && let Some(_) = &self.base.after
       && (score > self.after_score || (score == self.after_score && doc <= self.after_doc))
     {
-      // hit was collected on a previous page
+      // This hit counts toward the total but falls at or before the cursor.
       if self.base.base.total_hits_relation == Relation::EqualTo {
-        // We just reached `total_hits_threshold` and can start setting the minimum
-        // competitive score now
+        // The skipped hit may have pushed us over the exact-count threshold.
         self.update_min_competitive_score(scorer)?;
       }
       return Ok(());
@@ -322,9 +317,8 @@ impl<const CHECK_AFTER: bool> LeafCollector for TopScoreDocLeafCollector<'_, CHE
             // Crossing the exact-count threshold enables pruning even if this hit cannot compete.
             self.update_min_competitive_score(scorer)?;
           }
-          // Since docs are returned in-order (i.e., increasing doc Id), a document
-          // with score equal to `pq_top.score` cannot compete because the hit queue favors
-          // documents with lower doc Ids. Therefore reject those docs too.
+          // The queue favors smaller document IDs, so a later hit tying the
+          // bottom score also loses.
         } else {
           self.collect_competitive_hit(scorer, doc, score)?;
         }

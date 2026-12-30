@@ -29,66 +29,54 @@ use std::sync::Arc;
 
 /// Lucene 9.0 stored fields format.
 ///
-/// # Principle
+/// Compressing whole documents together lets the compressor exploit repeated
+/// content in logs, HTML and plain text. The segment records which of two
+/// modes to use when reopening its stored fields.
 ///
-/// This [`StoredFieldsFormat`] compresses blocks of documents in order to
-/// improve the compression ratio compared to document-level compression. It uses the [LZ4](http://code.google.com/p/lz4/)
-/// compression algorithm by default in 8KB blocks and shared dictionaries,
-/// which is fast to compress and very fast to decompress data. Although the
-/// default compression method that is used ([`Mode::BestSpeed`]) focuses more
-/// on speed than on compression ratio, it should provide interesting
-/// compression ratios for redundant inputs (such as log files, HTML or plain
-/// text). For higher compression, you can choose ([`Mode::BestCompression`]),
-/// which uses the [DEFLATE](http://en.wikipedia.org/wiki/DEFLATE) algorithm with 48KB blocks and shared
-/// dictionaries for a better ratio at the expense of slower performance. These
-/// two options can be configured like this:
+/// - [`Mode::BestSpeed`] uses [LZ4](https://github.com/lz4/lz4) with an 80 KiB
+///   target and at most 1,024 documents per chunk. This is the default.
+/// - [`Mode::BestCompression`] uses [DEFLATE](https://en.wikipedia.org/wiki/DEFLATE)
+///   with a 480 KiB target and at most 4,096 documents per chunk. It favors
+///   compression ratio at the expense of retrieval speed.
+///
+/// To select the mode through the codec, use `Mode` from `lucene101_codec`.
+/// The codec maps it to the corresponding stored fields mode.
 ///
 /// ```text
-/// // the default: for high performance
 /// index_writer_config.set_codec(Lucene101Codec::with_mode(Mode::BestSpeed)?);
-/// // instead for higher compression (but slower):
 /// index_writer_config.set_codec(Lucene101Codec::with_mode(Mode::BestCompression)?);
 /// ```
 ///
-/// # File formats
+/// # Files
 ///
-/// Stored fields are represented by three files:
+/// - `.fdt` stores the compressed documents. After each document the writer
+///   checks the uncompressed byte count and the document count. Reaching
+///   either limit flushes the chunk. A forced flush can produce a shorter
+///   chunk. Its header records the initial document ID, document count,
+///   slicing and forced-flush flags, field counts and document lengths.
+/// - `.fdx` stores two [monotonic sequences](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter).
+///   The reader binary-searches the first document IDs and uses the matching
+///   file pointer to locate the chunk in `.fdt`.
+/// - `.fdm` records the chunk size, index metadata and counts of all chunks,
+///   forced chunks and documents in forced chunks.
 ///
-/// 1. A fields data file (extension `.fdt`). This file stores a compact representation of documents
-///    in compressed blocks of 8KB or more. When writing a segment, documents are appended to an
-///    in-memory byte buffer. When its size reaches 80KB or more, some metadata about the
-///    documents is flushed to disk, immediately followed by a compressed representation of the
-///    buffer using the [LZ4 compression format](https://github.com/lz4/lz4).
+/// # Large documents
 ///
-///    **Notes:**
-///    - When at least one document in a chunk is large enough so that the chunk
-///      is larger than 80KB, the chunk will actually be compressed in several
-///      LZ4 blocks of 8KB. This allows
-///      [`StoredFieldVisitor`](crate::core::index::stored_field_visitor::StoredFieldVisitor)s
-///      which are only interested in the first fields of a document to not have
-///      to decompress 10MB of data if the document is 10MB, but only 8-16KB
-///      (may cross the block).
-///    - Given that the original lengths are written in the metadata of the
-///      chunk, the decompressor can leverage this information to stop decoding
-///      as soon as enough data has been decompressed.
-///    - In case documents are incompressible, the overhead of the compression
-///      format is less than 0.5%.
+/// A chunk at least twice the byte target is compressed in slices of at most
+/// the target size. Smaller chunks are compressed as a unit. Within each
+/// compression unit, the compressor encodes an initial dictionary and divides
+/// the remaining bytes among up to ten sub-blocks. These share the dictionary.
+/// The nominal sub-block sizes are about 8 KiB and 48 KiB respectively, and
+/// the actual sizes depend on the input length. Compression also adds length
+/// and framing overhead for incompressible data. Lucene estimates less
+/// than 0.5% compression overhead for incompressible LZ4 input. This
+/// estimate excludes chunk headers and the separate index files.
 ///
-/// 2. A fields index file (extension `.fdx`). This file stores two
-///    [`DirectMonotonicWriter`](crate::core::util::packed::direct_monotonic_writer::DirectMonotonicWriter)
-///    monotonic arrays, one for the first doc IDs of each block of compressed
-///    documents, and another one for the corresponding offsets on disk. At
-///    search time, the array containing doc IDs is binary-searched in order to
-///    find the block that contains the expected doc ID, and the associated
-///    offset on disk is retrieved from the second array.
-///
-/// 3. A fields meta file (extension `.fdm`). This file stores metadata about
-///    the monotonic arrays stored in the index file.
-///
-/// # Known limitations
-///
-/// This [`StoredFieldsFormat`] does not support individual documents larger
-/// than `(2^31 - 2^14)` bytes.
+/// The recorded lengths let a [`StoredFieldVisitor`](crate::core::index::stored_field_visitor::StoredFieldVisitor)
+/// read early fields of a large document without decompressing all of its
+/// slices. To allow for bytes already buffered before a document is appended,
+/// keep the encoded document size within `2^31 - chunk_size` bytes, where
+/// `chunk_size` is the byte target for the selected mode.
 #[derive(Clone)]
 pub struct Lucene90StoredFieldsFormat {
   pub mode: Mode,
@@ -103,10 +91,10 @@ impl Lucene90StoredFieldsFormat {
   /// Attribute key for compression mode persisted in segment metadata.
   const MODE_KEY: &'static str = "Lucene90StoredFieldsFormat.mode";
 
-  /// Shoot for 10 sub blocks of 48kB each.
+  /// Target ten sub-blocks of about 48 KiB, including the shared dictionary in the budget.
   const BEST_COMPRESSION_BLOCK_LENGTH: usize = 10 * 48 * 1024;
 
-  /// Shoot for 10 sub blocks of 8kB each.
+  /// Target ten sub-blocks of about 8 KiB, including the shared dictionary in the budget.
   const BEST_SPEED_BLOCK_LENGTH: usize = 10 * 8 * 1024;
   /// Stored fields format with default options.
   pub fn new() -> Self {

@@ -44,11 +44,10 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
-/// This struct implements the logic behind [`ConstantScoreRewrite`](crate::core::search::multi_term_query::ConstantScoreRewrite).
-///
-/// It attempts to rewrite per-segment into a boolean query that produces a
-/// constant score. If that is not possible, it falls back to accumulating
-/// matches into a bit set and building a [`Scorer`](crate::core::search::scorer::Scorer) on top of that bit set.
+/// Implements [`ConstantScoreRewrite`](crate::core::search::multi_term_query::ConstantScoreRewrite).
+/// The shared rewrite first attempts a small Boolean query per leaf. On larger
+/// expansions the document-set builder combines the postings and supplies an
+/// iterator over either sparse document IDs or a bit set.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MultiTermQueryConstantScoreWrapper {
   base: AbstractMultiTermQueryConstantScoreWrapper,
@@ -162,7 +161,7 @@ impl RewritingWeightBase for StandardRewritingWeight {
 
     let mut docs: Option<TermsPosting<T>> = None;
 
-    // Handle the already-collected terms:
+    // Read the saved prefix using a second dictionary cursor and the saved states.
     if !collected_terms.is_empty() {
       let mut terms_enum2 = terms.iterator()?;
       for t in collected_terms.iter() {
@@ -183,7 +182,8 @@ impl RewritingWeightBase for StandardRewritingWeight {
       }
     }
 
-    // Then keep filling the bit set with remaining terms:
+    // Continue with the first unsaved term, reusing the consumed postings cursor
+    // where possible.
     loop {
       let reused = if let Some(cursor) = docs.as_mut() {
         terms_enum.try_reuse_postings(cursor, NONE as i32)?
@@ -193,8 +193,8 @@ impl RewritingWeightBase for StandardRewritingWeight {
       if !reused {
         docs = Some(terms_enum.postings_with_flags(docs.take(), NONE as i32)?);
       }
-      // If a term contains all docs with a value for the specified field, we can discard the
-      // other terms and just use the dense term's postings:
+      // A term covering every document with the field already represents the
+      // entire union. Use its constant-score weight and discard the builder.
       let doc_freq = terms_enum.doc_freq()?;
 
       if field_doc_count == doc_freq {

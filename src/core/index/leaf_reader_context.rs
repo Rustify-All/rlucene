@@ -22,12 +22,13 @@ use std::fmt;
 
 /// [`IndexReaderContext`] for [`LeafReader`] instances.
 pub struct LeafReaderContext<LR> {
-  /// The reader's ord in the top-level's leaves array
+  /// Zero-based position in the top-level reader’s flattened list of leaves.
   pub ord: usize,
-  /// The reader's absolute doc base
+  /// Add this absolute base to a local document ID to obtain its top-level ID.
   pub doc_base: usize,
   reader: LR,
-  // Composite contexts already require a clonable leaf reader.
+  // Composite contexts supply a clone function. A standalone leaf can omit it
+  // and does not require `LR: Clone`.
   clone_reader: Option<fn(&LR) -> LR>,
   base: IndexReaderContextBase,
   pub(crate) top_parent: TopParentMeta,

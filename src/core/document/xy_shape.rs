@@ -49,9 +49,8 @@ use crate::core::util::error::lucene_error::Result;
 /// indexed shapes using the specified [`QueryRelation`]. [`Self::new_geometry_query`]
 /// accepts one or more [`XYGeometry`] values.
 ///
-/// **Warning** — As with [`LatLonPoint`](crate::core::document::lat_lon_point::LatLonPoint),
-/// original `f64` vertex coordinates can lose precision. Cartesian coordinates are
-/// converted to `f32` before indexing.
+/// Coordinates are supplied as finite `f32` values and encoded as sortable
+/// integers. Converting higher-precision inputs to `f32` can lose precision.
 ///
 /// See [`PointValues`](crate::core::index::point_values::PointValues).
 pub struct XYShape;
@@ -77,8 +76,9 @@ impl XYShape {
     )
   }
 
-  /// Creates indexable fields for a polygon. Enabling `check_self_intersections` checks
-  /// polygon validity at a small additional cost.
+  /// Tessellates the polygon and emits one indexable field per triangle.
+  /// Enable `check_self_intersections` for additional self-intersection
+  /// checks during tessellation.
   pub fn create_indexable_fields_from_polygon_with_check_self_intersections(
     field_name: &str,
     polygon: &XYPolygon,
@@ -126,7 +126,7 @@ impl XYShape {
   pub fn create_indexable_fields_from_line(field_name: &str, line: &XYLine) -> Result<Vec<Fields>> {
     let num_points = line.num_points();
     let mut fields = Vec::with_capacity(num_points - 1);
-    // create "flat" triangles
+    // Repeat the first endpoint as the third vertex to index each segment as A, B, A.
     let mut i = 0;
     let mut j = 1;
     while j < num_points {
@@ -155,7 +155,7 @@ impl XYShape {
   ) -> Result<XYShapeDocValuesField> {
     let num_points = line.num_points();
     let mut triangles = Vec::with_capacity(num_points - 1);
-    // Create "flat" triangles.
+    // Store one degenerate triangle per segment, repeating the first endpoint.
     let mut i = 0;
     let mut j = 1;
     while j < num_points {
@@ -181,7 +181,7 @@ impl XYShape {
     XYShapeDocValuesField::from_tessellation(field_name, triangles)
   }
 
-  /// Creates indexable fields for point geometry.
+  /// Indexes a point as a single triangle with three identical vertices.
   pub fn create_indexable_fields(field_name: &str, x: f32, y: f32) -> Result<Vec<Fields>> {
     Ok(vec![
       Triangle::new(
@@ -197,7 +197,7 @@ impl XYShape {
     ])
   }
 
-  /// Creates a point doc value directly from its coordinates.
+  /// Encodes the point as a single doc values entry with three identical vertices.
   pub fn create_doc_value_field(field_name: &str, x: f32, y: f32) -> Result<XYShapeDocValuesField> {
     let mut triangles = Vec::with_capacity(1);
     let mut t = DecodedTriangle {
@@ -248,7 +248,8 @@ impl XYShape {
     Self::new_geometry_query(field, query_relation, [rectangle])
   }
 
-  /// Matches Cartesian shape doc values against a bounding box.
+  /// Tests Cartesian binary shape doc values against a rectangle.
+  /// Supports `Intersects`, `Within` and `Disjoint`. Returns an error for `Contains`.
   pub fn new_slow_doc_values_box_query(
     field: &str,
     query_relation: QueryRelation,
@@ -313,8 +314,9 @@ impl XYShape {
     Self::new_geometry_query(field, query_relation, circle)
   }
 
-  /// Matches indexed shapes against one or more geometries using the specified [`QueryRelation`].
-  /// Components do not support dateline crossing.
+  /// Tests indexed Cartesian shapes against one or more geometries using
+  /// [`QueryRelation`]. For `Contains` with multiple geometries, every geometry
+  /// becomes a required clause and the result has a constant score.
   pub fn new_geometry_query<T, I>(
     field: &str,
     query_relation: QueryRelation,

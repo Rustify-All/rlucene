@@ -34,15 +34,13 @@ pub(crate) const SET_SIZE: usize = 1 << (SHIFT - 6);
 #[allow(dead_code)]
 pub(crate) const SET_MASK: usize = SET_SIZE - 1;
 
-/// **BulkScorer** that is used for pure disjunctions and disjunctions that have low values of
-/// `MinimumNumberShouldMatch` and dense clauses.
-///
-/// This scorer scores documents by batches of **4,096 docs**.
+/// Bulk scorer for disjunctions, especially dense clauses with a low minimum match count.
+/// The general path scores aligned windows of 4,096 document IDs. A single active scorer
+/// can collect directly across consecutive windows.
 pub struct BooleanScorer<S> {
-  // One bucket per doc ID in the window, present if scores are needed or if frequencies need to be
-  // counted
+  // Allocate a bucket per document in the window when scores or match counts are needed.
   pub(crate) buckets: Option<Box<[Bucket; SIZE]>>,
-  // This is basically an inlined FixedBitSet... seems to help with bound checks
+  // Inline the window’s bit set as 64 words to simplify indexing in the hot loop.
   pub(crate) matching: [u64; SET_SIZE],
   pub(crate) head: PriorityQueue<DisiWrapper<S>, HeadPriorityQueueCmp>,
   pub(crate) tail: PriorityQueue<DisiWrapper<S>, TailPriorityQueueCmp>,
@@ -119,7 +117,7 @@ where
       min_should_match,
       cost,
       needs_scores,
-      // Word reuse needs enough documents to amortize its per-word loop control.
+      // Use the per-word loop when estimated cost reaches one eighth of max_doc, rounded up.
       word_cache_min_cost: (i64::from(max_doc) + 7) / 8,
     })
   }
@@ -173,7 +171,8 @@ where
             bits |= 1u64 << (slot & 0x3f);
             *matching = bits;
             let bucket = &mut buckets[slot];
-            // Replay only checks against the minimum and clears the bucket.
+            // One match suffices on this path. Keep summing scores without counting further
+            // matches. Replay checks this flag and clears the bucket.
             bucket.freq = 1;
             bucket.score += w.scorer.score()? as f64;
             doc = w.scorer.next_doc()?;
@@ -236,11 +235,11 @@ where
       debug_assert!(w.doc < max);
       self.score_disi_wrapper_into_bitset(w, accept_docs, min, max)?;
     }
-    // take Ownership
+    // Move the score out so the stream can borrow the rest of the scorer during collection.
     let mut score = std::mem::take(&mut self.score);
     let mut stream = DocIdStreamView::new(self, base);
     let result = collector.collect_stream(&mut stream, &mut score);
-    // give back Ownership
+    // Restore the score before propagating a collector error.
     self.score = score;
     result?;
     for m in self.matching.iter_mut() {
@@ -274,7 +273,7 @@ where
                   .head
                   .take_top()
                   .ok_or_else(|| LuceneError::illegal_state("head queue is empty after update"))?;
-                // return tail_top back
+                // The head scorer was cheaper or tied. Put the unused tail scorer back.
                 self.tail.update_top_with_new_top(tail_top)?;
               } else {
                 // Advance the cheaper tail scorer and exchange the two queue heads.
@@ -313,7 +312,8 @@ where
     leads: &mut Vec<DisiWrapper<S>>,
   ) -> Result<()> {
     while max_freq < self.min_should_match && max_freq + self.tail.size() >= self.min_should_match {
-      // a match is still possible
+      // The head alone is short of the minimum, but the tail could still supply enough
+      // matches. Advance its cheapest remaining scorer into this window.
       let mut candidate = self
         .tail
         .pop()?
@@ -333,7 +333,8 @@ where
     }
 
     if max_freq >= self.min_should_match {
-      // There might be matches in other scorers from the tail too
+      // The window qualifies for replay. Include the remaining tail scorers so all
+      // matching clauses can contribute to frequencies and scores.
       for x in self.tail.get().into_iter() {
         leads.push(x);
         max_freq += 1;
@@ -402,7 +403,7 @@ where
       doc
     };
     w.doc = doc;
-    // reset the scorer that should be used for the general case
+    // Restore the shared scorer for later windows that require replay.
     collector.set_scorer(&mut self.score)?;
     Ok(())
   }
@@ -448,8 +449,8 @@ where
     }
 
     if self.min_should_match == 1 && max_freq == 1 {
-      // special case: only one scorer can match in the current window,
-      // we can collect directly
+      // With a minimum of one the tail is empty. Collect directly from the sole lead
+      // until the next head scorer’s window or the end of the requested range.
       let mut bulk_scorer = leads.remove(0);
 
       self.score_window_single_scorer(
@@ -464,7 +465,8 @@ where
       self.leads = leads;
       return Ok(top);
     }
-    // general case, collect through a bit set first and then replay
+    // Accumulate candidate documents in the bit set and check per-document frequencies
+    // during replay when multiple matches are required.
     self.score_window_multiple_scorers(
       collector,
       accept_docs,

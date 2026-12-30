@@ -834,8 +834,9 @@ pub trait BaseIndexFileFormatTestCase: Sized {
     let dir = new_directory_shared(random)?;
     let dir = self.apply_created_version_major(random, dir)?;
 
-    // Do not use newMergePolicy that might return a MockMergePolicy that ignores the no-CFS ratio.
-    // Do not use RandomIndexWriter, which will change things up.
+    // Choose a policy that honors a zero compound-file ratio. A random
+    // policy might ignore it, and a randomized writer can change the
+    // configuration during indexing.
     let mut merge_policy = new_tiered_merge_policy(random)?;
     MergePolicy::<DirEnum>::get_base_mut(&mut merge_policy).set_no_cfs_ratio(0.0)?;
     let mut config = IndexWriterConfig::with_analyzer(MockAnalyzer::new(random))?;
@@ -1144,8 +1145,8 @@ pub trait BaseIndexFileFormatTestCase: Sized {
               Err(error) => Err(error),
             }
           } else {
-            // Disable errors on open_input until the next iteration, or slowExists can trip a
-            // scarier assertion.
+            // Stop injecting open failures before the commit so a file
+            // existence check cannot turn a simulated error into an assertion failure.
             dir.set_random_io_exception_rate_on_open(0.0);
             writer.commit().map(|_| ())
           };

@@ -180,7 +180,8 @@ pub struct BuiltinQueryScorer<ST: ScorerTypes> {
 pub trait IntoQueryScorer<ST: ScorerTypes> {
   fn into_query_scorer(self) -> BuiltinQueryScorer<ST>;
 
-  /// Consume an existing box, retaining its allocation when the destination is boxed.
+  /// Consumes a boxed scorer. The default moves the value out. Concrete dispatch
+  /// implementations can pass the existing box directly to the owner.
   fn into_query_scorer_from_box(self: Box<Self>) -> BuiltinQueryScorer<ST>
   where
     Self: Sized,
@@ -189,10 +190,12 @@ pub trait IntoQueryScorer<ST: ScorerTypes> {
   }
 }
 
-// Scorer's GATs remain on the concrete implementations. This private vtable
-// exposes their operations while public borrowed views retain the same owner.
+// The concrete scorers retain their generic associated types. This private
+// dispatch trait exposes operations on them without moving the state behind
+// borrowed scorer views.
 trait ScorerDispatch<ST: ScorerTypes>: DocIdSetIterator {
-  // Widen only across the vtable so the result can travel in registers on ARM64.
+  // Widen document IDs at the dispatch boundary to allow register returns
+  // on ARM64. The document iterator itself still uses i32 IDs.
   fn next_doc_i64(&mut self) -> Result<i64> {
     self.next_doc().map(i64::from)
   }

@@ -33,19 +33,13 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_boolean_supplier::IOBooleanSupplier;
 use std::marker::PhantomData;
 
-/// Iterator to seek [`seek_ceil(BytesRef)`](TermsEnum::seek_ceil),
-/// [`seek_exact(BytesRef)`](TermsEnum::seek_exact) or step through
-/// [`next`](BytesRefIterator::next) terms to obtain frequency information
-/// [`doc_freq`](TermsEnum::doc_freq), [`PostingsEnum`] or [`ImpactsEnum`] for
-/// the current term [`postings`](TermsEnum::postings).
+/// A cursor over terms in strictly increasing byte order. For valid UTF-8 this agrees with
+/// Unicode scalar value order. New cursors are unpositioned. Use
+/// [`next`](BytesRefIterator::next) or a supported seek to position the cursor before
+/// requesting the current term, its statistics, [`PostingsEnum`] or [`ImpactsEnum`].
 ///
-/// Term enumerations are always ordered by [`BytesRef`], which is
-/// Unicode sort order if the terms are UTF-8 bytes. Each term in the
-/// enumeration is greater than the one before it.
-///
-/// The [`TermsEnum`] is unpositioned when you first obtain it, and you must first
-/// successfully call [`next()`](BytesRefIterator::next) or one of the `seek`
-/// methods.
+/// [`Self::seek_exact`] requires a match. [`Self::seek_ceil`] can also position the cursor
+/// on the next greater term.
 pub trait TermsEnum: BytesRefIterator {
   type AttributeSource<'a>: AttributeSource
   where
@@ -57,10 +51,8 @@ pub trait TermsEnum: BytesRefIterator {
   fn attributes(&self) -> Result<Self::AttributeSource<'_>>;
   /// Returns the related attribute source mutably.
   fn attributes_mut(&mut self) -> Result<Self::AttributeSourceMut<'_>>;
-  /// Attempts to seek to the exact term.
-  ///
-  /// Returns `true` if the term is found; `false` if the enum is
-  /// unpositioned.
+  /// Seeks the exact term. Returns `true` on a match. A miss returns `false` and leaves the
+  /// cursor unpositioned.
   fn seek_exact<BS: ByteSource>(&mut self, term: &BytesRef<BS>) -> Result<bool>;
   type PreparedSeek<BS: ByteSource>: IOBooleanSupplier<Self, BS>;
 
@@ -90,27 +82,13 @@ pub trait TermsEnum: BytesRefIterator {
   /// by [`ord()`](TermsEnum::ord). The target ordinal may be before or
   /// after the current ordinal, and must be within bounds.
   fn seek_exact_with_ord(&mut self, ord: i64) -> Result<()>;
-  /// Expert: Seeks a specific position by [`TermState`](crate::core::index::term_state::TermState) previously obtained
-  /// from [`term_state()`](TermsEnum::term_state). Callers should
-  /// maintain the [`TermState`](crate::core::index::term_state::TermState) to use this method.
-  /// Low-level implementations may position the [`TermsEnum`] without
-  /// re-seeking the term dictionary.
+  /// Restores the position for `term` from a matching [`Self::term_state`]. A codec may
+  /// avoid searching the dictionary again. Reuse the state with the original cursor or a
+  /// compatible cursor for the same field and segment. Never transfer a segment state
+  /// across segments. An incompatible state can leave the cursor in an unspecified state.
   ///
-  /// Seeking by [`TermState`](crate::core::index::term_state::TermState) should only be used if the state was obtained
-  /// from the same [`TermsEnum`] instance.
-  ///
-  /// **NOTE**: Using this method with an incompatible [`TermState`](crate::core::index::term_state::TermState) might
-  /// leave this [`TermsEnum`] in an undefined state. On a segment level,
-  /// [`TermState`](crate::core::index::term_state::TermState) instances are compatible only if the source and target
-  /// [`TermsEnum`] operate on the same field. If operating on segment level,
-  /// [`TermState`](crate::core::index::term_state::TermState) instances must not be used across segments.
-  ///
-  /// **NOTE**: A seek by [`TermState`](crate::core::index::term_state::TermState) might not restore the
-  /// [`AttributeSource`]'s state. [`AttributeSource`] states must be
-  /// maintained separately if this method is used.
-  ///
-  /// - `term`: the term the [`TermState`](crate::core::index::term_state::TermState) corresponds to
-  /// - `state`: the [`TermState`](crate::core::index::term_state::TermState)
+  /// The saved state may omit [`AttributeSource`] data. Preserve and restore any needed
+  /// attributes separately.
   fn seek_exact_with_state<BS: ByteSource>(
     &mut self,
     term: &BytesRef<BS>,
@@ -124,46 +102,32 @@ pub trait TermsEnum: BytesRefIterator {
   /// unsupported). Do not call this when the enum is unpositioned.
   fn ord(&self) -> Result<i64>;
 
-  /// Returns the number of documents containing the current term.
-  /// Do not call this when the enum is unpositioned.
-  /// Equivalent to [`SeekStatus::End`] when exhausted.
+  /// Returns the number of documents containing the current term, without filtering deleted
+  /// documents. Only call this while the cursor is positioned on a term.
   fn doc_freq(&mut self) -> Result<i32>;
 
-  /// Returns the total number of occurrences of this term across all
-  /// documents (the sum of `freq()` for each doc that has this term).
-  ///
-  /// Note: like other term measures, this does not take deleted documents
-  /// into account.
+  /// Sums the current term’s per-document frequencies, including occurrences in deleted
+  /// documents.
   fn total_term_freq(&mut self) -> Result<i64>;
 
   type PostingsEnum: PostingsEnum;
-  /// Get [`PostingsEnum`] for the current term. Do not call this when the
-  /// enum is unpositioned. This method will not return `None`.
+  /// Opens postings for the current term with document IDs and frequencies. This delegates
+  /// to [`Self::postings_with_flags`] with [`FREQS`], without requesting proximity data.
+  /// Pass a previous iterator for possible reuse.
   ///
-  /// **NOTE**: The returned iterator may include deleted documents.
-  /// Deleted documents must be checked separately.
-  ///
-  /// Use this method if you only require documents and frequencies,
-  /// and do not need any proximity data.
-  /// This is equivalent to [`postings(reuse,
-  /// PostingsEnum::FREQS)`](TermsEnum::postings_with_flags).
-  ///
-  /// - `reuse`: a prior [`PostingsEnum`] for possible reuse See also:
-  ///   `postings_with_flags`.
+  /// Position the term cursor first. Success always yields an iterator. Check live docs
+  /// separately to exclude deleted documents.
   fn postings(&mut self, reuse: Option<Self::PostingsEnum>) -> Result<Self::PostingsEnum> {
     self.postings_with_flags(reuse, FREQS as i32)
   }
 
-  /// Get [`PostingsEnum`] for the current term, with control over whether
-  /// freqs, positions, offsets or payloads are required. Do not call this
-  /// when the enum is unpositioned. This method will not return `None`.
+  /// Opens a [`PostingsEnum`] for the current term. Position the term
+  /// iterator first. Pass an optional previous iterator for reuse and
+  /// flags indicating whether frequencies, positions, offsets or payloads
+  /// are needed. See [`FREQS`] for the frequency flag.
   ///
-  /// **NOTE**: The returned iterator may include deleted documents,
-  /// so deleted documents must be checked on top of the [`PostingsEnum`].
-  ///
-  /// - `reuse`: a prior [`PostingsEnum`] for possible reuse
-  /// - `flags`: specifies which optional per-document values you require (see
-  ///   [`PostingsEnum::FREQS`](FREQS))
+  /// A successful call always returns an iterator. It may include deleted
+  /// documents, so callers that need live documents must filter them.
   fn postings_with_flags(
     &mut self,
     _reuse: Option<Self::PostingsEnum>,
@@ -178,20 +142,13 @@ pub trait TermsEnum: BytesRefIterator {
   }
 
   type ImpactsEnum: ImpactsEnum;
-  /// Return an [`ImpactsEnum`].
-  ///
-  /// See also: [`postings_with_flags`](TermsEnum::postings_with_flags).
+  /// Opens an [`ImpactsEnum`] for the current term with the requested postings features.
+  /// See [`Self::postings_with_flags`] for the flags.
   fn impacts(&mut self, flags: i32) -> Result<Self::ImpactsEnum>;
 
-  /// Expert: Returns the [`TermsEnum`]'s internal state to position the enum
-  /// without re-seeking the term dictionary.
-  ///
-  /// **NOTE**: A seek by [`TermState`](crate::core::index::term_state::TermState) might not capture the
-  /// [`AttributeSource`]'s state. Callers must maintain
-  /// [`AttributeSource`] states separately.
-  ///
-  /// See also: [`TermState`](crate::core::index::term_state::TermState),
-  /// [`seek_exact_with_state`](TermsEnum::seek_exact_with_state).
+  /// Captures the current position for [`Self::seek_exact_with_state`]. Implementations
+  /// can use the result to avoid a dictionary lookup. Preserve any required [`AttributeSource`]
+  /// state separately.
   fn term_state(&mut self) -> Result<TermStateEnum>;
 }
 /// Represents returned result from `seek_ceil`.
@@ -1307,7 +1264,7 @@ where
   }
 }
 
-#[allow(clippy::large_enum_variant)] // Keep the statically dispatched terms iterator allocation-free.
+#[allow(clippy::large_enum_variant)] // Store cursors inline to avoid boxing for dispatch.
 pub enum TermsEnumWithUnsupportedPostingsAndAttributesWithEmptyIntersect<T> {
   WithPostingsAndAttributes(T),
   WithoutPostingsAndAttributes(FilteredTermsEnum<EmptyTermsEnum, AutomatonTermsEnum>),
@@ -1470,7 +1427,7 @@ where
   }
 }
 
-#[allow(clippy::large_enum_variant)] // Keep the statically dispatched terms iterator allocation-free.
+#[allow(clippy::large_enum_variant)] // Store cursors inline to avoid boxing for dispatch.
 pub enum TermsEnumWithUnsupportedFirstPostings<T> {
   None(EmptyTermsEnum),
   All(T),

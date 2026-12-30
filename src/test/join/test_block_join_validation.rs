@@ -102,8 +102,8 @@ fn test_next_doc_validation_for_to_parent_bjq() -> Result<()> {
   let mut random = random();
   let test = TestBlockJoinValidation::set_up(&mut random)?;
   let test_result = catch_unwind(AssertUnwindSafe(|| {
-    // TODO: This test is broken when score mode is None because BlockJoinScorer#scoreChildDocs does
-    // not advance the child approximation. Adjust this test once that is fixed.
+    // TODO: Include JoinScoreMode::None once score_child_docs can detect a parent
+    // match without advancing the child approximation to the parent.
     let valid_score_modes = [
       JoinScoreMode::Avg,
       JoinScoreMode::Max,

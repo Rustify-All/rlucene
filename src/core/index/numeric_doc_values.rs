@@ -17,14 +17,11 @@
 use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::util::error::lucene_error::Result;
-/// A per-document numeric value.
+/// A cursor over documents with a single numeric value.
 pub trait NumericDocValues: DocValuesIterator {
-  /// Returns the numeric value for the current document ID.
-  /// It is illegal to call this method after
-  /// [`DocValuesIterator::advance_exact`] returned `false`.
-  ///
-  /// # Returns
-  /// The numeric value for the current document ID.
+  /// Returns the current document’s `i64` value. Call only when positioned on a
+  /// document with a value. In particular, a `false` result from
+  /// [`DocValuesIterator::advance_exact`] leaves no value to read.
   fn long_value(&mut self) -> Result<i64>;
 
   /// Visits a borrowed cursor for an operation that can retain its concrete type.

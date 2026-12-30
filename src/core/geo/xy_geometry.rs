@@ -31,7 +31,9 @@ use crate::impl_from_for_enum;
 pub trait XYGeometry: Geometry {}
 
 pub type XYGeometryType<T> = Component2DEnum2<T, ComponentTree<T>>;
-/// Combines a nonempty slice of Cartesian geometries into a 2D component.
+/// Converts a single Cartesian geometry directly to its 2D component.
+/// For multiple geometries, builds a component tree. An empty slice
+/// returns an error.
 pub fn create<T>(xy_geometries: &[T]) -> Result<XYGeometryType<T::Component2D>>
 where
   T: XYGeometry,

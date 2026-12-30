@@ -51,18 +51,13 @@ use crate::core::util::numeric_utils::NumericUtils;
 use std::fmt::Display;
 use std::hash::{Hash, Hasher};
 
-/// SortField for [`SortedNumericDocValues`].
+/// Sorts by a representative value from [`SortedNumericDocValues`].
+/// [`SortedNumericSelector`] selects the minimum by default, even for reverse
+/// sorts. Use [`Self::with_selector`] to select the maximum instead.
 ///
-/// A SortedNumericDocValues contains multiple values for a field, so sorting with this technique
-/// "selects" a value as the representative sort value for the document.
-///
-/// By default, the minimum value in the list is selected as the sort value, but this can be
-/// customized.
-///
-/// Like sorting by string, this also supports sorting missing values as first or last, via
-/// [`SortFiledBase::set_missing_value`].
-///
-/// See also: [`SortedNumericSelector`]
+/// Pass a substitute of the matching numeric type to
+/// [`SortFiledBase::set_missing_value`] for documents with no values.
+/// The comparator reads the substitute according to the numeric sort type.
 #[derive(Clone)]
 pub struct SortedNumericSortField {
   /// Selects the representative value of a document with multiple values.
@@ -71,12 +66,8 @@ pub struct SortedNumericSortField {
   pub(crate) type_: SortFieldType,
 }
 impl SortedNumericSortField {
-  /// Creates a sort by the minimum value in the set for the document.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Name of the field to sort by. Must not be empty.
-  /// * `sort_field_type` - Type of values.
+  /// Sorts by each document’s minimum value in ascending order. Use a numeric
+  /// sort type (`Int`, `Long`, `Float` or `Double`) for `field`.
   pub fn new<T>(field: T, sort_field_type: SortFieldType) -> Result<Self>
   where
     T: Into<String>,
@@ -84,14 +75,8 @@ impl SortedNumericSortField {
     Self::with_reverse(field, sort_field_type, false)
   }
 
-  /// Creates a sort, possibly in reverse, by the minimum value in the set for
-  /// the document.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Name of the field to sort by. Must not be empty.
-  /// * `sort_field_type` - Type of values.
-  /// * `reverse` - `true` if natural order should be reversed.
+  /// Sorts by each document’s minimum numeric value. Set `reverse` to order
+  /// these minima from largest to smallest.
   pub fn with_reverse<T>(field: T, sort_field_type: SortFieldType, reverse: bool) -> Result<Self>
   where
     T: Into<String>,
@@ -103,16 +88,9 @@ impl SortedNumericSortField {
       SortedNumericSelectorType::Min,
     )
   }
-  /// Creates a sort, possibly in reverse, specifying how the sort value from
-  /// the document's set is selected.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Name of the field to sort by.
-  /// * `sort_field_type` - Type of values.
-  /// * `reverse` - `true` if natural order should be reversed.
-  /// * `selector` - Custom selector type for choosing the sort value from the
-  ///   set.
+  /// Selects each document’s minimum or maximum according to `selector`.
+  /// The numeric type determines how to interpret the values. `reverse` changes
+  /// the order of the selected values independently of the selector.
   pub fn with_selector<T>(
     field: T,
     sort_field_type: SortFieldType,
@@ -280,8 +258,8 @@ impl SortFiledBase for SortedNumericSortField {
   type FieldComparator = FieldComparatorEnum;
 
   fn get_comparator(&self, num_hits: usize, pruning: Pruning) -> Result<Self::FieldComparator> {
-    // we can use sort optimization with points if selector is MIN or MAX,
-    // because we can still build successful iterator over points in this case.
+    // For either extremum, a competitive document must have at least one
+    // point in the competitive range. Keep the requested pruning strategy.
     let is_min_or_max = matches!(
       self.selector,
       SortedNumericSelectorType::Max | SortedNumericSelectorType::Min

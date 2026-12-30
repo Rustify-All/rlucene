@@ -14,6 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Character n-gram tokenizers and filters.
+//! Character n-gram tokenization.
 
 pub mod n_gram_tokenizer;

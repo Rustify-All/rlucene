@@ -24,8 +24,9 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::error::lucene_error::Result;
 
-/// [`ImpactsEnum`] that doesn't index impacts but implements the API in a legal way.
-/// This is typically used for short postings that do not need skipping.
+/// Adapts postings without indexed impacts, typically short lists that need no skipping.
+/// Shallow advances do nothing. A single level through `NO_MORE_DOCS` reports the conservative
+/// bound `(i32::MAX, 1)` for frequency and norm while the delegate supplies the actual postings.
 pub struct SlowImpactsEnum<P> {
   pub(crate) delegate: P,
 }

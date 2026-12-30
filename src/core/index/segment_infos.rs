@@ -49,121 +49,83 @@ use std::io::{Error, ErrorKind, Write};
 /// Optional destination for diagnostics when loading `segments_N` files.
 static INFO_STREAM: Mutex<Option<OutputEnum>> = Mutex::new(None);
 
-/// Tracks segment metadata for an index and manages its files on disk.
-/// Each [`SegmentCommitInfo`] describes one segment at a particular commit.
+/// Tracks the segments in an index commit, in index order. Each [`SegmentCommitInfo`]
+/// combines a segment’s immutable metadata with its deletion counts and update files.
+/// The highest published `segments_N` generation is the latest commit. Older files
+/// can remain because deletion is deferred or the
+/// [`IndexDeletionPolicy`](crate::core::index::index_deletion_policy::IndexDeletionPolicy)
+/// retains them. Readers ignore `pending_segments_N` during commit discovery.
 ///
-/// The active segments in the index are stored in the segment info file,
-/// `segments_N`. There may be one or more `segments_N` files in the index;
-/// however, the one with the largest generation is the active one (when older
-/// `segments_N` files are present it's because they temporarily cannot be
-/// deleted, or a custom
-/// [`IndexDeletionPolicy`](crate::core::index::index_deletion_policy) is in use).
-/// This file lists each segment by name and has details about the codec and
-/// generation of deletes.
+/// # Current `segments_N` layout
 ///
-/// Files:
+/// The writer emits the following data in order. Fixed-width integers in the
+/// commit records use big-endian byte order. `VInt` and `VLong` are variable-length
+/// encodings.
 ///
-/// - `segments_N`: Header, LuceneVersion, Version, NameCounter, SegCount,
-///   MinSegmentLuceneVersion, `<SegName, SegID, SegCodec, DelGen,
-///   DeletionCount, FieldInfosGen, DocValuesGen,
-///   UpdatesFiles><sup>SegCount</sup>, CommitUserData, Footer
+/// 1. An [index header](CodecUtil::write_index_header) for `segments` with the
+///    format version, a fresh 16-byte commit ID and the base-36 generation suffix.
+/// 2. The writing Lucene version as three `VInt` values (major, minor and bug fix),
+///    followed by the index creation major as another `VInt`.
+/// 3. The index change version (64 bits), the counter for naming new segments
+///    (`VLong`) and the segment count (32 bits).
+/// 4. For a nonempty index, the oldest segment writer version as three `VInt`
+///    values. This can differ from the oldest version that contributed documents
+///    to a merged segment.
+/// 5. One record per segment, as described below.
+/// 6. The application’s commit data as a string-to-string map, followed by the
+///    [codec footer](CodecUtil::write_footer) and its checksum. See
+///    [`IndexWriter::set_live_commit_data`](crate::core::index::index_writer::IndexWriter::set_live_commit_data).
 ///
-/// Data types:
+/// # Per-segment record
 ///
-/// - `Header` -> [`IndexHeader`](CodecUtil::write_index_header)
-/// - `LuceneVersion` -> Which Lucene code [`Version`] was used for this commit,
-///   written as three
-///   [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint):
-///   major, minor, bugfix
-/// - `MinSegmentLuceneVersion` -> Lucene code [`Version`] of the oldest
-///   segment, written as three
-///   [`DataOutput::write_vint`](crate::core::store::data_output::DataOutput::write_vint):
-///   major, minor, bugfix; this is only written only if there's at least one
-///   segment
-/// - `NameCounter`, `SegCount`, `DeletionCount` ->
-///   [`DataOutput::write_int`](crate::core::store::data_output::DataOutput::write_int)
-/// - `Generation`, `Version`, `DelGen`, [`Checksum`](crate::core::store::checksum::Checksum),
-///   `FieldInfosGen`,
-///   `DocValuesGen` ->
-///   [`DataOutput::write_long`](crate::core::store::data_output::DataOutput::write_long)
-/// - `SegID` ->
-///   [`DataOutput::write_byte`](crate::core::store::data_output::DataOutput::write_byte)
-/// - `SegName`, `SegCodec` ->
-///   [`DataOutput::write_string`](crate::core::store::data_output::DataOutput::write_string)
-/// - `CommitUserData` ->
-///   [`DataOutput::write_map_of_strings`](crate::core::store::data_output::DataOutput::write_map_of_strings)
-/// - `UpdatesFiles` ->
-///   Map<[`DataOutput::write_int`](crate::core::store::data_output::DataOutput::write_int),
-///   [`DataOutput::write_set_of_strings`](crate::core::store::data_output::DataOutput::write_set_of_strings)>
-/// - `Footer` -> [`CodecUtil::write_footer`]
+/// 1. The segment name used as its file prefix, its 16-byte segment ID and the
+///    name of the codec that wrote it. Both names are strings.
+/// 2. The live-document generation (64 bits) and the hard deletion count (32 bits).
+/// 3. The FieldInfos and DocValues generations (64 bits each) and the soft deletion
+///    count (32 bits). A generation of `-1` means there is no corresponding update
+///    file. The soft count excludes hard-deleted documents.
+/// 4. A one-byte marker, followed by the 16-byte segment commit ID when the marker
+///    is one. Zero means the ID is absent. Format [`VERSION_74`] omits this entire
+///    field. The marker was added in [`VERSION_86`].
+/// 5. A string set of updated FieldInfos file names. Next comes the number of
+///    updated DocValues fields (32 bits), followed for each field by its number
+///    (32 bits) and a string set of update file names.
 ///
-/// Field Descriptions:
-///
-/// - `Version` counts how often the index has been changed by adding or
-///   deleting documents.
-/// - `NameCounter` is used to generate names for new segment files.
-/// - `SegName` is the name of the segment, and is used as the file name prefix
-///   for all of the files that compose the segment's index.
-/// - `DelGen` is the generation count of the delete file. If this is `-1`,
-///   there are no deletes. Anything above zero means there are deletes stored
-///   by [`LiveDocsFormat`](crate::core::codecs::live_docs_format).
-/// - `DeletionCount` records the number of deleted documents in this segment.
-/// - `SegCodec` is the [`Codec::get_name`] of the codec that encoded this segment.
-/// - `SegID` is the identifier of the Codec that encoded this segment.
-/// - `CommitUserData` stores optional user-supplied opaque
-///   [`HashMap<String, String>`] data that was passed to
-///   [`IndexWriter::set_live_commit_data`](crate::core::index::index_writer::IndexWriter::set_live_commit_data).
-/// - `FieldInfosGen` is the generation count of the fieldInfos file. If this is
-///   `-1`, there are no updates to the fieldInfos in that segment. Anything
-///   above zero means there are updates to fieldInfos stored by
-///   [`FieldInfosFormat`](crate::core::codecs::field_infos_format::FieldInfosFormat).
-/// - `DocValuesGen` is the generation count of the updatable DocValues. If this
-///   is `-1`, there are no updates to DocValues in that segment. Anything above
-///   zero means there are updates to DocValues stored by
-///   [`DocValuesFormat`](crate::core::codecs::doc_values_format::DocValuesFormat).
-/// - `UpdatesFiles` stores the set of files that were updated in that segment
-///   per field.
-///
-/// # Note
-/// This module is experimental and subject to change.
+/// This API is experimental and subject to change.
 pub struct SegmentInfos<D> {
   /// Used to name new segments.
   pub counter: i64,
   /// Counts how often the index has been changed.
   pub version: i64,
-  /// Generation of the "segments_N" for the next commit.
+  /// Current generation. Reserve the next one before creating the pending
+  /// segments file so a failed attempt does not reuse the same name.
   generation: i64,
-  /// Generation of the "segments_N" file we last successfully read or wrote.
-  // A failed write can advance generation without changing this last successful value.
+  /// Generation of the last successfully read or written `segments_N`.
+  /// A failed write can advance `generation` without advancing this value.
   last_generation: i64,
-  /// Opaque `HashMap<String, String>` that user can specify during
-  /// `IndexWriter::commit`.
+  /// Application metadata associated with the commit.
   pub user_data: HashMap<String, String>,
   /// Segments in this commit, in index order.
   pub(crate) segments: Vec<SegmentCommitInfo<D>>,
   /// [`SegmentCommitInfo`]s removed from `segments` but still needed by
   /// concurrent reader-pool work.
   pub(crate) dropped_segment_commit_infos: HashMap<Arc<str>, SegmentCommitInfo<D>>,
-  /// ID for this commit; only written starting with Lucene 5.0.
+  /// Commit ID read from the segments file header. Writing a file generates a new ID
+  /// without changing this stored value.
   id: Option<[u8; StringHelper::ID_LENGTH]>,
-  /// Which Lucene version wrote this commit?
+  /// Lucene version read from the commit header, if available.
   lucene_version: Option<Version>,
-  /// Version of the oldest segment in the index, or `None` if there are no
-  /// segments.
+  /// Oldest segment writer version recorded by the loaded commit, if present.
   min_segment_lucene_version: Option<Version>,
   /// The Lucene version major that was used to create the index.
   index_created_version_major: i32,
-  // Only true after prepare_commit has been called and
-  // before finish_commit is called
+  // A synced pending file awaits publication or rollback.
   pub(crate) pending_commit: bool,
 }
 
 impl<D> SegmentInfos<D> {
-  /// Creates a new instance.
-  ///
-  /// # Arguments
-  /// - `index_created_version_major`: The Lucene version major at index
-  ///   creation time, or 6 if the index was created before 7.0.
+  /// Creates an empty segment list for the supplied index creation major. The
+  /// supported range starts at 6 and ends at the current Lucene major version.
   pub fn new(index_created_version_major: i32) -> Result<SegmentInfos<D>> {
     if index_created_version_major > LATEST.major {
       return Err(LuceneError::illegal_argument(format!(
@@ -191,9 +153,8 @@ impl<D> SegmentInfos<D> {
       pending_commit: false,
     })
   }
-  /// Returns [`SegmentCommitInfo`] at the provided index.
-  /// Returns the [`SegmentCommitInfo`] for the given ID, looking in live
-  /// segments first and then in segments retained after being dropped.
+  /// Looks up the segment by ID. Search live segments first, then those
+  /// retained after being dropped. Returns `None` if neither contains the ID.
   pub fn index_of(&self, seg_id: &str) -> Option<&SegmentCommitInfo<D>> {
     self
       .segments
@@ -230,7 +191,7 @@ impl<D> SegmentInfos<D> {
     self.dropped_segment_commit_infos.get_mut(seg_id)
   }
 
-  /// Get the segments_N filename in use by this segment infos.
+  /// Derives the published segments file name from `last_generation`.
   pub fn get_segments_file_name(&self) -> Option<String> {
     IndexFileNames::file_name_from_generation(IndexFileNames::SEGMENTS, "", self.last_generation)
   }
@@ -245,23 +206,13 @@ impl<D> SegmentInfos<D> {
     }
   }
 
-  /// Since Lucene 5.0, every commit (`segments_N`) writes a unique id. This
-  /// will return that id.
+  /// Borrows the commit ID loaded from a segments file, if available.
   pub fn get_id(&self) -> Option<&[u8; StringHelper::ID_LENGTH]> {
     self.id.as_ref()
   }
-  /// Read a particular `segment_file_name`. This may return an error if a commit
-  /// is in process.
-  ///
-  /// # Arguments
-  ///
-  /// - [`Directory`]: Directory containing the segment file.
-  /// - `Segment_file_name`: The segment file to load.
-  ///
-  /// # Errors
-  ///
-  /// - Returns [`LuceneErrorKind::CorruptIndex`] if the index is corrupt.
-  /// - Returns [`LuceneError`] for any low-level IO error.
+  /// Loads the specified segments file from `directory` using the default minimum
+  /// supported creation major. A concurrent commit can remove the selected file.
+  /// Returns an error for incompatible versions, corrupt data or I/O failures.
   pub fn read_commit(directory: Arc<D>, segment_file_name: &str) -> Result<SegmentInfos<D>>
   where
     D: Directory,
@@ -269,14 +220,10 @@ impl<D> SegmentInfos<D> {
     Self::read_commit_with_file_min_version(directory, segment_file_name, *MIN_SUPPORTED_MAJOR)
   }
 
-  /// Reads a particular `segment_file_name`, as long as the commits
-  /// [`SegmentInfos::get_index_created_version_major`](SegmentInfos::get_index_created_version_major)
-  /// is strictly greater than the provided minimum supported major version.
-  ///
-  /// If the commits version is older,
-  /// [`LuceneErrorKind::IndexFormatTooOld`]
-  /// will be returned.
-  /// Note that this may return an `Err` if a commit is in process.
+  /// Reads the commit in `segment_file_name`. The major version that created
+  /// the index must be at least `min_supported_major_version`. An older
+  /// version produces [`LuceneErrorKind::IndexFormatTooOld`]. Opening the
+  /// commit may also fail while it is still being written.
   pub fn read_commit_with_file_min_version(
     directory: Arc<D>,
     segment_file_name: &str,
@@ -324,7 +271,8 @@ impl<D> SegmentInfos<D> {
     IOUtils::use_or_suppress_caught_result(read_result, close_result)
   }
 
-  /// Read the commit from the provided [`ChecksumIndexInput`].
+  /// Reads the commit from a [`ChecksumIndexInput`] using the default minimum
+  /// supported creation major and the supplied generation for the header suffix.
   pub fn read_commit_with_input<II>(
     directory: Arc<D>,
     input: &mut II,
@@ -336,7 +284,8 @@ impl<D> SegmentInfos<D> {
   {
     Self::read_commit_impl(directory, input, generation, *MIN_SUPPORTED_MAJOR)
   }
-  /// Read the commit from the provided [`ChecksumIndexInput`].
+  /// Checks the commit header and creation major before parsing segment records.
+  /// Once the format is recognized, verify the footer even after a read failure.
   pub fn read_commit_impl<II>(
     directory: Arc<D>,
     input: &mut II,
@@ -349,8 +298,8 @@ impl<D> SegmentInfos<D> {
   {
     let mut format = -1;
     let read_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Self> {
-      // NOTE: as long as we want to return index_format_too_old (vs
-      // corrupt_index), we need to read the magic ourselves.
+      // Check the magic separately to report an unsupported old format before
+      // attempting to decode the rest of the header.
       let magic = CodecUtil::read_be_int(input)?;
       if magic != CodecUtil::CODEC_MAGIC {
         return Err(LuceneError::index_format_too_old_with_version(
@@ -362,7 +311,7 @@ impl<D> SegmentInfos<D> {
       }
       format = CodecUtil::check_header_no_magic(input, "segments", VERSION_74, VERSION_CURRENT)?;
 
-      // Read the ID
+      // Read the commit ID and verify the generation suffix against the file name.
       let mut id = [0u8; StringHelper::ID_LENGTH];
       let id_len = id.len();
       debug_assert!(id_len <= i32::MAX as usize);
@@ -443,7 +392,7 @@ impl<D> SegmentInfos<D> {
     }
 
     if num_segments > 0 {
-      // Read minSegmentLuceneVersion
+      // Only nonempty commits record the oldest segment version.
       infos.min_segment_lucene_version = Some(Version::from_bits(
         input.read_vint()?,
         input.read_vint()?,
@@ -534,7 +483,7 @@ impl<D> SegmentInfos<D> {
       let dv_update_files = if num_dv_fields == 0 {
         HashMap::new()
       } else {
-        // num_dv_fields comes from the input and may be corrupted.
+        // Avoid reserving memory based on an untrusted field count.
         let mut map = HashMap::new();
         for _ in 0..num_dv_fields {
           map.insert(CodecUtil::read_be_int(input)?, input.read_set_of_strings()?);
@@ -582,7 +531,7 @@ impl<D> SegmentInfos<D> {
       }
     }
     infos.user_data = input.read_map_of_strings()?;
-    // LUCENE-6299: check we are in bounds
+    // Check the sum of max_doc across all segments against the index limit.
     if total_docs > i64::from(get_actual_max_docs()) {
       return Err(LuceneError::corrupt_index(format!(
         "Too many documents: an index cannot exceed {} but readers have total maxDoc={}",
@@ -603,7 +552,7 @@ impl<D> SegmentInfos<D> {
         if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_))
           && name.starts_with("Lucene") =>
       {
-        // A missing Lucene codec may be a former default that moved to the backward codecs.
+        // Preserve the Lucene compatibility diagnostic for an unknown Lucene codec name.
         Err(LuceneError::illegal_argument(format!(
           "Could not load codec '{name}'. Did you forget to add lucene-backward-codecs.jar?"
         )))
@@ -652,7 +601,7 @@ impl<D> SegmentInfos<D> {
       ))
     })?;
 
-    // Always advance the generation on writing
+    // Reserve the generation before creating the pending file, even if this write fails.
     self.generation = next_generation;
 
     let mut success = false;
@@ -674,9 +623,9 @@ impl<D> SegmentInfos<D> {
     if success {
       self.pending_commit = true;
     } else {
-      // We hit an error above; try to close the file but suppress any non-tragic error.
+      // Attempt to close the output without masking the original write failure.
       IOUtils::close_while_handling_exception(segn_output.as_mut());
-      // Try not to leave a truncated segments_N file in the index.
+      // Remove any incomplete pending_segments_N file on a best-effort basis.
       IOUtils::delete_files_ignoring_exceptions(directory, std::iter::once(&segment_file_name));
     }
     unwrap_caught_result!(result)
@@ -707,15 +656,14 @@ impl<D> SegmentInfos<D> {
 
     out.write_vint(self.index_created_version_major)?;
     CodecUtil::write_be_long(out, self.version)?;
-    // Persist the counter used to generate new segment names.
+    // The name counter uses a VLong independently of the fixed-width change version.
     out.write_vlong(self.counter)?;
     CodecUtil::write_be_int(out, self.segments.len().try_convert()?)?;
 
     if self.size() > 0 {
       let mut min_segment_version: Option<&Version> = None;
-      // We do a separate loop up front so we can write the
-      // minSegmentVersion before any SegmentInfo; this makes
-      // it cleaner to return IndexFormatTooOldExc at read time:
+      // Write the oldest segment writer version before the records. Empty commits
+      // omit this triple.
       for si_per_commit in self.segments.iter() {
         let segment_version = si_per_commit.info.version.as_ref().ok_or_else(|| {
           LuceneError::illegal_state(format!(
@@ -779,8 +727,8 @@ impl<D> SegmentInfos<D> {
       }
       CodecUtil::write_be_int(out, soft_del_count)?;
 
-      // A segment upgraded outside the writer can lack a commit ID. Record whether the ID is
-      // present and check its length before writing it.
+      // A segment upgraded outside the writer can lack a commit ID. Write a presence
+      // marker and, for a present ID, check its fixed width in debug builds.
       if let Some(sci_id) = si_per_commit.get_id() {
         out.write_byte(1)?;
         let sci_id_len = sci_id.len();
@@ -828,18 +776,17 @@ impl<D> SegmentInfos<D> {
     };
 
     for segment_commit_info in self.segments.iter() {
-      // debug_assert!(segment_commit_info.info.codec.is_some());
-      // Use add so the clone performs the usual segment validation before insertion.
+      // Use add so each cloned segment passes the usual minimum-version check.
       cloned.add(segment_commit_info.clone())?;
     }
     Ok(cloned)
   }
-  /// Returns the version number when this [`SegmentInfos`] was generated.
+  /// Returns the index change version, independent of the segments file generation.
   pub fn get_version(&self) -> i64 {
     self.version
   }
 
-  /// Returns the current generation.
+  /// Returns the current generation, including any pending or failed write attempt.
   pub fn get_generation(&self) -> i64 {
     self.generation
   }
@@ -862,7 +809,9 @@ impl<D> SegmentInfos<D> {
     self.counter = other.counter;
   }
 
-  /// Set the generation to be used for the next commit.
+  /// Sets the generation from which the next pending file name is computed.
+  /// The generation cannot move backwards. The next write increments it
+  /// before trying to create the file.
   pub fn set_next_write_generation(&mut self, generation: i64) -> Result<()> {
     if generation < self.generation {
       return Err(LuceneError::illegal_state(format!(
@@ -874,7 +823,8 @@ impl<D> SegmentInfos<D> {
     Ok(())
   }
 
-  /// Rollback a pending commit.
+  /// Clears the pending state and attempts to delete the unpublished segments file.
+  /// The reserved generation remains consumed.
   pub fn rollback_commit<D2>(&mut self, directory: &D2)
   where
     D2: Directory,
@@ -882,30 +832,25 @@ impl<D> SegmentInfos<D> {
     if self.pending_commit {
       self.pending_commit = false;
 
-      // We try to clean up our pending_segments_N
+      // Remove the pending file if it still exists.
 
-      // Must carefully compute file_name from "generation"
-      // since last_generation isn't incremented:
+      // Use the reserved generation. The last published generation has not advanced.
       if let Some(pending) = IndexFileNames::file_name_from_generation(
         IndexFileNames::PENDING_SEGMENTS,
         "",
         self.generation,
       ) {
-        // Suppress, so we keep returning the original error in our
-        // caller
+        // Keep cleanup errors from masking the failure that triggered rollback.
         IOUtils::delete_files_ignoring_exceptions(directory, std::iter::once(&pending));
       }
     }
   }
-  /// Call this to start a commit. This writes the new segments file, but
-  /// writes an invalid checksum at the end, so that it is not visible to
-  /// readers. Once this is called, you must call
-  /// [`finish_commit`](SegmentInfos::finish_commit) to complete the
-  /// commit or [`rollback_commit`](SegmentInfos::rollback_commit) to abort
-  /// it.
+  /// Prepares a commit without publishing it. Call [`Self::changed`] first if the
+  /// segment list changed. This syncs directory metadata, writes a complete
+  /// `pending_segments_N` file including its checksum, closes it and syncs the file.
   ///
-  /// Note: [`changed()`](SegmentInfos::changed) should be called prior to
-  /// this method if changes have been made to this [`SegmentInfos`] instance.
+  /// Call [`Self::finish_commit`] to publish it or [`Self::rollback_commit`] to discard
+  /// it. A second preparation fails while the previous commit remains pending.
   pub fn prepare_commit<D2>(&mut self, directory: &D2) -> Result<()>
   where
     D2: Directory,
@@ -923,8 +868,8 @@ impl<D> SegmentInfos<D> {
     Ok(())
   }
 
-  /// Returns all file names referenced by [`SegmentInfo`](crate::core::index::segment_info::SegmentInfo). The returned
-  /// collection is recomputed on each invocation.
+  /// Builds a fresh set of base files, live documents and update files for the
+  /// current segments. Optionally include the last published segments file name.
   pub fn files(&self, include_segments_file: bool) -> Result<HashSet<String>> {
     let size = self.size();
     if size == 1 && !include_segments_file {
@@ -963,7 +908,8 @@ impl<D> SegmentInfos<D> {
     })
   }
 
-  /// Returns the committed `segments_N` filename.
+  /// Publishes the prepared file by renaming it to `segments_N` and syncing directory
+  /// metadata. Returns the final name and records the generation only after success.
   pub fn finish_commit<D2>(&mut self, directory: &D2) -> Result<String>
   where
     D2: Directory,
@@ -1003,7 +949,7 @@ impl<D> SegmentInfos<D> {
     }));
 
     if !success_rename_and_sync {
-      // deletes pending_segments_N:
+      // Clear the pending state and try to remove the temporary name if it still exists.
       self.rollback_commit(directory);
     }
     let dest = unwrap_caught_result!(result)?;
@@ -1011,11 +957,8 @@ impl<D> SegmentInfos<D> {
     self.last_generation = self.generation;
     Ok(dest)
   }
-  /// Writes and syncs to the Directory, taking care to remove the segment
-  /// file on error.
-  ///
-  /// Note: [`changed()`](SegmentInfos::changed) should be called prior to
-  /// this method if changes have been made to this [`SegmentInfos`] instance.
+  /// Prepares and publishes a commit, attempting cleanup on failure. Call
+  /// [`Self::changed`] before committing changes to the segment list.
   pub fn commit<D2>(&mut self, dir: &D2) -> Result<()>
   where
     D2: Directory,
@@ -1029,7 +972,8 @@ impl<D> SegmentInfos<D> {
     &self.user_data
   }
 
-  /// Sets the commit data.
+  /// Replaces the application metadata, clearing it for `None`. Optionally increment
+  /// the index change version.
   pub fn set_user_data(
     &mut self,
     data: Option<HashMap<String, String>>,
@@ -1046,8 +990,8 @@ impl<D> SegmentInfos<D> {
     }
   }
 
-  /// Replaces all segments in this instance, but keeps generation, version,
-  /// counter so that future commits remain write-once.
+  /// Adopts the other segment list, last published generation and user data. Keep
+  /// this instance’s write generation, version and counter for future writes.
   pub fn replace(&mut self, other: Self) -> Result<()> {
     self.rollback_segment_infos(other.segments)?;
     self.last_generation = other.last_generation;
@@ -1055,15 +999,14 @@ impl<D> SegmentInfos<D> {
     Ok(())
   }
 
-  /// Returns the sum of all segment's `max_docs`. Note that this does not
-  /// include deletions.
+  /// Sums `max_doc` over the current segments, including deleted documents.
   pub fn total_max_doc(&self) -> Result<i32> {
     let mut count = 0i64;
     for segment_commit_info in self.segments.iter() {
       count += i64::from(segment_commit_info.info.max_doc()?);
     }
 
-    // Ensure we don't exceed the actual max document limit.
+    // Check the configured index limit in debug builds before converting to i32.
     debug_assert!(count <= i64::from(get_actual_max_docs()));
     count.try_convert()
   }
@@ -1084,7 +1027,8 @@ impl<D> SegmentInfos<D> {
     self.version = new_version;
     Ok(())
   }
-  /// Applies all changes caused by committing a merge to this [`SegmentInfos`]
+  /// Removes merge inputs from the live list and retains their metadata for pending
+  /// reader work. Insert the output unless the merge discarded it.
   pub(crate) fn apply_merge_changes(
     &mut self,
     source_ids: &[Arc<str>],
@@ -1179,8 +1123,7 @@ impl<D> SegmentInfos<D> {
   pub fn iter_mut(&mut self) -> &mut [SegmentCommitInfo<D>] {
     self.segments.as_mut_slice()
   }
-  /// Returns all contained segments as a non-mutable reference to the
-  /// internal vector.
+  /// Borrows the current segment list in index order.
   pub fn iter(&self) -> &[SegmentCommitInfo<D>] {
     self.segments.as_slice()
   }
@@ -1219,7 +1162,7 @@ impl<D> SegmentInfos<D> {
     Ok(())
   }
 
-  /// Clears all [`SegmentCommitInfo`]s.
+  /// Moves all current segments to the retained metadata map and empties the live list.
   pub fn clear(&mut self) {
     self
       .dropped_segment_commit_infos
@@ -1231,9 +1174,8 @@ impl<D> SegmentInfos<D> {
     }
   }
 
-  /// Removes the provided [`SegmentCommitInfo`].
-  ///
-  /// Returns `true` if the segment was present and removed.
+  /// Removes a live segment by its lookup key, retaining the metadata. Returns
+  /// `false` if the key is absent from the live list.
   pub fn remove_with_id(&mut self, si_id: &str) -> bool {
     let Some(idx) = self
       .segments
@@ -1249,7 +1191,8 @@ impl<D> SegmentInfos<D> {
     true
   }
 
-  /// Removes the [`SegmentCommitInfo`] at the provided index.
+  /// Removes the segment at this position and retains its metadata. An out-of-range
+  /// index leaves the list unchanged.
   pub fn remove(&mut self, index: usize) {
     if index >= self.segments.len() {
       return;
@@ -1267,18 +1210,18 @@ impl<D> SegmentInfos<D> {
     self.dropped_segment_commit_infos.remove(si_id)
   }
 
-  /// Returns true if the provided [`SegmentCommitInfo`] is contained.
+  /// Checks the live list for this lookup key, ignoring retained metadata.
   pub fn contains(&self, si_id: &str) -> bool {
     self.index_of_live(si_id).is_some()
   }
 
-  /// Returns the [`Version`] of the Lucene commit.
+  /// Borrows the Lucene version read from the commit header, if available.
   pub fn get_commit_lucene_version(&self) -> Option<&Version> {
     self.lucene_version.as_ref()
   }
 
-  /// Returns the [`Version`] of the oldest segment, or `None` if there are no
-  /// segments.
+  /// Returns the oldest segment writer version recorded in the loaded commit.
+  /// An empty commit does not store one.
   pub fn get_min_segment_lucene_version(&self) -> Option<&Version> {
     self.min_segment_lucene_version.as_ref()
   }
@@ -1300,7 +1243,7 @@ impl<D> SegmentInfos<D> {
 }
 
 impl<D> fmt::Display for SegmentInfos<D> {
-  /// Returns a readable description of this segment.
+  /// Formats the segments file name followed by the current segments in index order.
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(
       f,
@@ -1326,7 +1269,8 @@ pub trait FindSegmentsFile {
   type V;
   type D: Directory;
   fn get_directory_point(&self) -> Arc<Self::D>;
-  /// Run `do_body` on the provided commit.
+  /// Calls [`Self::do_body`] once on the specified commit after verifying that its
+  /// directory has the expected identity.
   fn run_with_commit<T>(&mut self, commit: &T) -> Result<Self::V>
   where
     T: IndexCommit<Directory = Arc<Self::D>>,
@@ -1346,16 +1290,9 @@ pub trait FindSegmentsFile {
     let mut last_gen: i64;
     let mut gen_: i64 = -1;
     let mut exc: Option<LuceneError> = None;
-    // Loop until we succeed in calling `do_body` without
-    // hitting an I/O error. An I/O error most likely
-    // means an IW deleted our commit while opening
-    // the time it took us to load the now-old infos files
-    // (and segments files).  It's also possible it's a
-    // true error (corrupt index).  To distinguish these,
-    // on each retry we must see "forward progress" on
-    // which generation we are trying to load.  If we
-    // don't, then the original error is real and we return
-    // it.
+    // Retry an I/O failure from do_body only if discovery finds a newer commit.
+    // A concurrent writer may have removed the previous file. Without forward
+    // progress return the first failure instead of retrying indefinitely.
     let directory = self.get_directory_point();
     loop {
       last_gen = gen_;
@@ -1411,8 +1348,8 @@ pub trait FindSegmentsFile {
       }
     }
   }
-  /// Implementations process the given segments file.
-  /// The assumption is an error will be returned if something goes wrong during the processing that could have been caused by a writer committing.
+  /// Processes the selected segments file. For latest-commit discovery only an
+  /// I/O error permits a retry, and only on a newer generation.
   fn do_body(&mut self, segment_file_name: &str) -> Result<Self::V>;
 }
 
@@ -1440,13 +1377,13 @@ where
   }
 }
 
-/// The version at the time when 8.0 was released.
+/// Oldest supported segments format, before optional segment commit IDs.
 pub const VERSION_74: i32 = 9;
 /// The version that recorded SegmentCommitInfo IDs.
 pub const VERSION_86: i32 = 10;
 /// Current version of SegmentInfos.
 pub(crate) const VERSION_CURRENT: i32 = VERSION_86;
-/// Name of the generation reference file name.
+/// Legacy generation file excluded from commit discovery.
 pub(crate) const OLD_SEGMENTS_GEN: &str = "segments.gen";
 /// Sets the global INFO_STREAM to the given optional [`OutputEnum`].
 pub fn set_info_stream<T>(output: T) -> Result<()>
@@ -1464,8 +1401,8 @@ pub fn get_info_stream() -> parking_lot::MutexGuard<'static, Option<OutputEnum>>
   INFO_STREAM.lock()
 }
 
-/// Prints a message to the INFO_STREAM if it is set.
-/// This function assumes the caller has checked whether INFO_STREAM is `Some`.
+/// Writes a diagnostic with the current thread name when a stream is configured.
+/// Ignores errors from writing the diagnostic.
 pub fn message(msg: &str) -> Result<()> {
   let mut info_stream = INFO_STREAM.lock();
 
@@ -1477,16 +1414,13 @@ pub fn message(msg: &str) -> Result<()> {
 
   Ok(())
 }
-/// Get the generation of the most recent commit to the list of index files (N
-/// in the segments_N file).
-///
-/// # Arguments
-/// - `files`: A slice of file names to check.
+/// Returns the highest published generation found in `files`, or `-1` if none is
+/// present. Pending segments files are excluded.
 pub fn get_last_commit_generation(files: &[String]) -> Result<i64> {
   let mut max = -1;
   for file in files {
     if file.starts_with(IndexFileNames::SEGMENTS)
-                // skipping this file here helps deliver the right error when opening an old index
+                // Skip the legacy generation file so old indexes reach the format checks.
                 && !file.starts_with(OLD_SEGMENTS_GEN)
     {
       let gen_ = generation_from_segments_file_name(file)?;
@@ -1531,7 +1465,8 @@ where
     last_gen,
   ))
 }
-/// Parse the generation off the segment file name and return it.
+/// Parses the base-36 generation suffix. The unsuffixed `segments` name denotes
+/// generation zero. The legacy `segments.gen` name is rejected.
 pub fn generation_from_segments_file_name(file_name: &str) -> Result<i64> {
   if file_name == OLD_SEGMENTS_GEN {
     Err(LuceneError::illegal_argument(format!(

@@ -22,14 +22,14 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestXYPolygon;
 
-// Lucene rejects a missing x array when constructing a polygon.
+// The polygon constructor requires an x vector, so the null-array case is ignored.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lats() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Lucene rejects a missing y array when constructing a polygon.
+// The polygon constructor requires a y vector, so the null-array case is ignored.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lons() -> Result<()> {
@@ -134,7 +134,8 @@ fn test_polygon_negative_infinite() {
   }
 }
 
-/// Checks equality and hash consistency for copies and distinct geometries.
+/// Checks equality and matching hashes for a copy. When the second random
+/// sample differs, this test also expects its hash to differ.
 #[test]
 fn test_equals_and_hash_code() -> Result<()> {
   let mut rng = random();

@@ -58,17 +58,15 @@ pub trait PerFieldDocValuesFormatBase {
   fn get_doc_values_format_for_field(&self, field: &str) -> Result<&Self::Format>;
 }
 
-/// Enables per-field doc values support.
+/// Selects a format for each field's doc values. Fields assigned to the
+/// same format instance share a writer. A numeric suffix distinguishes
+/// instances with the same format name, as in `_1_Lucene90_0.dvd`.
 ///
-/// The selected doc values format's name is written into the index. In order
-/// for a field to be read, that name must resolve to the same implementation
-/// through [`DocValuesFormat::for_name`].
+/// The field metadata records the name and suffix. On read, the name must
+/// resolve through [`DocValuesFormat::for_name`]. Fields with the same full
+/// suffix share a producer.
 ///
-/// Files written by each doc values format have an additional suffix
-/// containing the format name. For example, in a per-field configuration, a
-/// file named `_1.dat` would instead look like `_1_Lucene40_0.dat`.
-///
-/// # Experimental
+/// This API is experimental.
 pub struct PerFieldDocValuesFormat<B> {
   base: Arc<B>,
   identity: Identity,
@@ -84,7 +82,8 @@ impl<B> Clone for PerFieldDocValuesFormat<B> {
 }
 
 impl<B> PerFieldDocValuesFormat<B> {
-  /// Sole constructor.
+  /// Wraps the field selector in a new format. Clones share the selector
+  /// and keep this format's identity.
   pub fn new(base: B) -> Self {
     Self {
       base: Arc::new(base),
@@ -140,6 +139,8 @@ where
   B: PerFieldDocValuesFormatBase,
   DVC: DocValuesConsumer,
 {
+  /// Returns the format identity, full segment suffix and consumer for a field.
+  /// For updates, reuse the recorded format and suffix when available.
   fn get_instance<D1, D2>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -153,7 +154,8 @@ where
     self.get_instance_with_ignore_current_format(write_state, segment_info, field, false)
   }
 
-  /// Doc values consumer for the given field.
+  /// Selects a consumer for a write or update. Merges set `ignore_current_format`
+  /// to select the destination format independently of the source segments.
   fn get_instance_with_ignore_current_format<D1, D2>(
     &mut self,
     write_state: &SegmentWriteState<D1>,
@@ -186,7 +188,7 @@ where
 
     let segment_suffix = match self.formats.get(&identity) {
       None => {
-        // First time we are seeing this format; create a new instance.
+        // Open a consumer for this format instance.
 
         if field.get_doc_values_gen() != -1 && !ignore_current_format {
           let attributes = field.attributes();
@@ -205,7 +207,7 @@ where
         }
 
         if suffix.is_none() {
-          // Bump the suffix.
+          // Allocate a new suffix only if the update supplied none.
           suffix = Some(match self.suffixes.get_mut(format_name) {
             Some(suffix) => {
               *suffix += 1;
@@ -238,7 +240,7 @@ where
         state.segment_suffix
       },
       Some(consumer) => {
-        // We've already seen this format, so just grab its suffix.
+        // Reuse the suffix assigned to this format instance.
         if !self.suffixes.contains_key(format_name) {
           return Err(LuceneError::illegal_state(format!(
             "no suffix for format name: {format_name}"
@@ -483,7 +485,8 @@ where
     })
   }
 
-  // Clone each distinct producer for merge. Both readers use the same immutable slot maps.
+  // Keep the field-to-slot mapping. For each distinct producer, request
+  // its merge instance or share the original if it returns None.
   fn from_other(other: &Self) -> Result<Self> {
     let merge_producer = |producer: &Arc<DVP>| -> Result<Arc<DVP>> {
       Ok(match producer.as_ref().get_merge_instance()? {
@@ -528,7 +531,7 @@ where
         let field_name = &field_info.name;
         let attributes = field_info.attributes();
         let Some(format_name) = attributes.get(PER_FIELD_FORMAT_KEY) else {
-          // A missing format name means the field is in field infos, but has no doc values.
+          // Without a recorded format there is no producer to open for this field.
           continue;
         };
         let suffix = attributes.get(PER_FIELD_SUFFIX_KEY).ok_or_else(|| {

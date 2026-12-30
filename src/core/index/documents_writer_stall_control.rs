@@ -20,27 +20,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::thread::ThreadId;
 use std::time::Duration;
-/// Controls the health status of [`DocumentsWriter`](crate::core::index::documents_writer::DocumentsWriter) sessions. This struct blocks
-/// incoming indexing threads if flushing is significantly slower than indexing to ensure the
-/// [`DocumentsWriter`](crate::core::index::documents_writer::DocumentsWriter)’s healthiness. If flushing is significantly slower than indexing, the net
-/// memory used within an [`IndexWriter`](crate::core::index::index_writer::IndexWriter) session can increase quickly and exhaust available memory.
+/// Temporarily blocks indexing when flushing falls behind. Flush control sets the
+/// stall flag when active plus flushing bytes exceed twice the configured RAM
+/// buffer while active bytes alone remain below that limit. This lets completed
+/// flushes relieve the pressure. If active bytes alone reach the limit, indexing
+/// must be able to continue so more writers can be selected for flushing.
 ///
-/// To prevent OOM errors and ensure [`IndexWriter`](crate::core::index::index_writer::IndexWriter)’s stability, this struct blocks incoming threads
-/// from indexing once 2× the number of available [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)s in
-/// [`DocumentsWriterPerThreadPool`](crate::core::index::documents_writer_per_thread_pool::DocumentsWriterPerThreadPool) is exceeded. Once flushing catches up and the number of flushing
-/// DWPTs is equal to or lower than the number of active `DocumentsWriterPerThread`s, threads are
-/// released and can continue indexing.
+/// Waiters wake on a change of state or a timeout. The indexing loop can then
+/// help with queued flushes and check whether it still needs to wait.
 pub(crate) struct DocumentsWriterStallControl {
   inner: Mutex<State>,
   pausing: Condvar,
   stalled: AtomicBool,
 }
 pub(crate) struct State {
-  // only with assert
+  // Number of threads currently in the timed wait.
   num_waiting: i32,
-  // only with assert
+  // Remains true after the first stall, even when indexing resumes.
   was_stalled: bool,
-  // only with assert
+  // Debug assertions track each waiting thread by identity.
   waiting: HashMap<ThreadId, bool>,
 }
 
@@ -56,11 +54,8 @@ impl DocumentsWriterStallControl {
       stalled: AtomicBool::new(false),
     }
   }
-  /// Updates the stalled flag status.
-  /// Sets the stalled flag to `true` if the number of flushing [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)s
-  /// exceeds the number of active [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread)s. Otherwise, resets the
-  /// [`DocumentsWriterStallControl`] to healthy and releases all threads waiting on
-  /// [`wait_if_stalled()`](Self::wait_if_stalled).
+  /// Publishes the stall decision supplied by flush control. On either transition,
+  /// wake all waiters so they can recheck the flag and pending flush work.
   pub(crate) fn update_stalled(&self, stalled: bool) {
     let mut st = self.inner.lock();
     let prev = self.stalled.load(Ordering::SeqCst);

@@ -23,13 +23,12 @@ use crate::core::index::impact::Impact;
 /// This struct accumulates the (freq, norm) pairs that may produce competitive
 /// scores.
 pub struct CompetitiveImpactAccumulator {
-  /// We speed up accumulation for common norm values with this array that
-  /// maps norm values in -128..127 to the maximum frequency observed for
-  /// these norm values.
+  /// Maximum frequency for each signed byte norm in `-128..=127`. Use
+  /// its unsigned byte representation as the index so array traversal
+  /// visits these norms in unsigned order.
   max_freqs: [i32; 256],
-  /// Stores competitive (freq, norm) pairs for norm values that fall
-  /// outside of -128..127. It is always empty with the default similarity,
-  /// which encodes norms as bytes.
+  /// Competitive pairs for norms outside the signed byte range. The
+  /// default similarity sign-extends byte norms, leaving this set empty.
   other_freq_norm_pairs: BTreeSet<Impact>,
 }
 
@@ -56,8 +55,9 @@ impl CompetitiveImpactAccumulator {
     debug_assert!(self.assert_consistent());
   }
 
-  /// Accumulate a (freq,norm) pair.updating this structure if there is no
-  /// equivalent or more competitive entry already.
+  /// Records the highest frequency for a byte norm. For other norms,
+  /// discard an already dominated pair or insert it and remove the pairs
+  /// it dominates. Cross-check the two sources when collecting the result.
   pub fn add(&mut self, freq: i32, norm: i64) {
     if (i8::MIN as i64..=i8::MAX as i64).contains(&norm) {
       let idx = (norm as i8) as u8 as usize;
@@ -86,12 +86,15 @@ impl CompetitiveImpactAccumulator {
     debug_assert!(self.assert_consistent());
   }
 
-  /// Get the set of competitive (freq,norm) pairs, ordered by freq→norm.
+  /// Returns the competitive pairs in increasing order of frequency and
+  /// unsigned norm. A higher or equal frequency with a lower or equal
+  /// unsigned norm dominates a candidate.
   pub fn get_competitive_freq_norm_pairs(&self) -> SmallVec<Impact, 8> {
     let mut impacts = SmallVec::new();
     let mut max_freq_for_lower_norms = 0;
     for (block_index, block) in self.max_freqs.as_chunks::<16>().0.iter().enumerate() {
-      // A block below the current frontier cannot contribute a new record.
+      // Skip all 16 norms if none improves on the highest frequency
+      // already seen at a lower unsigned norm.
       if block.iter().copied().max().unwrap_or(0) <= max_freq_for_lower_norms {
         continue;
       }
@@ -150,8 +153,8 @@ impl CompetitiveImpactAccumulator {
     }
     freq_norm_pairs.insert(new_entry.clone());
     let mut first_to_remove = None;
-    // Walk backwards over the contiguous run of lower frequencies whose norms are no better
-    // than the new entry's.
+    // Walk backward over the contiguous run dominated by the new entry.
+    // This includes a larger unsigned norm at the same frequency.
     for e in freq_norm_pairs.range(..&new_entry).rev() {
       if (e.norm as u64) >= (new_entry.norm as u64) {
         first_to_remove = Some(e.clone());

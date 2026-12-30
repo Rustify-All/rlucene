@@ -31,7 +31,7 @@ use crate::test::core::document::test_lat_lon_line_shape_queries::LineValidator;
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::Rng;
 
-/// Tests queries over geographic line shape doc values.
+/// Checks random bounding boxes against geographic line shape doc values.
 struct TestLatLonLineShapeDVQueries;
 
 impl BaseLatLonShapeDocValueTestCaseHook for TestLatLonLineShapeDVQueries {
@@ -65,43 +65,43 @@ impl BaseLatLonShapeDocValueTestCaseHook for TestLatLonLineShapeDVQueries {
     LineValidator::new(encoder)
   }
 
-  /// Test random line queries.
+  /// Skips random line queries for this shape doc values fixture.
   fn verify_random_line_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 
-  /// Test random polygon queries.
+  /// Skips random polygon queries for this shape doc values fixture.
   fn verify_random_polygon_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 
-  /// Test random point queries.
+  /// Skips random point queries for this shape doc values fixture.
   fn verify_random_point_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 
-  /// Test random distance queries.
+  /// Skips random distance queries for this shape doc values fixture.
   fn verify_random_distance_queries<IR: IndexReader>(
     &self,
     _reader: &IR,
     _shapes: &[Option<Self::Shape>],
   ) -> Result<()> {
-    // NOT IMPLEMENTED YET
+    // TODO: Implement this check against the source shapes.
     Ok(())
   }
 }

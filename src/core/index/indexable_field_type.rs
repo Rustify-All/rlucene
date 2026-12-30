@@ -22,87 +22,70 @@ use crate::core::index::index_options::IndexOptions;
 use crate::core::index::vector_encoding::VectorEncoding;
 use crate::core::index::vector_similarity_function::VectorSimilarityFunction;
 
-/// Describes the properties of a field.
-///
-/// # Experimental
+/// Experimental description of the indexing and storage options for a field.
 pub trait IndexableFieldType {
   /// Returns true if the field's value should be stored.
   fn stored(&self) -> bool;
 
-  /// Returns true if this field's value should be analyzed by the Analyzer.
-  ///
-  /// This has no effect if `index_options()` returns IndexOptions::None.
+  /// Returns whether inversion uses tokenization. A field can supply its own
+  /// stream or use an analyzer. With [`IndexOptions::None`] there are no postings
+  /// to invert, so this setting has no effect on token production.
   fn tokenized(&self) -> bool;
 
-  /// Returns true if this field's indexed form should also be stored into
-  /// term vectors.
-  ///
-  /// This builds a miniature inverted-index for this field which can be
-  /// accessed in a document-oriented way.
-  ///
-  /// This option is illegal if `index_options()` returns IndexOptions::None.
+  /// Returns whether to store a per-document term dictionary for this field.
+  /// This provides document-oriented access to the indexed terms. Term vectors
+  /// require postings and are invalid with [`IndexOptions::None`].
   fn store_term_vectors(&self) -> bool;
 
-  /// Returns true if this field's token character offsets should also be
-  /// stored into term vectors.
-  ///
-  /// This option is illegal if term vectors are not enabled for the field
-  /// (`store_term_vectors()` is false).
+  /// Returns whether term vectors include token start and end offsets. Requires
+  /// [`Self::store_term_vectors`].
   fn store_term_vector_offsets(&self) -> bool;
 
-  /// Returns true if this field's token positions should also be stored into
-  /// term vectors.
-  ///
-  /// This option is illegal if term vectors are not enabled for the field
-  /// (`store_term_vectors()` is false).
+  /// Returns whether term vectors include token positions. Requires
+  /// [`Self::store_term_vectors`].
   fn store_term_vector_positions(&self) -> bool;
 
-  /// Returns true if this field's token payloads should also be stored into
-  /// term vectors.
-  ///
-  /// This option is illegal if term vector positions are not enabled for the
-  /// field (`store_term_vectors()` is false).
+  /// Returns whether token payloads are stored in the term vectors.
+  /// This requires both [`Self::store_term_vectors`] and
+  /// [`Self::store_term_vector_positions`] to be enabled.
   fn store_term_vector_payloads(&self) -> bool;
 
-  /// Returns true if normalization values should be omitted for the field.
-  ///
-  /// Omitting norms saves memory, but at the expense of scoring quality
-  /// (length normalization will be disabled), and if you omit norms, you
-  /// cannot use index-time boosts.
+  /// Returns whether to omit per-document norms. This saves space but prevents
+  /// scoring from using information encoded in the norm, such as field length.
   fn omit_norms(&self) -> bool;
 
-  /// Returns the IndexOptions, describing what should be recorded into the
-  /// inverted index.
+  /// Returns the level of detail to record in postings.
   fn index_options(&self) -> &IndexOptions;
 
-  /// Returns the DocValuesType: how the field's value will be indexed into
-  /// docValues.
+  /// Returns the representation used for per-document values, or
+  /// [`DocValuesType::None`] if the field has no doc values.
   fn doc_values_type(&self) -> &DocValuesType;
 
-  /// Returns the DocValuesSkipIndexType, indicating whether a skip index for
-  /// doc values should be created on this field.
+  /// Returns the skip index type for doc values, including the option to omit it.
   fn doc_values_skip_index_type(&self) -> &DocValuesSkipIndexType;
 
-  /// Returns the number of point dimensions if positive, indicating the field
-  /// is indexed as a point.
+  /// Returns the total number of data dimensions per point, or zero if this field
+  /// does not index points.
   fn point_dimension_count(&self) -> usize;
 
-  /// Returns the number of dimensions used for the index key.
+  /// Returns the number of leading point dimensions used to partition the index.
   fn point_index_dimension_count(&self) -> usize;
 
-  /// Returns the number of bytes in each dimension's values.
+  /// Returns the encoded width in bytes of each point dimension.
   fn point_num_bytes(&self) -> usize;
 
-  /// Returns the number of dimensions of the field's vector value.
+  /// Returns the number of components per vector, or zero for a non-vector field.
   fn vector_dimension(&self) -> i32;
 
-  /// Returns the VectorEncoding of the field's vector value.
+  /// Returns the encoding of the vector components.
   fn vector_encoding(&self) -> &VectorEncoding;
 
-  /// Returns the VectorSimilarityFunction of the field's vector value.
+  /// Returns the similarity function used to compare vectors for this field.
   fn vector_similarity_function(&self) -> &VectorSimilarityFunction;
 
-  /// Returns the attributes for the field type.
+  /// Borrows the field type's attributes when present. Configure them before
+  /// sharing the field type with indexing threads. An implementation may
+  /// return `None` when it has no attributes.
   fn get_attributes(&self) -> Option<&HashMap<String, String>>;
 }
 

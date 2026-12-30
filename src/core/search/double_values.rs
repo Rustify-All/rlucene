@@ -65,8 +65,8 @@ impl<V: DoubleValues> DoubleValues for Option<V> {
   }
 }
 
-/// Wraps a [`DoubleValues`] instance, returning a default if the wrapped
-/// instance has no value.
+/// Returns a view whose `advance_exact` succeeds with `true` even for a missing
+/// value. In that case `double_value` returns `missing_value`.
 pub fn with_default<T>(in_: T, missing_value: f64) -> WithDefaultDoubleValues<T>
 where
   T: DoubleValues,

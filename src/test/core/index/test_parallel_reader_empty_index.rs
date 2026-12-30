@@ -44,8 +44,8 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestParallelReaderEmptyIndex;
 
-/// Creates two empty indexes and wraps a ParallelReader around. Adding this reader to a new index
-/// should not return an error.
+/// Import empty parallel readers without trying to enumerate a term past
+/// the end of an empty dictionary.
 #[test]
 fn test_empty_index() -> Result<()> {
   let mut random = random();
@@ -94,8 +94,10 @@ fn test_empty_index() -> Result<()> {
   rd2.close()
 }
 
-/// This method creates an empty index (numFields=0, numDocs=0) but is marked to have TermVectors.
-/// Adding this index to another index should not return an error.
+/// Import a parallel reader whose first leaf stores term vectors for empty
+/// text and whose second leaf has one document with no fields. Delete a
+/// document and force a merge in the first index to align both leaves.
+/// The term vector writer must handle the resulting empty token streams.
 #[test]
 fn test_empty_index_with_vectors() -> Result<()> {
   let mut random = random();

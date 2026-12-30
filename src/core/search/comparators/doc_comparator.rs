@@ -28,10 +28,10 @@ use crate::core::search::scorable::Scorable;
 use crate::core::util::ToInt;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Comparator that sorts by asc _doc
+/// Compares global document IDs in ascending order. Reversing the sort disables skipping.
 pub struct DocComparator {
   doc_ids: smallvec::SmallVec<i32, 2>,
-  // if skipping functionality should be enabled
+  // Whether ascending document order and the requested pruning mode permit skipping.
   enable_skipping: bool,
   bottom: i32,
   top_value: i32,
@@ -43,7 +43,7 @@ pub struct DocComparator {
 impl DocComparator {
   /// Creates a new comparator based on document ids for `num_hits`.
   pub fn new(num_hits: usize, reverse: bool, pruning: Pruning) -> Self {
-    // skipping functionality is enabled if we are sorting by _doc in asc order as a primary sort
+    // Only an ascending document-ID sort with pruning enabled can use this shortcut.
     let enable_skipping = !reverse && pruning != Pruning::None;
     Self {
       doc_ids: smallvec::SmallVec::from_iter(std::iter::repeat_n(0, num_hits)),
@@ -90,13 +90,10 @@ impl FieldComparator for DocComparator {
     DocLeafComparator::new(context, self)
   }
 }
-/// DocLeafComparator with skipping functionality.
-///
-/// When sorting by `_doc` ascending:
-///
-/// - After collecting top **N** matches and enough hits, the comparator can skip all the following documents.
-/// - When sorting by `_doc` ascending and a "top" document is set (after which search should start),
-///   the comparator provides an iterator that can quickly skip to the desired "top" document.
+/// Leaf comparator for document IDs. For ascending sorts with pruning enabled, the
+/// competitive iterator initially accepts all documents. After the hit threshold is met,
+/// a full queue rules out later IDs. Before the queue fills, a search-after value lets
+/// the iterator skip IDs strictly below the paging boundary.
 pub struct DocLeafComparator {
   doc_base: i32,
   min_doc: i32,
@@ -112,10 +109,8 @@ impl DocLeafComparator {
     let doc_base = context.doc_base as i32;
 
     let (min_doc, max_doc, competitive_iterator) = if comparator.enable_skipping {
-      // Skip documents before `top_value` and include the document at `top_value`.
-      // Including `top_value` is necessary when sorting on `[_doc, other fields]`
-      // in a distributed search where there are docs from different indices
-      // with the same document ID.
+      // Include the paging ID itself. Secondary sort fields can still decide a tie when
+      // documents from different shards have the same ID.
       let min_doc = comparator.top_value;
       let max_doc = context.reader().max_doc()?;
       let it = Some(DocComparatorIterator::new(
@@ -139,14 +134,14 @@ impl DocLeafComparator {
     }
 
     if comparator.bottom_value_set {
-      // The queue is full. Later document IDs cannot improve the ascending sort,
-      // so stop collecting this leaf. TopFieldCollector can also terminate early
-      // until all bulk scorers use the collector's competitive iterator.
+      // The queue is full and later IDs cannot improve it. Expose an empty iterator.
+      // TopFieldCollector can also terminate early for bulk scorers that do not consult it.
       self.competitive_iterator = Some(DocComparatorIterator::new(
         DocComparatorCompetitiveIterator::B(EmptyDISI::default()),
       ));
     } else if comparator.top_value_set {
-      // Skip to the paging boundary. A leaf ending before min_doc has no candidates.
+      // Skip leaves whose exclusive end is at or before the global paging boundary.
+      // In the remaining leaves, translate to local IDs without moving backward.
       if self.doc_base + self.max_doc <= self.min_doc {
         self.competitive_iterator = Some(DocComparatorIterator::new(
           DocComparatorCompetitiveIterator::B(EmptyDISI::default()),

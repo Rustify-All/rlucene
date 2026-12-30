@@ -80,17 +80,16 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-/// Default ratio for compound file system usage.
-/// Set to `1.0`, always use compound file system.
+/// The default ratio of `1.0` removes the relative limit on compound files.
+/// The absolute size limit still applies.
 pub(crate) const DEFAULT_NO_CFS_RATIO: f64 = 1.0;
-/// Default max segment size in order to use compound file system.
-/// Set to `i64::MAX`.
+/// Default absolute limit for compound files, effectively unlimited at `i64::MAX`.
 pub(crate) const DEFAULT_MAX_CFS_SEGMENT_SIZE: i64 = i64::MAX;
 /// Expert: a [`MergePolicy`] determines the sequence of primitive merge operations.
 ///
 /// Whenever the segments in an index have been altered by [`IndexWriter`](crate::core::index::index_writer::IndexWriter), either by:
 /// - the addition of a newly flushed segment,
-/// - the addition of many segments from `addIndexes*` calls, or
+/// - the addition of segments imported from other indexes, or
 /// - a previous merge that may now need to cascade,
 ///
 /// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) invokes [`Self::find_merges`] to give the [`MergePolicy`] a chance to
@@ -114,14 +113,10 @@ where
 {
   fn get_base(&self) -> &MergePolicyBase;
   fn get_base_mut(&mut self) -> &mut MergePolicyBase;
-  /// Determine what set of merge operations are now necessary on the index.
-  /// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) calls this whenever there is a change to the segments.
-  /// This method is always called while the [`IndexWriter`](crate::core::index::index_writer::IndexWriter) lock is held, so only
-  /// one thread at a time will call this method.
-  ///
-  /// * `merge_trigger` — the event that triggered the merge  
-  /// * `segment_infos` — the total set of segments in the index  
-  /// * `merge_context` — the [`MergeContext`] to find merges on
+  /// Selects natural merges from the current `segment_infos` for the given `merge_trigger`.
+  /// The writer holds its state lock during selection and passes the locked state as
+  /// `inner`. The [`MergeContext`] supplies deletion counts and active merge IDs.
+  /// Return `None` if no work is needed.
   fn find_merges<MC>(
     &self,
     merge_trigger: MergeTrigger,
@@ -132,18 +127,12 @@ where
   where
     MC: MergeContext<D>;
 
-  /// Define the set of merge operations to perform on provided codec readers in
-  /// [`IndexWriter::add_indexes_from_directory`](crate::core::index::index_writer::IndexWriter::add_indexes_from_directory).
+  /// Plans the merges that convert the supplied codec readers into segments
+  /// for [`IndexWriter::add_indexes_from_codec_readers`](crate::core::index::index_writer::IndexWriter::add_indexes_from_codec_readers).
   ///
-  /// The merge operation is required to convert provided readers into segments
-  /// that can be added to the writer. This API can be overridden in custom merge
-  /// policies to control concurrency for `addIndexes`.
-  ///
-  /// Default implementation creates a single merge operation for all provided
-  /// readers (lowest concurrency). Creating a merge for each reader would provide
-  /// the highest level of concurrency possible with the configured merge scheduler.
-  ///
-  /// * `readers` — codec readers to merge into the main index
+  /// The default puts every reader in one merge. A policy can split the
+  /// readers into separate merges to allow concurrent work. One merge per
+  /// reader offers the most parallelism the configured scheduler can use.
   fn find_merges_readers<CR>(&self, readers: Vec<CR>) -> Result<Option<MergeSpecification<D, CR>>>
   where
     CR: CodecReader,
@@ -153,16 +142,13 @@ where
     Ok(Some(merge_spec))
   }
 
-  ///   Determine what set of merge operations is necessary in order to merge to
-  ///   `<=` the specified segment count. [`IndexWriter`](crate::core::index::index_writer::IndexWriter) calls this when its
-  ///   `force_merge` method is invoked. This call always runs while holding the
-  ///   [`IndexWriter`](crate::core::index::index_writer::IndexWriter) instance so only one thread at a time will call it.
+  /// Plans a round of forced merges toward `max_segment_count`. The writer supplies
+  /// its current `segment_infos` and locked state. The [`MergeContext`] provides
+  /// information about deletions and merges already in progress.
   ///
-  /// * `segment_infos` — the total set of segments in the index  
-  /// * `max_segment_count` — requested maximum number of segments  
-  /// * `segments_to_merge` — map of [`SegmentCommitInfo`] → `bool` indicating
-  ///   which segments must be merged away  
-  /// * `merge_context` — the [`MergeContext`] to find merges on
+  /// `segments_to_merge` is keyed by segment ID. The writer marks original inputs
+  /// with `Some(true)` and newly produced segments with `Some(false)` so the policy
+  /// can distinguish the two across rounds.
   fn find_forced_merges<MC>(
     &self,
     segment_infos: &SegmentInfos<D>,
@@ -174,11 +160,9 @@ where
   where
     MC: MergeContext<D>;
 
-  /// Determine what set of merge operations is necessary in order to expunge all deletes
-  /// from the index.
-  ///
-  /// * `segment_infos` — the total set of segments in the index  
-  /// * `merge_context` — the [`MergeContext`] to find merges on
+  /// Selects merges to reclaim deletions in `segment_infos`. Consult `merge_context`
+  /// for the deletions a merge would actually reclaim and `inner` for writer state
+  /// when the caller already holds the lock.
   fn find_forced_deletes_merges<MC>(
     &self,
     segment_infos: &SegmentInfos<D>,
@@ -187,38 +171,20 @@ where
   ) -> Result<Option<DefaultMergeSpecification<D>>>
   where
     MC: MergeContext<D>;
-  /// Identifies merges that we want to execute **synchronously** on commit.
-  /// By default, this will return the same merges as `find_merges`
-  /// (“natural merges”) whose segments are all less than the
-  /// `max_full_flush_merge_size` (the max segment size for full flushes).
+  /// Selects merges for a commit or a near-real-time reader opened from the writer.
+  /// The default filters the natural merges from [`Self::find_merges`]. Every input
+  /// must be strictly smaller than [`Self::max_full_flush_merge_size`] and present
+  /// in `segment_infos`. A missing ID is an error.
   ///
-  /// Any merges returned here will make:
-  /// - [`TwoPhaseCommit::commit`](crate::core::index::two_phase_commit::TwoPhaseCommit::commit),
-  /// - [`TwoPhaseCommit::prepare_commit`](crate::core::index::two_phase_commit::TwoPhaseCommit::prepare_commit) or
-  /// - [`directory_reader::open_from_writer`](crate::core::index::directory_reader::open_from_writer)
+  /// Merging newly flushed segments can reduce the number of leaves in the snapshot.
+  /// Commit, prepare-commit and reader opening can wait for the selected merges up to
+  /// [`LiveIndexWriterConfig::get_max_full_flush_merge_wait_millis`](crate::core::index::live_index_writer_config::LiveIndexWriterConfig::get_max_full_flush_merge_wait_millis).
+  /// The writer stops accepting results for this snapshot after the wait. Outstanding
+  /// merges can finish later and affect subsequent snapshots.
   ///
-  /// block until the merges complete, or until
-  /// [`LiveIndexWriterConfig::get_max_full_flush_merge_wait_millis`](crate::core::index::live_index_writer_config::LiveIndexWriterConfig::get_max_full_flush_merge_wait_millis) has elapsed.
-  ///
-  /// This may be used to merge small segments that have just been flushed,
-  /// reducing the number of segments in the point-in-time snapshot. If a merge
-  /// does not complete in the allotted time, it will continue to execute and
-  /// eventually finish and apply to future point-in-time snapshots, but it will
-  /// **not** be reflected in the current one.
-  ///
-  /// If a [`OneMerge`] in the returned [`MergeSpecification`] includes a segment
-  /// that is already included in a registered merge, then
-  /// [`TwoPhaseCommit::commit`](crate::core::index::two_phase_commit::TwoPhaseCommit::commit) or [`TwoPhaseCommit::prepare_commit`](crate::core::index::two_phase_commit::TwoPhaseCommit::prepare_commit) will return an
-  /// error. Use [`MergeContext::get_merging_segments`] to determine which
-  /// segments are currently registered to merge.
-  ///
-  /// # Parameters
-  ///
-  /// * `merge_trigger` — the event that triggered the merge (COMMIT or GET_READER)
-  /// * `segment_infos` — the total set of segments in the index (while preparing the commit)
-  /// * `merge_context` — the [`MergeContext`] to find merges on, which should be
-  ///   used to determine which segments are already in a registered merge
-  ///   (see [`MergeContext::get_merging_segments`])
+  /// Use [`MergeContext::get_merging_segments`] with the supplied writer state to
+  /// avoid overlapping inputs. The writer can reject a proposed merge during
+  /// registration if an input is already merging or no longer belongs to the index.
   fn find_full_flush_merges<MC>(
     &self,
     merge_trigger: MergeTrigger,
@@ -277,16 +243,12 @@ where
     }
   }
 
-  /// Returns `true` if a new segment (regardless of its origin) should use the
-  /// compound file format.
-  ///
-  /// The default implementation returns `true` iff:
-  ///
-  /// - the size of the given `merged_info` is less than or equal to
-  ///   [`MergePolicyBase::get_max_cfs_segment_size_mb`], **and**
-  /// - the size is less than or equal to `total_index_size * get_no_cfs_ratio()`
-  ///
-  /// otherwise returns `false`.
+  /// Decides whether the new segment should use the compound file format.
+  /// The default rejects a zero ratio and any segment larger than the
+  /// absolute size limit. With a ratio of `1.0`, the absolute limit is the
+  /// only size check. Otherwise the segment must also fit within the ratio
+  /// times the combined size of the segments in `infos`. Both bounds are
+  /// inclusive.
   fn use_compound_file<MC>(
     &self,
     infos: &SegmentInfos<D>,
@@ -320,20 +282,19 @@ where
     Ok((merged_info_size as f64) <= no_cfs_ratio * (total_size as f64))
   }
 
-  /// Return the byte size of the provided [`SegmentCommitInfo`], prorated by the
-  /// percentage of non-deleted documents that remain.
+  /// Returns the size used by this policy for merge selection. Byte-based policies
+  /// can prorate file sizes for deletions. Document-based policies count documents.
   fn size<MC>(&self, info: &SegmentCommitInfo<D>, merge_context: &MC) -> Result<i64>
   where
     MC: MergeContext<D>;
-  /// Return the maximum size of segments to be included in full-flush merges
-  /// by the default implementation of `find_full_flush_merges`.
+  /// Returns the exclusive size limit for each input to a full-flush merge, in
+  /// the units of [`Self::size`]. The default of zero excludes nonnegative sizes.
   fn max_full_flush_merge_size(&self) -> i64 {
     0
   }
 
-  /// Returns `true` if this single info is already fully merged (has no pending
-  /// deletes, is in the same directory as the writer, and matches the current
-  /// compound file setting).
+  /// Returns `true` if a merge would reclaim no deletions and the segment already
+  /// uses the compound-file setting the policy would choose for it.
   fn has_merged<MC>(
     &self,
     infos: &SegmentInfos<D>,
@@ -362,21 +323,13 @@ where
   {
     Ok(false)
   }
-  /// Returns the number of deletes that a merge would claim on the given segment.
+  /// Returns the number of deletions a merge would reclaim in this segment.
+  /// The caller supplies `del_count` including both committed and pending
+  /// deletions. The default returns that count without opening a reader.
   ///
-  /// By default, this returns the sum of:
-  /// - the number of deletes on disk, and
-  /// - the number of pending deletes.
-  ///
-  /// Implementations that wrap merge readers may provide this method to reflect
-  /// deletes that are carried over into the target segment in the case of soft deletes.
-  ///
-  /// Soft deletes allow deleted documents to survive across merges so that the
-  /// application controls when soft-deleted data is truly removed.
-  ///
-  /// * `info` — the segment being merged
-  /// * `del_count` — the current delete count for this segment
-  /// * `reader_supplier` — a supplier for obtaining a [`CodecReader`] of this segment
+  /// A policy that retains soft-deleted documents can use the segment
+  /// metadata and the supplied reader factory to discount deletions that
+  /// will survive the merge.
   fn num_deletes_to_merge<F>(
     &self,
     _info: &SegmentCommitInfo<D>,
@@ -389,7 +342,7 @@ where
     Ok(del_count)
   }
 
-  /// Builds a string representation of the given [`SegmentCommitInfo`] instances.
+  /// Formats the segments in order, including each pending deletion count.
   fn seg_string<MC>(&self, merge_context: &MC, infos: &[SegmentCommitInfo<D>]) -> Result<String>
   where
     MC: MergeContext<D>,
@@ -402,7 +355,8 @@ where
     Ok(segments.join(" "))
   }
 
-  /// Print a debug message to the [`MergeContext`]’s `infoStream`.
+  /// Writes a diagnostic to the merge context's info stream when logging
+  /// is enabled for the `MP` component.
   fn message<MC>(&self, message: &str, merge_context: &MC) -> Result<()>
   where
     MC: MergeContext<D>,
@@ -413,8 +367,7 @@ where
     Ok(())
   }
 
-  /// Returns `true` if the info-stream is in verbose mode.
-  ///
+  /// Returns whether the `MP` component of the info stream is enabled.
   /// See [`Self::message`].
   fn verbose<MC>(&self, merge_context: &MC) -> bool
   where
@@ -424,7 +377,8 @@ where
   }
 }
 
-/// Asserts that the `delCount` for this [`SegmentCommitInfo`] is valid.
+/// In debug builds, checks that the deletion count is between zero and
+/// the segment's maximum document count, inclusive.
 pub(crate) fn assert_del_count<D>(del_count: i32, info: &SegmentCommitInfo<D>) -> Result<bool> {
   debug_assert!(del_count >= 0, "delCount must be positive: {}", del_count);
   debug_assert!(
@@ -1784,10 +1738,10 @@ impl MergePolicyBase {
     self.no_cfs_ratio
   }
 
-  /// If a merged segment will be more than this percentage of the total size of the index,
-  /// leave the segment as non-compound file even if compound file is enabled.
-  ///
-  /// Set to `1.0` to always use CFS regardless of merge size.
+  /// Sets the fraction of the total index size a merged segment may occupy
+  /// and still use a compound file. Use `0.0` to disable compound files or
+  /// `1.0` to remove the relative limit. The absolute limit set by
+  /// [`Self::set_max_cfs_segment_size_mb`] still applies.
   pub fn set_no_cfs_ratio(&mut self, ratio: f64) -> Result<()> {
     if ratio < 0.0 || ratio > 1.0 {
       return Err(LuceneError::illegal_argument(format!(
@@ -1799,15 +1753,14 @@ impl MergePolicyBase {
     Ok(())
   }
 
-  /// Returns the largest size allowed for a compound file segment (in MB).
+  /// Returns the configured absolute compound-file limit converted to MiB.
   pub fn get_max_cfs_segment_size_mb(&self) -> f64 {
     self.max_cfs_segment_size as f64 / 1024.0 / 1024.0
   }
 
-  /// If a merged segment will be more than this value (MB), leave the segment as non-compound
-  /// even if compound file is enabled.
-  ///
-  /// Set this to `f64::INFINITY` and `no_cfs_ratio` to `1.0` to always use CFS regardless of size.
+  /// Sets the absolute compound-file limit in MiB. Negative values are rejected.
+  /// The converted limit saturates at `i64::MAX`. With `f64::INFINITY` and a ratio
+  /// of `1.0`, the default compound-file check imposes no size restriction.
   pub fn set_max_cfs_segment_size_mb(&mut self, mut v: f64) -> Result<()> {
     if v < 0.0 {
       return Err(LuceneError::illegal_argument(format!(
@@ -1827,12 +1780,9 @@ impl MergePolicyBase {
   }
 }
 pub type OneMergeSR<D> = OneMerge<D, DefaultLeafReader<D>>;
-/// OneMerge provides the information necessary to perform an individual
-/// primitive merge operation, resulting in a single new segment.
-///
-/// The merge spec includes:
-/// - the subset of segments to be merged
-/// - whether the new segment should use the compound file format
+/// Describes one merge of existing segments or incoming codec readers. The writer
+/// records the output metadata separately. The policy decides whether the output
+/// should use a compound file, and a fully deleted output may be dropped.
 pub struct OneMerge<D, CR>
 where
   D: Directory,
@@ -1845,11 +1795,12 @@ where
   pub(crate) uses_pooled_readers: bool,
   /// Estimated size in bytes of the merged segment.
   pub estimated_merge_bytes: Arc<AtomicI64>,
-  /// Total size in bytes of the input segments, set by the writer's `merge_init`.
+  /// Combined input size in bytes, recorded when the writer registers a segment merge.
   pub(crate) total_merge_bytes: AtomicI64,
   // Input readers retained by the writer until the merge closes.
   merge_readers: Vec<MergeReader<CR>>,
-  /// Total number of documents in segments to be merged, not accounting for deletions.
+  /// Sum of input `max_doc` counts for a segment merge. Imports from codec readers
+  /// use their live `num_docs` counts instead.
   pub(crate) total_max_doc: i32,
   #[cfg(test)]
   pub(crate) segments: Vec<SegmentDocAndID>,
@@ -1867,8 +1818,7 @@ pub struct MergeStat {
   completion: Arc<MergeCompletion>,
   /// Shared state for pausing, resuming or aborting the merge thread.
   merge_progress: Arc<OneMergeProgress>,
-  /// Segments to be merged.
-  /// [`SegmentInfo::name`](crate::core::index::segment_info::SegmentInfo::name) and [`SegmentInfo::id`](crate::core::index::segment_info::SegmentInfo::id).
+  /// Snapshot of the input segment IDs. A direct codec-reader import has no segment IDs.
   pub(crate) segments: Arc<Vec<Arc<str>>>,
   // Merge generation assigned by the writer.
   pub(crate) merge_gen: i64,
@@ -2007,12 +1957,15 @@ impl MergeStat {
     self.completion.start_time.get().copied()
   }
 
+  /// Waits for every merge to finish, regardless of the recorded outcome.
   pub fn await_all(merges: &[MergeStat]) {
     for merge in merges {
       merge.await_();
     }
   }
 
+  /// Waits for all merges under one shared deadline. Returns `false` on timeout.
+  /// Completion alone does not imply that a merge succeeded.
   pub fn await_all_with_timeout(merges: &[MergeStat], timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     for merge in merges {
@@ -2027,6 +1980,7 @@ impl MergeStat {
     self.completion.await_until(deadline)
   }
 
+  /// Waits for the merge to finish without imposing a deadline.
   pub(crate) fn await_(&self) {
     self.completion.await_()
   }
@@ -2172,9 +2126,9 @@ where
         .map(|v| SegmentDocAndID::new(v.seg_info.info.id_key.clone(), v.max_doc)),
     )
   }
-  /// Create a OneMerge directly from CodecReaders. Used to merge incoming readers in
-  /// IndexWriter::add_indexes(reader...). This OneMerge works directly on readers and has an
-  /// empty segments list.
+  /// Takes ownership of the readers for a direct codec-reader import. Capture the
+  /// live-document masks and sum the live counts. There are no existing segment
+  /// IDs to register and these readers do not come from the writer’s pool.
   pub fn from_codec_readers(readers: Vec<CR>) -> Result<Self> {
     let mut merge_readers = Vec::with_capacity(readers.len());
     let mut total_docs = 0;
@@ -2208,23 +2162,22 @@ where
       info: None,
     })
   }
-  /// Called by IndexWriter after the merge started and from the thread that will be executing the merge.
+  /// Records the executing thread as the owner for subsequent pause checks.
   pub fn merge_init(&self) {
     self.stat.set_merge_thread()
   }
-  /// Record that an error occurred while executing this merge.
+  /// Stores the most recent failure for this merge.
   pub fn set_exception(&self, error: CaughtResult) {
     self.stat.set_exception(error);
   }
 
-  /// Retrieve previous error set by `set_exception`.
+  /// Returns a copy of the recorded failure, if any.
   pub fn get_exception(&self) -> Option<CaughtResult> {
     self.stat.get_exception()
   }
 
-  /// Returns the total size in bytes of this merge. Note that this does not indicate the size of
-  /// the merged segment, but the input total size. This is only set once the merge is initialized
-  /// by [`IndexWriter`](crate::core::index::index_writer::IndexWriter).
+  /// Returns the combined input bytes recorded at segment merge registration.
+  /// This counter starts at zero and is separate from the output size estimate.
   pub fn total_bytes_size(&self) -> i64 {
     self.total_merge_bytes.load(Ordering::SeqCst)
   }
@@ -2243,6 +2196,7 @@ where
     self.stat.merge_progress.clone()
   }
 
+  /// Requests cancellation. The merge thread observes the flag at its abort checks.
   pub fn set_aborted(&self) -> Result<()> {
     self.stat.set_aborted();
     Ok(())
@@ -2257,15 +2211,18 @@ where
     }
     Ok(())
   }
-  /// Borrows the merge readers. The slice is empty before they have been initialized.
+  /// Borrows the retained readers. Segment merges populate this slice during
+  /// initialization. Direct imports supply their readers at construction.
   pub fn get_merge_reader(&self) -> &[MergeReader<CR>] {
     self.merge_readers.as_slice()
   }
 
+  /// Reports whether the merge has finished, regardless of success.
   pub(crate) fn has_finished(&self) -> bool {
     self.stat.has_finished()
   }
 
+  /// Returns `None` while the merge is unfinished, then the success flag recorded at completion.
   #[allow(dead_code)]
   pub(crate) fn has_completed_successfully(&self) -> Option<bool> {
     self.stat.has_completed_successfully()
@@ -2342,7 +2299,8 @@ where
     )
   }
 
-  /// Closes this merge and releases its readers.
+  /// Publishes completion before invoking the finish hook and releasing the readers.
+  /// A second call fails because the completion state has already been set.
   pub(crate) fn close<F>(
     &mut self,
     inner: &mut Inner<D>,
@@ -2868,6 +2826,7 @@ where
   D: Directory,
   CR: CodecReader,
 {
+  /// Notifies the merge hook of success or failure and whether the output was dropped.
   fn merge_finished(
     &self,
     inner: &mut Inner<D>,
@@ -2876,13 +2835,16 @@ where
     segment_dropped: bool,
   ) -> Result<()>;
 
+  /// Adapts an input reader before its contents are merged.
   fn wrap_for_merge(&self, reader: CR) -> Result<CR>;
 
+  /// Returns a document ID mapping if the merged documents should be reordered.
   fn reorder<CR1, D1>(&self, reader: &CR1, dir: D1) -> Result<Option<DummyDocMap>>
   where
     CR1: CodecReader,
     D1: Directory;
 
+  /// Records the output segment metadata for the merge.
   fn set_merge_info(
     &self,
     stat: &MergeStat,
@@ -2890,6 +2852,7 @@ where
     info: SegmentCommitInfo<D>,
   );
 
+  /// Runs just before applying the merge result to the index, with the current abort state.
   fn on_merge_complete(
     &self,
     inner: &mut Inner<D>,
@@ -2898,6 +2861,7 @@ where
     is_aborted: bool,
   ) -> Result<()>;
 
+  /// Opens the input readers for this merge through the supplied reader factory.
   fn init_merge_readers<F>(
     &self,
     merge_readers: &mut Vec<MergeReader<CR>>,
@@ -2914,7 +2878,7 @@ where
   D: Directory,
   CR: CodecReader,
 {
-  /// The subset of segments to be included in the primitive merge.
+  /// Individual merge operations selected together, in insertion order.
   pub(crate) merges: Vec<OneMerge<D, CR>>,
 }
 impl<D, CR> Default for MergeSpecification<D, CR>
@@ -2965,9 +2929,8 @@ pub struct OneMergeProgress {
   /// Pause times (in nanoseconds) for each [`PauseReason`].
   pause_times: PauseTimes,
   aborted: AtomicBool,
-  /// This field is for sanity-check purpos only. Only the same thread that
-  //     /// Invoking `OneMerge::merge_init` permits calls to `pause_nanos`.
-  /// This is always verified at runtime.
+  /// The thread that called `OneMerge::merge_init` owns pause requests.
+  /// Only builds with debug assertions check its ID in `pause_nanos`.
   owner: Mutex<Option<ThreadId>>,
 }
 
@@ -2991,38 +2954,29 @@ impl OneMergeProgress {
     Self {
       pause_lock: Mutex::new(()),
       pausing: Condvar::new(),
-      // Place all the pause reasons in there immediately so that we can
-      // simply update values.
+      // Start all three pause counters at zero.
       pause_times: PauseTimes::default(),
       aborted: AtomicBool::new(false),
       owner: Mutex::new(None),
     }
   }
-  /// Abort the merge this progress tracks at the next possible moment.
+  /// Requests cancellation and wakes any paused merge thread.
   pub fn abort(&self) {
     self.aborted.store(true, Ordering::SeqCst);
-    self.wakeup(); // wakeup any paused merge thread.
+    self.wakeup(); // Let the waiting thread observe the abort flag.
   }
   /// Return the aborted state of this merge.
   pub fn is_aborted(&self) -> bool {
     self.aborted.load(Ordering::SeqCst)
   }
 
-  /// Pauses the calling thread for at least `pause_nanos` nanoseconds unless
-  /// the merge is aborted or the external condition returns `false`, in
-  /// which case control returns immediately.
+  /// Waits while `condition` remains true, the merge has not been aborted and the
+  /// requested wait time has not elapsed. Only the thread registered by `merge_init`
+  /// should call this method. Debug builds check that requirement.
   ///
-  /// The external condition is required so that other threads can terminate
-  /// the pausing immediately before `pause_nanos` expires. We can't rely
-  /// on just `Condvar::wait_timeout_while()` alone because it can return
-  /// due to spurious wakeups too.
-  ///
-  /// # Arguments
-  /// - `condition`: The pause condition that should return `false` if
-  ///   immediate return from this method is needed. Other threads can wake up
-  ///   any sleeping thread by calling [`wakeup()`](OneMergeProgress::wakeup),
-  ///   but the thread may sleep for the remainder of the requested time if
-  ///   this condition remains `true`.
+  /// [`Self::wakeup`] prompts another check. A notification or spurious wakeup can
+  /// lead to another wait for the remaining time. The elapsed time is charged to
+  /// `reason` even if the condition panics, before the panic resumes.
   pub fn pause_nanos<F>(&self, pause_nanos: u64, reason: PauseReason, condition: F)
   where
     F: Fn() -> bool,
@@ -3069,7 +3023,8 @@ impl OneMergeProgress {
     let _lock = self.pause_lock.lock();
     self.pausing.notify_all();
   }
-  /// Returns pause reasons and associated times in nanoseconds.
+  /// Returns a snapshot of the cumulative nanoseconds for each pause reason.
+  /// The three counters are read independently.
   pub fn get_pause_times(&self) -> HashMap<PauseReason, u64> {
     let mut map = HashMap::with_capacity(3);
     map.insert(
@@ -3117,7 +3072,8 @@ where
   /// Returns the info stream that can be used to log messages.
   fn get_info_stream(&self) -> InfoStreamMT;
 
-  /// Returns an unmodifiable set of segments that are currently merging.
+  /// Returns an owned snapshot of the IDs of segments currently merging.
+  /// Pass the locked writer state when it is already available.
   fn get_merging_segments(&self, inner: Option<&Inner<D>>) -> HashSet<String>;
 }
 

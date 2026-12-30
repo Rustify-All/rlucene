@@ -37,21 +37,18 @@ pub trait IndexCommit: PartialEq + Eq + PartialOrd + Ord + Display {
   type Directory: Directory;
   /// Returns the [`Directory`] for the index.
   fn get_directory(&self) -> Self::Directory;
-  /// Delete this commit point. This only applies when using the commit point in the context of
-  /// [`IndexWriter`](crate::core::index::index_writer::IndexWriter)’s [`IndexDeletionPolicy`](crate::core::index::index_deletion_policy::IndexDeletionPolicy).
-  ///
-  /// Upon calling this, the writer is notified that this commit point should be deleted.
-  ///
-  /// Decision that a commit-point should be deleted is taken by the [`IndexDeletionPolicy`](crate::core::index::index_deletion_policy::IndexDeletionPolicy)
-  /// in effect and therefore this should only be called by its
-  /// [`IndexDeletionPolicy::on_init()`](crate::core::index::index_deletion_policy::IndexDeletionPolicy::on_init) or [`IndexDeletionPolicy::on_commit()`](crate::core::index::index_deletion_policy::IndexDeletionPolicy::on_commit) methods.
+  /// Requests removal of this commit during a deletion policy callback
+  /// ([`on_init`](crate::core::index::index_deletion_policy::IndexDeletionPolicy::on_init)
+  /// or [`on_commit`](crate::core::index::index_deletion_policy::IndexDeletionPolicy::on_commit)).
+  /// The writer processes marked commits after the callback and releases their
+  /// file references. Shared files can remain in use. A snapshot can suppress the
+  /// request, and a read-only commit can return an unsupported-operation error.
   fn delete(&self) -> Result<()>;
-  /// Returns `true` if this commit should be deleted; this is only used by [`IndexWriter`](crate::core::index::index_writer::IndexWriter) after
-  /// invoking the [`IndexDeletionPolicy`](crate::core::index::index_deletion_policy::IndexDeletionPolicy).
+  /// Returns whether the commit has been marked for deletion. Files may still exist.
   fn is_deleted(&self) -> bool;
   /// Returns number of segments referenced by this commit.
   fn get_segment_count(&self) -> usize;
-  /// Returns the generation (the _N in segments_N) for this IndexCommit
+  /// Returns the generation encoded by the `N` suffix of `segments_N`.
   fn get_generation(&self) -> i64;
   /// Returns `user_data`, previously passed to [`IndexWriter::set_live_commit_data()`](crate::core::index::index_writer::IndexWriter::set_live_commit_data) for this commit. The map is `String` → `String`.
   fn get_user_data(&self) -> &HashMap<String, String>;
@@ -59,6 +56,7 @@ pub trait IndexCommit: PartialEq + Eq + PartialOrd + Ord + Display {
 
 use std::cmp::Ordering;
 
+/// Checks both directory identity and generation.
 pub fn is_same_commit<T>(a: &T, b: &T) -> bool
 where
   T: IndexCommit,
@@ -67,6 +65,8 @@ where
   let b_directory = b.get_directory();
   a_directory.is_same_identity(&b_directory) && a.get_generation() == b.get_generation()
 }
+/// Compares generations of commits in the same directory. Debug builds check
+/// that both commits refer to the same directory.
 pub fn cmp_commit<T>(a: &T, b: &T) -> Ordering
 where
   T: IndexCommit,

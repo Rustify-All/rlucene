@@ -21,18 +21,14 @@ use crate::core::util::priority_queue::{Compare, PriorityQueue};
 /// Helpers shared by scorer implementations.
 pub(crate) struct ScorerUtil;
 impl ScorerUtil {
-  /// A boolean query `c1, c2, …, cn` with `min_should_match = m`
-  /// could be rewritten to:
-  /// (c1 AND (c2..cn|msm=m-1)) OR (!c1 AND (c2..cn|msm=m))
-  /// if we assume that clauses come in ascending cost, then
-  /// the cost of the first part is the cost of c1 (because the cost of a conjunction is
-  /// the cost of the least costly clause)
-  /// the cost of the second part is the cost of finding m matches among the c2...cn
-  /// remaining clauses
-  /// since it is a disjunction overall, the total cost is the sum of the costs of these
-  /// two parts
-  /// If we recurse infinitely, we find out that the cost of a msm query is the sum of the
-  /// costs of the `num_scorers - min_should_match + 1` least costly scorers
+  /// Estimates the cost of matching at least `m` of `n` optional clauses.
+  ///
+  /// Order the clauses by increasing cost. A match either includes the cheapest
+  /// clause and at least `m - 1` others, or excludes it and matches at least `m`
+  /// of the remaining clauses. Estimate the first branch by its cheapest iterator
+  /// and add the second branch’s cost. Repeating this decomposition gives the
+  /// sum of the `n - m + 1` lowest costs. When all clauses are required, this is
+  /// just the minimum. With at most one required match, all costs contribute.
   pub fn cost_with_min_should_match<I>(
     costs: I,
     num_scorers: usize,

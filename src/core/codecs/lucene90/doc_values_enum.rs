@@ -23,6 +23,9 @@ pub mod norms {
   use crate::core::store::IndexInput;
   use crate::core::store::random_access_input::RandomAccessInput;
   use crate::core::util::error::lucene_error::Result;
+  /// Norms cursor selected by the field's document coverage. Dense fields
+  /// address values directly, sparse fields follow the indexed document IDs,
+  /// and a field without values uses the empty cursor.
   pub enum Lucene90NormNumericDocValuesEnum<I, R = <I as IndexInput>::RandomAccessSlice>
   where
     I: IndexInput,

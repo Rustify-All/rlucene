@@ -46,14 +46,13 @@ use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::hash::{Hash, Hasher};
 
-/// Uses [`KnnVectorsReader::search_u8`](crate::core::codecs::knn_vectors_reader::KnnVectorsReader::search_u8) to perform nearest neighbour search.
+/// Searches for nearest neighbors of a `u8` vector. Approximate search uses
+/// [`KnnVectorsReader::search_u8`](crate::core::codecs::knn_vectors_reader::KnnVectorsReader::search_u8).
 ///
-/// This query also allows for performing a kNN search subject to a filter. In this case, it first
-/// executes the filter for each leaf, then chooses a strategy dynamically:
-///
-/// - If the filter cost is less than `k`, just execute an exact search
-/// - Otherwise run a kNN search subject to the filter
-/// - If the kNN search visits too many vectors without completing, stop and run an exact search
+/// With a filter, count the accepted live documents on each leaf. Score them
+/// exactly if there are at most `k`. Otherwise run filtered vector search with
+/// a visit limit of the candidate count plus one. An incomplete search falls
+/// back to exact scoring unless the timeout requests that the search stop.
 #[derive(Clone, Debug)]
 pub struct KnnByteVectorQuery {
   base: AbstractKnnVectorQueryBase,
@@ -70,18 +69,9 @@ enum KnnByteVectorQueryHook {
 }
 
 impl KnnByteVectorQuery {
-  /// Find the `k` nearest documents to the target vector according to the vectors in the
-  /// given field. `target` vector.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
-  /// * `target` - the target of the search
-  /// * `k` - the number of documents to find
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `k` is less than `1`.
+  /// Finds up to `k` nearest documents to `target` in `field`, indexed as a
+  /// [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
+  /// Returns an error for `k == 0`.
   pub fn new<T, V>(field: T, target: V, k: usize) -> Result<Self>
   where
     T: Into<String>,
@@ -90,19 +80,10 @@ impl KnnByteVectorQuery {
     Self::with_filter(field, target, k, None)
   }
 
-  /// Find the `k` nearest documents to the target vector according to the vectors in the
-  /// given field. `target` vector.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
-  /// * `target` - the target of the search
-  /// * `k` - the number of documents to find
-  /// * `filter` - a filter applied before the vector search
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `k` is less than `1`.
+  /// Finds up to `k` nearest documents to `target` in `field`, indexed as a
+  /// [`KnnByteVectorField`](crate::core::document::knn_byte_vector_field::KnnByteVectorField).
+  /// If supplied, `filter` restricts the candidates before vector search.
+  /// Returns an error for `k == 0`.
   pub fn with_filter<T, V>(field: T, target: V, k: usize, filter: Option<Query>) -> Result<Self>
   where
     T: Into<String>,
@@ -131,7 +112,7 @@ impl KnnByteVectorQuery {
     query.hook = KnnByteVectorQueryHook::Throwing;
     Ok(query)
   }
-  /// Returns the target query vector of the search. Each vector element is a float.
+  /// Returns an independent copy of the `u8` target vector.
   pub fn get_target_copy(&self) -> Vec<u8> {
     self.target.as_ref().clone()
   }

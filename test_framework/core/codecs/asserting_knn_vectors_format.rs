@@ -48,7 +48,8 @@ use std::fmt::{Display, Formatter};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// Wraps the default `KnnVectorsFormat` and provides additional assertions.
+/// Wraps the default vector format and checks reader use during merges.
+/// A merge reader must report completion to its parent through `finish_merge`.
 pub struct AssertingKnnVectorsFormat {
   delegate: Lucene99HnswVectorsFormat,
   identity: Identity,
@@ -303,8 +304,10 @@ impl AssertingKnnVectorsReaderDefaults {
     KVR: KnnVectorsReader,
   {
     assert!(!reader.merge_instance);
+    // The original reader owns the delegate. Closing it twice must be safe.
     reader.delegate.close()?;
     reader.delegate.close()?;
+    // Once a merge has reported completion, the counts must match when the parent closes.
     let finish_merge_count = reader.finish_merge_count.load(Ordering::SeqCst);
     assert!(
       finish_merge_count <= 0

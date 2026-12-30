@@ -58,13 +58,15 @@ use std::sync::{Arc, OnceLock};
 
 // TODO: Build a depth-N prefix hash or use dense skip lists spanning more than the next byte.
 
-/// Wraps [`Lucene101PostingsFormat`] for on-disk storage. At read time, it loads all terms and
-/// postings directly into RAM as byte and integer vectors.
+/// Wraps [`Lucene101PostingsFormat`] for on-disk storage. For ordinary
+/// reads, checks the underlying files and loads all terms and postings
+/// into RAM as byte and integer vectors. Merges use the underlying
+/// postings reader directly, avoiding this copy.
 ///
 /// **Warning** — This format uses an exceptionally large amount of RAM. It stores term bytes
 /// separately from the uncompressed integer postings, which can substantially speed up searches.
 ///
-/// This postings format supports [`TermsEnum::ord`] and [`TermsEnum::seek_exact_with_ord`].
+/// The in-memory reader supports [`TermsEnum::ord`] and [`TermsEnum::seek_exact_with_ord`].
 ///
 /// All term bytes for a field share one `Vec<u8>` with `i32` offsets. This limits the term bytes
 /// for that field to about 2.1 GB per segment.
@@ -263,9 +265,13 @@ impl DirectPostingsFormat {
     Self::with_params(DEFAULT_MIN_SKIP_COUNT, DEFAULT_LOW_FREQ_CUTOFF)
   }
 
-  /// `min_skip_count` is how many terms in a row must have the same prefix before a skip pointer
-  /// is added. Terms with `doc_freq <= low_freq_cutoff` use one `Vec<i32>` to hold all document
-  /// IDs, frequencies, positions and offsets. Higher-frequency terms use separate vectors.
+  /// A run of at least `min_skip_count` consecutive terms sharing a byte
+  /// prefix gets a skip pointer from its first term to the end of the run.
+  ///
+  /// For `doc_freq <= low_freq_cutoff`, one `Vec<i32>` holds document IDs
+  /// and any indexed frequencies, positions, offsets and payload lengths.
+  /// Payload bytes are stored separately. Higher-frequency terms use
+  /// separate vectors for the different parts of each posting.
   pub fn with_params(min_skip_count: i32, low_freq_cutoff: i32) -> Self {
     Self {
       min_skip_count,
@@ -321,7 +327,7 @@ impl PostingsFormat for DirectPostingsFormat {
       close_result?;
       unwrap_caught_result!(load_result).map(DirectFieldsProducer::Direct)
     } else {
-      // Don't load postings for merge:
+      // Keep the on-disk reader for a merge.
       Ok(DirectFieldsProducer::Lucene101(postings))
     }
   }
@@ -848,7 +854,8 @@ impl DirectField {
     })
   }
 
-  // Compares in Unicode (UTF-8) order:
+  // Compare unsigned bytes lexicographically. For valid UTF-8 this
+  // is also Unicode code point order.
   fn compare<BS: ByteSource>(data: &DirectFieldData, ord: usize, other: &BytesRef<BS>) -> i32 {
     let other_bytes = other.as_byte_slice();
     let mut upto = data.term_offsets[ord] as usize;
@@ -880,7 +887,9 @@ impl DirectField {
     if same_counts.len() < term_length {
       same_counts.resize(term_length, 0);
     }
-    // Update the skip pointers.
+    // same_counts[i] tracks the run sharing the first i + 1 bytes.
+    // Extend matching prefixes and close longer runs at the first
+    // differing byte or at the end of a shorter term.
     if term_ord > 0 {
       let last_term_length = (term_offsets[term_ord] - term_offsets[term_ord - 1]) as usize;
       let limit = term_length.min(last_term_length);
@@ -944,7 +953,8 @@ impl DirectField {
         Self::save_skip(count, *same_count, terms, skip_count);
       }
     }
-    // Reverse each list of skip pointers so their ranges nest.
+    // Visit outer ranges before their nested ranges. Each successive
+    // pointer on the same term represents a longer shared prefix.
     for term in terms {
       let skips = match term {
         PendingTerm::LowFreq(term) => &mut term.skips,
@@ -957,8 +967,8 @@ impl DirectField {
   fn save_skip(ord: usize, back_count: i32, terms: &mut [PendingTerm], skip_count: &mut usize) {
     let term = &mut terms[ord - back_count as usize];
     *skip_count += 1;
-    // Normally we would grow the buffer geometrically. Since there are only O(log N)
-    // skips, even growing by one at a time would give amortized linear time.
+    // Store the exclusive end ordinal on the first term in this run.
+    // Multiple prefixes may start there. Vec::push grows the list as needed.
     match term {
       PendingTerm::LowFreq(term) => term.skips.push(ord as i32),
       PendingTerm::HighFreq(term) => term.skips.push(ord as i32),
@@ -1098,7 +1108,7 @@ impl DirectTermsEnum {
     }
   }
 
-  // If non-negative, exact match; else, -ord-1, where ord is where the term would be inserted.
+  // Return the matching ordinal, or -(insertion_point + 1) on a miss.
   fn find_term<BS: ByteSource>(&self, term: &BytesRef<BS>) -> i32 {
     // A binary search should be faster than traversing the skip list by a constant factor.
     let mut low = 0i32;
@@ -1422,8 +1432,9 @@ impl DirectIntersectTermsEnum {
               continue 'next_label;
             } else {
               // if DEBUG { println!("linear scan"); }
-              // Index exhausted: just scan now (the number of scans required will be less than
-              // min_skip_count).
+              // No more indexed prefixes. Scan fewer than min_skip_count terms
+              // to get past start_term, then back up one ordinal so next()
+              // returns the first eligible term.
               let start_term_ord = term_ord;
               while let Some(term_ord) = self
                 .term_ord
@@ -1641,7 +1652,7 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
             as i32
             - target_label;
           // if DEBUG {
-          //   let offset = self.data.term_offsets[low as usize] as usize;
+          //   let offset = self.data.term_offsets[mid as usize] as usize;
           //   let ch = char::from(self.data.term_bytes[offset + self.state_upto]);
           //   println!("binary search checking label={ch} ord={mid}");
           // }
@@ -1672,7 +1683,8 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
         .automaton
         .step(self.states[self.state_upto].state, label)?;
       if next_state == -1 {
-        // Skip.
+        // A rejected label rules out the entire indexed prefix.
+        // Without a skip pointer we can only discard this term.
         // if DEBUG { println!("automaton rejected label, skip"); }
         if skip_upto < num_skips {
           // if DEBUG {
@@ -1685,7 +1697,8 @@ impl BytesRefIterator for DirectIntersectTermsEnum {
         }
         skip_upto = 0;
       } else if skip_upto < num_skips {
-        // Push:
+        // Save the state after this label until the ordinal reaches
+        // the end of the shared prefix.
         // if DEBUG { println!("push"); }
         // To trace the prefix being pushed, print the first state_upto + 1 bytes of the term
         // as UTF-8 or fall back to the raw bytes.
@@ -1892,8 +1905,10 @@ impl DirectPostingsEnum {
     let has_pos = data.has_pos;
     let has_offsets = data.has_offsets;
     let has_payloads = data.has_payloads;
-    // TODO: Complete iterator reuse for the remaining cases. This is tricky.
-    // TODO: Simplify the choice of postings iterator for both ordinary and intersected terms.
+    // Both ordinary and intersected terms use this selection. A request
+    // for positions falls back to a documents iterator if the field lacks
+    // positions. Reuse a compatible documents iterator by resetting it.
+    // TODO: Positional iterators still need to be constructed for each term.
     if feature_requested(flags, POSITIONS) {
       return Ok(match term {
         DirectTerm::LowFreq(index) if !has_freq => {
@@ -1944,6 +1959,9 @@ impl DirectPostingsEnum {
     Ok(match term {
       DirectTerm::LowFreq(index) if has_freq && has_pos => {
         let term = LowFreqTermOwner::new(data, *index);
+        // Low-frequency postings interleave positions with document data.
+        // Skipping one position must also skip its two offsets, if present,
+        // and the payload length, if stored. Reuse requires the same stride.
         let mut pos_len = if has_offsets { 3 } else { 1 };
         if has_payloads {
           pos_len += 1;
@@ -2252,7 +2270,9 @@ impl PostingsEnum for LowFreqDocsEnumNoPos {
   }
 }
 
-// Each posting holds a document ID and frequency followed by position and optional offset data.
+// After the document ID and frequency, each position occupies pos_mult
+// integers including any offsets and payload length. The payload bytes
+// are separate, so skipping these integers reaches the next document.
 pub struct LowFreqDocsEnum {
   term: LowFreqTermOwner,
   pos_mult: usize,
@@ -2555,7 +2575,7 @@ impl DocIdSetIterator for HighFreqDocsEnum {
   fn advance(&mut self, target: i32) -> Result<i32> {
     // An alternative is to advance one slot and return NO_MORE_DOCS at the end.
     // Use binary_search on the remaining document IDs, taking either the exact match
-    // or the insertion point. If a live-docs mask is available, skip deleted documents.
+    // or the insertion point. Live-document filtering belongs to the caller.
     // Return NO_MORE_DOCS at the end. Otherwise, store and return the document ID.
 
     // println!("advance target={target} cur={} upto={:?} of {}",
@@ -2714,7 +2734,7 @@ impl DocIdSetIterator for HighFreqPostingsEnum {
   fn advance(&mut self, target: i32) -> Result<i32> {
     // An alternative is to advance one slot and return NO_MORE_DOCS at the end.
     // Use binary_search on the remaining document IDs, taking either the exact match
-    // or the insertion point. If a live-docs mask is available, skip deleted documents.
+    // or the insertion point. Live-document filtering belongs to the caller.
     // Reset pos_upto to -3 with offsets or -1 without. Return NO_MORE_DOCS at the end
     // or the current document ID otherwise.
 

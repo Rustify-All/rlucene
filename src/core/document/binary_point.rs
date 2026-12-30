@@ -78,7 +78,9 @@ impl BinaryPoint {
     Ok(BinaryPoint { parent_field })
   }
 
-  /// Expert API.
+  /// Creates a point from an already packed buffer and an explicit field
+  /// type. The buffer length must equal the dimension count multiplied by
+  /// the number of bytes per dimension.
   pub fn with_type<T, V>(name: T, packed_point: V, field_type: FieldType) -> Result<BinaryPoint>
   where
     T: Into<Cow<'static, str>>,
@@ -148,7 +150,9 @@ impl BinaryPoint {
     Ok(ty)
   }
 
-  /// Packs dimensions supplied as byte arrays, vectors, or slices.
+  /// Copies the dimensions into a single buffer in coordinate order.
+  /// An empty list is invalid. A single coordinate is copied directly.
+  /// For multiple coordinates every slice must have the same nonzero width.
   pub fn pack<B>(point: &[B]) -> Result<BytesRef<Vec<u8>>>
   where
     B: AsRef<[u8]>,
@@ -241,13 +245,9 @@ impl BinaryPoint {
     PointRangeQuery::new(field, lower, upper, 1, BinaryPointRangeQuery)
   }
 
-  /// Create a range query for n-dimensional binary values.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower` - Lower portion of the range (inclusive).
-  /// * `upper` - Upper portion of the range (inclusive).
+  /// Matches points within the inclusive box given by `lower` and `upper`.
+  /// Provide one fixed-width byte sequence per dimension on each side.
+  /// The dimension counts must match. Bounds use unsigned byte order.
   pub fn new_range_query_multi_dim<T, L, U, LB, UB>(
     field: T,
     lower: L,

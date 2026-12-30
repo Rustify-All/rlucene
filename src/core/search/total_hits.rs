@@ -16,21 +16,12 @@
  */
 use std::fmt;
 
-/// Description of the total number of hits of a query. The total hit count
-/// can't generally be computed accurately without visiting all matches, which
-/// is costly for queries that match lots of documents. Given that it is often
-/// enough to have a lower bound of the number of hits, such as "there are more
-/// than 1000 hits", Lucene has options to stop counting as soon as a threshold
-/// has been reached in order to improve query times.
+/// A hit count with its precision. Counting every match can be expensive, so
+/// collectors may start skipping noncompetitive hits after a threshold. Always
+/// consult `relation` when interpreting `value`.
 ///
-/// # Parameters
-///
-/// - `value`: The value of the total hit count. Must be interpreted in the
-///   context of [`Relation`].
-/// - `relation`: Whether `value` is the exact hit count (in which case
-///   [`Relation`] is equal to [`Relation::EqualTo`]), or a lower bound of the
-///   total hit count (in which case [`Relation`] is equal to
-///   [`Relation::GreaterThanOrEqualTo`]).
+/// - [`Relation::EqualTo`] means exactly `value` hits.
+/// - [`Relation::GreaterThanOrEqualTo`] means at least `value` hits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TotalHits {
   pub value: usize,

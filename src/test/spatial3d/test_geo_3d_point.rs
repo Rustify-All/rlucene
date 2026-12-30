@@ -980,7 +980,7 @@ fn verify<R: Rng + ?Sized>(
   IOUtils::use_or_suppress_result(r.close(), dir.close())
 }
 
-/// Check only the prefix because Java 8 and Java 9 can print slightly different values.
+/// Check the field and first coordinate label without depending on floating-point formatting.
 #[test]
 fn test_to_string() -> Result<()> {
   let point = Geo3DPoint::new_with_planet_model(
@@ -997,7 +997,7 @@ fn test_to_string() -> Result<()> {
   Ok(())
 }
 
-/// Check only the query prefix because Java 8 and Java 9 can print slightly different values.
+/// Check the field, shape, planet and start of the latitude, allowing for rounding in later digits.
 #[test]
 fn test_shape_query_to_string() -> Result<()> {
   let string_to_compare = "PointInGeo3DShapeQuery: field=point: Shape: GeoStandardCircle: {planetmodel=PlanetModel.WGS84, center=[lat=0.7";

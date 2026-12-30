@@ -32,14 +32,13 @@ use std::sync::atomic::{AtomicI64, Ordering};
 pub struct SegmentCommitInfo<D> {
   /// The segment metadata shared across commits.
   pub info: Arc<SegmentInfo<D>>,
-  /// ID that uniquely identifies this segment commit.
+  /// Optional ID for this commit’s version of the segment.
   id: Option<[u8; StringHelper::ID_LENGTH]>,
   /// Number of hard-deleted documents in this segment.
   del_count: i32,
   /// Number of soft-deleted documents, excluding those also hard-deleted.
   soft_del_count: i32,
-  /// Generation number of the live docs file (-1 if there are no deletes
-  /// yet).
+  /// Generation of the hard live-document file, or `-1` if there is none.
   del_gen: i64,
   /// Starts at 1 and normally follows `del_gen` by one. A failed write
   /// advances this number so that the next attempt uses a fresh file name.
@@ -66,20 +65,14 @@ pub struct SegmentCommitInfo<D> {
   buffered_deletes_gen: i64,
 }
 impl<D> SegmentCommitInfo<D> {
-  /// Records a segment's deletion counts and file generations for one commit.
+  /// Records a shared [`SegmentInfo`] and the state specific to this commit.
   ///
-  /// # Arguments
-  /// - `info`: The [`SegmentInfo`] that this wraps.
-  /// - `del_count`: Number of deleted documents in this segment.
-  /// - `soft_del_count`: Number of soft-deleted documents not also
-  ///   hard-deleted.
-  /// - `del_gen`: Deletion generation number (used to name deletion files).
-  /// - `field_infos_gen`: FieldInfos generation number (used to name
-  ///   field-infos files).
-  /// - `doc_values_gen`: DocValues generation number (used to name doc-values
-  ///   updates files).
-  /// - `id`: Optional 16-byte ID uniquely identifying this segment commit.
-  ///   See [`StringHelper::random_id`].
+  /// `del_count` counts hard deletions. `soft_del_count` excludes documents that are
+  /// also hard-deleted. `del_gen`, `field_infos_gen` and `doc_values_gen` identify the
+  /// live-document, field metadata and DocValues generations. A generation of `-1`
+  /// means that no corresponding update file has been written. The first write
+  /// uses generation one. `id` is the optional 16-byte segment commit ID.
+  /// See [`StringHelper::random_id`].
   pub fn new<T>(
     info: T,
     del_count: i32,
@@ -128,7 +121,7 @@ impl<D> SegmentCommitInfo<D> {
     self.dv_updates_files.as_deref().unwrap_or(&EMPTY)
   }
 
-  /// Removes and returns the per-field DocValues updates files.
+  /// Takes the per-field file map, cloning it only if another commit still shares it.
   pub(crate) fn take_doc_values_updates_files(&mut self) -> HashMap<i32, HashSet<String>> {
     self
       .dv_updates_files
@@ -302,7 +295,8 @@ impl<D> SegmentCommitInfo<D> {
     self.next_write_doc_values_gen = v;
   }
 
-  /// Returns the total size in bytes of all files for this segment.
+  /// Returns the cached byte size or sums the lengths of the current segment files
+  /// and caches the result.
   pub fn size_in_bytes(&self) -> Result<i64>
   where
     D: Directory,
@@ -388,8 +382,9 @@ impl<D> SegmentCommitInfo<D> {
     self.buffered_deletes_gen
   }
 
-  /// Sets the buffered deletes generation number.
-  /// Can only be set once, otherwise it will return an error.
+  /// Sets the buffered deletion generation while the current value is `-1`. Once set
+  /// to a different value, a further assignment fails. A successful assignment also
+  /// invalidates the size cache and refreshes the segment commit ID.
   pub fn set_buffered_deletes_gen(&mut self, v: i64) -> Result<()> {
     if self.buffered_deletes_gen == -1 {
       self.buffered_deletes_gen = v;
@@ -401,12 +396,12 @@ impl<D> SegmentCommitInfo<D> {
       ))
     }
   }
-  /// Determines if this segment has deletions.
+  /// Returns whether this commit references a hard live-document generation.
+  /// Soft deletions alone do not establish one.
   pub fn has_deletions(&self) -> bool {
     self.del_gen != -1
   }
-  /// Returns `true` if there are any field updates for the segment in this
-  /// commit.
+  /// Returns whether this commit references an updated FieldInfos generation.
   pub fn has_field_updates(&self) -> bool {
     self.field_infos_gen != -1
   }
@@ -438,13 +433,12 @@ impl<D> SegmentCommitInfo<D> {
     self.next_write_del_gen
   }
 
-  /// Returns the generation number of the live docs file or `-1` if there are
-  /// no deletes yet.
+  /// Returns the live-document file generation or `-1` when no such file is recorded.
   pub fn get_del_gen(&self) -> i64 {
     self.del_gen
   }
 
-  /// Returns the number of deleted docs in the segment.
+  /// Returns the recorded hard deletion count, excluding soft-only deletions.
   pub fn get_del_count(&self) -> i32 {
     self.del_count
   }
@@ -484,7 +478,8 @@ impl<D> SegmentCommitInfo<D> {
     self.soft_del_count = soft_del_count;
   }
 
-  /// Returns a description of this segment.
+  /// Formats the segment with the supplied pending deletions added to the hard
+  /// count, followed by any recorded generations, soft deletions and commit ID.
   pub fn to_string_with_pending_del_count(
     &self,
     pending_del_count: i32,
@@ -536,9 +531,9 @@ impl<D> SegmentCommitInfo<D> {
     self.id = Option::from(StringHelper::random_id());
   }
 
-  /// Returns an ID that uniquely identifies this segment commit.
-  /// The ID changes when deletions, DocValues updates or FieldInfos updates
-  /// change the segment. Returns `None` if no ID has been assigned.
+  /// Borrows the optional segment commit ID. Advancing the live-document, FieldInfos
+  /// or DocValues generation refreshes it, as does setting the buffered deletion
+  /// generation. Advancing only a retry counter leaves the ID unchanged.
   pub fn get_id(&self) -> Option<&[u8; StringHelper::ID_LENGTH]> {
     if self.id.is_none() {
       None
@@ -563,7 +558,7 @@ pub fn validate_soft_del_count(del_count: i32, max_doc: i32, soft_del_count: i32
   );
   Ok(())
 }
-/// Implement `Display` for [`SegmentCommitInfo`].
+/// Formats this commit without adding any pending deletions.
 impl<D> std::fmt::Display for SegmentCommitInfo<D> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     self.write_description(f, 0)
@@ -587,8 +582,8 @@ impl<D> Clone for SegmentCommitInfo<D> {
     other.next_write_field_infos_gen = self.next_write_field_infos_gen;
     other.next_write_doc_values_gen = self.next_write_doc_values_gen;
 
-    // Share both file collections until a change requires an independent
-    // copy. Replacing or renaming files in one commit leaves the other intact.
+    // Share the file collections until a change requires an independent copy.
+    // The clone starts with an unknown size and an unset buffered deletion generation.
     other.dv_updates_files = self.dv_updates_files.clone();
 
     other.field_infos_files = self.field_infos_files.clone();

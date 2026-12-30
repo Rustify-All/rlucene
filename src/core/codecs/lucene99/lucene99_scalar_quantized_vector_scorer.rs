@@ -33,6 +33,8 @@ use std::fmt::{Display, Formatter};
 
 /// Optimized scalar quantized implementation of [`FlatVectorsScorer`] for quantized vectors
 /// stored in the Lucene99 format.
+///
+/// This experimental API may change in future versions.
 #[derive(Clone, Debug)]
 pub struct Lucene99ScalarQuantizedVectorScorer<F> {
   non_quantized_delegate: F,
@@ -231,7 +233,8 @@ where
     K: FloatVectorValues,
   {
     let target = target.into();
-    // It is possible to get to this branch during initial indexing and flush.
+    // Initial indexing and flush can score raw float vectors before
+    // quantization, so use the delegate's float scorer.
     self.non_quantized_delegate.get_random_vector_scorer_f32(
       similarity_function,
       vector_values,
@@ -495,7 +498,8 @@ where
       .with_quantized_value(vector_ordinal, |stored_vector| {
         Ok(VECTOR_UTIL.dot_product_u8(stored_vector, &self.target_bytes))
       })?;
-    // Release the view before the independent correction lookup and retain its error priority.
+    // End the vector borrow before looking up its correction. Propagate
+    // a lookup error before inspecting the inner dot-product result.
     let vector_offset = self.values.get_score_correction_constant(vector_ordinal)?;
     let dot_product = dot_product?;
     // The quantizer uses nonnegative components, so the raw dot product cannot be negative.
@@ -635,7 +639,8 @@ where
       .with_quantized_value(vector_ordinal, |stored_vector| {
         Ok(VECTOR_UTIL.int4_dot_product(stored_vector, &self.target_bytes))
       })?;
-    // Release the view before the independent correction lookup and retain its error priority.
+    // End the vector borrow before looking up its correction. Propagate
+    // a lookup error before inspecting the inner dot-product result.
     let vector_offset = self.values.get_score_correction_constant(vector_ordinal)?;
     let dot_product = dot_product?;
     // Quantized components are nonnegative before applying the score correction.

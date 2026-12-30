@@ -33,7 +33,9 @@ fn embedded_extension(name: &str) -> Option<&str> {
   })
 }
 
-/// Utility method to return a file's extension.
+/// Returns the suffix after the last dot, or `""` if there is no dot. For
+/// `.tmp` files, prefer the first run of ASCII letters immediately after an
+/// earlier dot. Fall back to `"tmp"` if no embedded extension is found.
 pub fn get_extension(name: &str) -> &str {
   let Some(index) = name.rfind('.') else {
     return "";
@@ -155,7 +157,8 @@ where
   D: Directory,
 {
   fn close(&self) -> Result<()> {
-    // Publish successful closure to callers that skip the coordination lock.
+    // Skip coordination when the directories are caller-owned or a previous
+    // close succeeded. Publish success only after closing both delegates.
     if !self.do_close.load(Ordering::Acquire) {
       return Ok(());
     }
@@ -197,11 +200,11 @@ where
     let mut exc = None;
     match self.primary_dir.list_all() {
       Ok(mut primary_files) => {
-        // Respect routing even if both directories use the same filesystem
-        // path. A file pending deletion in one must stay hidden in the other.
-        // For example, use positional reads for some files and memory mapping
-        // only for doc values or term dictionaries.
-        // Retain the primary result's allocation for the combined listing.
+        // Filter in place even if both directories refer to the same path.
+        // A name pending deletion on one side must stay hidden on the other.
+        // This allows files such as term dictionaries to use memory mapping
+        // while others use positional reads. If the secondary list is empty,
+        // we can return the primary allocation directly.
         primary_files.retain(|file| self.primary_extensions.contains(get_extension(file)));
         files = primary_files;
       },
@@ -244,7 +247,7 @@ where
       return Ok(files);
     }
 
-    // Filtering preserves the sorted order guaranteed by Directory::list_all.
+    // Each filtered list is still sorted. Merge the two lists in one pass.
     let mut combined = Vec::with_capacity(files.len() + secondary_files.len());
     let mut primary = files.into_iter().peekable();
     let mut secondary = secondary_files.into_iter().peekable();
@@ -280,9 +283,9 @@ where
     suffix: &str,
     context: &IOContext,
   ) -> Result<Self::IndexOutput> {
-    // A later rename requires the temporary file and its destination to share a directory. Infer
-    // the extension from the prefix or suffix, falling back to tmp, so subsequent lookups use the
-    // same routing rule.
+    // A rename cannot cross directories. Prefer an embedded extension in
+    // the prefix, then the suffix, matching the lookup order for the generated
+    // name. The reserved fallback tmp routes to the secondary directory.
     let extension = embedded_extension(prefix)
       .or_else(|| embedded_extension(suffix))
       .unwrap_or("tmp");
@@ -295,6 +298,8 @@ where
   }
 
   fn sync(&self, names: &[String]) -> Result<()> {
+    // If the two routes form contiguous runs, borrow slices of the original
+    // names. Interleaved routes require separate lists. Sync the primary first.
     if let Some(first) = names.first() {
       let primary = self.is_primary(first);
       let split = names
@@ -337,8 +342,8 @@ where
   }
 
   fn rename(&self, source: &str, dest: &str) -> Result<()> {
-    // won't happen with standard lucene index files since pending and commit
-    // will always have the same extension ("")
+    // A rename must stay on the same side. The usual commit rename works
+    // because pending_segments_N and segments_N both lack an extension.
     let source_is_primary = self.is_primary(source);
     if source_is_primary != self.is_primary(dest) {
       return Err(LuceneError::io(Error::other(format!(

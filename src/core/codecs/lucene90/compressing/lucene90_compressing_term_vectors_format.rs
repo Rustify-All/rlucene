@@ -41,30 +41,22 @@ pub struct Lucene90CompressingTermVectorsFormat {
 }
 
 impl Lucene90CompressingTermVectorsFormat {
-  /// Creates a new [`Lucene90CompressingTermVectorsFormat`].
+  /// Configures compression of term vectors for a segment.
   ///
-  /// `format_name` is the name of the format. This name will be used in the file
-  /// formats to perform [`CodecUtil::check_index_header`](crate::core::codecs::codec_util::CodecUtil::check_index_header) checks.
+  /// - `format_name` identifies the format for [header checks](crate::core::codecs::codec_util::CodecUtil::check_index_header).
+  ///   Use different names for incompatible compression modes.
+  /// - `segment_suffix` distinguishes files within a segment.
+  /// - `compression_mode` determines the trade-off between compression ratio,
+  ///   indexing speed and retrieval speed.
+  /// - `chunk_size` is the byte threshold for buffered term suffixes and payloads.
+  ///   Larger chunks can improve compression at the cost of indexing memory
+  ///   and potentially slower reads, depending on the operating system cache.
+  /// - `max_docs_per_chunk` limits the number of documents buffered together.
+  ///   The writer checks both thresholds after each complete document.
+  /// - `block_size` is passed to the fields index writer as a **shift**. Each
+  ///   monotonic block can contain `1 << block_size` entries.
   ///
-  /// The `compression_mode` parameter allows you to choose between compression
-  /// algorithms that have various compression and decompression speeds so that you can
-  /// pick the one that best fits your indexing and searching throughput.  
-  /// You should **never** instantiate two [`Lucene90CompressingTermVectorsFormat`]s
-  /// that have the same name but different [`CompressionMode`](crate::core::codecs::compression::compression_mode::CompressionMode)s.
-  ///
-  /// `chunk_size` is the minimum byte size of a chunk of documents.  
-  /// Higher values of `chunk_size` should improve the compression ratio but will require
-  /// more memory at indexing time and might make document loading a little slower (depending
-  /// on the size of your OS cache compared to the size of your index).
-  ///
-  /// - `format_name`: The name of the [`StoredFieldsFormat`](crate::core::codecs::stored_fields_format::StoredFieldsFormat)
-  /// - `segment_suffix`: A suffix to append to files created by this format
-  /// - `compression_mode`: The [`CompressionMode`](crate::core::codecs::compression::compression_mode::CompressionMode) to use
-  /// - `chunk_size`: The minimum number of bytes of a single chunk of stored documents
-  /// - `max_docs_per_chunk`: The maximum number of documents in a single chunk
-  /// - `block_size`: The number of chunks to store in an index block
-  ///
-  /// See also: [`CompressionMode`](crate::core::codecs::compression::compression_mode::CompressionMode)
+  /// This constructor checks that `chunk_size` and `block_size` are positive.
   pub fn new<N: Into<Cow<'static, str>>, S: Into<Cow<'static, str>>>(
     format_name: N,
     segment_suffix: S,

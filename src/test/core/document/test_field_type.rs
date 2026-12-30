@@ -123,7 +123,7 @@ where
   random.random_bool(0.5)
 }
 
-// Generates a random FieldType.
+// Generates a field type with randomized indexing, storage and vector settings.
 fn random_field_type<R>(random: &mut R) -> Result<FieldType>
 where
   R: Rng + ?Sized,
@@ -139,7 +139,8 @@ where
   ft.set_index_options(
     IndexOptions::from_repr(random.random_range(0..IndexOptions::COUNT) as u8).unwrap(),
   )?;
-  // setDimensions is handled specially as values must be in bounds.
+  // Exercise both dimension setters with legal widths and counts. The second
+  // call caps the indexed dimensions at both the total and the index limit.
   ft.set_dimensions(
     random.random_range(1..=MAX_INDEX_DIMENSIONS),
     random.random_range(1..=MAX_NUM_BYTES),

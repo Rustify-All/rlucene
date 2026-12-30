@@ -40,7 +40,8 @@ pub struct DisjunctionScorer<D: DocIdSetIterator, T> {
 }
 
 impl<S: Scorer, T> DisjunctionScorer<DisjunctionDISIApproximation<S>, T> {
-  /// Prepare the shared queue and choose the iterator before entering a document loop.
+  /// Requires at least two scorers. Build their shared document queue and use
+  /// an extra confirmation phase only if at least one child needs it.
   pub(crate) fn prepare(
     sub_scorers: Vec<S>,
     score_mode: ScoreMode,
@@ -68,8 +69,9 @@ impl<S: Scorer, T> DisjunctionScorer<DisjunctionDISIApproximation<S>, T> {
     let mut has_approximation = false;
     let mut sum_match_cost = 0f32;
     let mut sum_approx_cost = 0i64;
-    // Compute `match_cost` as the average match cost of the sub-scorers.
-    // This is weighted by the cost, which is an expected number of matching documents.
+    // Weight each child by its estimated document count, with a minimum weight
+    // of one. Single-phase children contribute zero cost but still count toward
+    // this average over all candidate visits.
     let (sub_iterators, all_scores) = approximation.sub_iterators_and_all_scores_mut();
     for idx in sub_iterators.iter() {
       let w = &mut all_scores[idx];
@@ -341,7 +343,7 @@ pub struct TwoPhase<S> {
   match_cost: f32,
   // Head of the linked list of verified scorer indices for the current document.
   verified_matches: Option<usize>,
-  // priority queue of approximations on the current doc that have not been verified yet
+  // Indices of candidates on the current document awaiting two-phase confirmation.
   unverified_matches: PriorityQueue<usize, DisiWrapperCmp<S>>,
   needs_scores: bool,
 }
@@ -365,7 +367,8 @@ where
     })
   }
   pub(crate) fn get_sub_matches(&mut self) -> Result<Option<usize>> {
-    // iteration order does not matter
+    // Scoring needs every matching child. Test all remaining candidates in heap
+    // storage order without paying to pop them in priority order.
     for heap_index in 1..=self.unverified_matches.size() {
       let i = *self.unverified_matches.get_heap_array()[heap_index]
         .as_ref()
@@ -478,12 +481,12 @@ where
       let has_no_two_phase_view = (w.scorer.has_two_phase_iterator() == TwoPhaseState::No)
         || w.scorer.has_two_phase_iterator() == crate::core::search::scorer::TwoPhaseState::No;
       if has_no_two_phase_view {
-        // implicitly verified, so move it to `verified_matches`.
+        // A single-phase child on this document is already a verified match.
         w.next = self.verified_matches;
         self.verified_matches = Some(w_idx);
 
         if !self.needs_scores {
-          // we can stop here
+          // CompleteNoScores needs just one confirmed match.
           return Ok(true);
         }
       } else {
@@ -496,7 +499,8 @@ where
       return Ok(true);
     }
 
-    // Verify two-phase matches in order of increasing match cost.
+    // Try cheaper confirmations first. Leave remaining candidates in the queue
+    // for get_sub_matches if the caller needs all matching children.
     while let Some(w_idx) = self.unverified_matches.pop()? {
       let w = &mut self.all_scores_mut()[w_idx];
 
@@ -531,6 +535,7 @@ where
 }
 
 pub trait DisjunctionScorerBase {
+  /// Combines the scores of the linked list of sub-scorers matching the current document.
   fn score<S>(&self, disi_wrapper: &mut [DisiWrapper<S>], top_list: Option<usize>) -> Result<f32>
   where
     S: Scorer;

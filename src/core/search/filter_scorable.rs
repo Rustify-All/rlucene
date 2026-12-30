@@ -16,11 +16,10 @@
  */
 use crate::core::search::scorable::{ChildScorable, Scorable};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-/// Filter a [`Scorable`], intercepting methods and optionally changing their return values.
-///
-/// The default implementation simply passes all calls to its delegate,
-/// except for [`set_min_competitive_score`](Scorable::set_min_competitive_score),
-/// which defaults to a no-op.
+/// Borrows a [`Scorable`] and forwards score requests. The default
+/// [`set_min_competitive_score`](Scorable::set_min_competitive_score) ignores
+/// thresholds, so they do not reach the wrapped scorer. `cost` returns an
+/// unsupported-operation error and `get_children` is unimplemented.
 pub struct FilterScorable<'a, S>
 where
   S: ?Sized,

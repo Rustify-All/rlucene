@@ -50,13 +50,14 @@ use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 
-// Postings lists at or below this threshold are always pre-processed into a bit set.
+// In the large-expansion path, accumulate postings with document frequency
+// at or below this threshold directly in the document-set builder.
 const POSTINGS_PRE_PROCESS_THRESHOLD: i32 = 512;
 
-/// This struct implements the logic behind [`ConstantScoreBlendedRewrite`](crate::core::search::multi_term_query::ConstantScoreBlendedRewrite).
-///
-/// It behaves similarly to a boolean-query-style rewrite for a limited number of the
-/// highest-cost terms, while rewriting the remaining lower-cost terms into a filter bitset.
+/// Implements [`ConstantScoreBlendedRewrite`](crate::core::search::multi_term_query::ConstantScoreBlendedRewrite).
+/// For a large expansion, keep a bounded heap of the costliest eligible postings
+/// and merge the remaining postings in a document-set builder. Iterate their
+/// union as a disjunction with a single constant score.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct MultiTermQueryConstantScoreBlendedWrapper {
   base: AbstractMultiTermQueryConstantScoreWrapper,
@@ -174,7 +175,8 @@ impl RewritingWeightBase for BlendedRewritingWeight {
     let max_doc = context.reader().max_doc()?;
     let mut other_terms = DocIdSetBuilder::from_terms(max_doc, terms)?;
     let mut high_frequency_terms = PriorityQueue::new(collected_terms.len(), PostingsEnumCmp)?;
-    // Handle the already-collected terms:
+    // Restore the saved prefix from term states using a second cursor. The
+    // original enumerator is already positioned on the first unsaved term.
     let mut reuse = None;
     if !collected_terms.is_empty() {
       let mut terms_enum2 = terms.iterator()?;
@@ -204,7 +206,7 @@ impl RewritingWeightBase for BlendedRewritingWeight {
         }
       }
     }
-    // Then collect remaining terms:
+    // Process the current unsaved term before advancing the original enumerator.
     loop {
       let reused = if let Some(cursor) = reuse.as_mut() {
         terms_enum.try_reuse_postings(cursor, NONE as i32)?
@@ -249,7 +251,8 @@ impl RewritingWeightBase for BlendedRewritingWeight {
         if let Some(postings) = &mut dropped {
           other_terms.add_disi(postings)?;
         }
-        // Only postings evicted from the queue can be reused on the next iteration.
+        // A posting returned by insert_with_overflow has been consumed into
+        // the builder, whether evicted from the heap or rejected on insertion.
         reuse = dropped;
       }
 

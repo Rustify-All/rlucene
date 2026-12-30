@@ -101,7 +101,7 @@ impl<D> FieldBase for ShapeDocValuesField<D> {
   where
     B: Into<BinaryValueEnum<'a>>,
   {
-    // Field.setBytesValue replaces fieldsData only. Shape metadata stays as constructed.
+    // Only the underlying field bytes change. Keep the original shape metadata.
     self.parent_field.set_bytes_value(value)
   }
 
@@ -153,12 +153,12 @@ impl<D> IndexableField for ShapeDocValuesField<D> {
     &FIELD_TYPE
   }
 
-  // Shape doc values do not have a string representation.
+  // The indexed value is binary, so the string accessor returns None.
   fn string_value(&self) -> Result<Option<Cow<'_, str>>> {
     Ok(None)
   }
 
-  // Token streams are not yet supported.
+  // Binary doc values do not feed the inverted index.
   fn token_stream<'a, A>(
     &'a mut self,
     _analyzer: &'a A,
@@ -212,11 +212,9 @@ impl<D: ShapeDocValuesBase<Vec<u8>>> ShapeDocValuesField<D> {
 }
 
 impl ShapeDocValuesField {
-  /// Creates a geometry query for shape doc values.
-  ///
-  /// # Errors
-  ///
-  /// Always returns an illegal state error because general geometry queries are unsupported.
+  /// Always returns an illegal-state error. This entry point does not
+  /// support general geometry queries. The coordinate-specific shape
+  /// types provide separate slow box queries for binary doc values.
   pub fn new_geometry_query<I>(
     field: &str,
     _relation: QueryRelation,
@@ -257,7 +255,7 @@ pub(crate) trait ShapeDocValuesFieldBase: FieldBase + IndexableField {
   fn decode_y(&self, encoded: i32) -> f64;
 }
 
-// Both concrete fields inherit exactly the same Field and IndexableField operations.
+// Delegate both coordinate systems' field operations to the shared implementation.
 macro_rules! impl_shape_doc_values_field {
   ($field:ty) => {
     impl Display for $field {

@@ -29,8 +29,9 @@ use crate::test::core::document::test_xy_polygon_shape_queries::PolygonValidator
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::{Rng, RngExt};
 
-/// Random Cartesian bounding box, line, and polygon query tests for randomly indexed arrays of polygons.
-// @LuceneTestCase.SuppressCodecs("SimpleText") — the test framework does not select SimpleText.
+/// Exercises box, line, polygon, point and distance queries over `XYShape`.
+/// Each nonmissing value represents one to four Cartesian polygons.
+// The test framework already excludes SimpleText from random codec selection.
 struct TestXYMultiPolygonShapeQueries;
 
 impl BaseXYShapeTestCaseHook for TestXYMultiPolygonShapeQueries {

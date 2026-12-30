@@ -609,10 +609,8 @@ impl AddDirectoriesThreads {
           for _ in 0..num_dirs {
             dirs.push(TestUtil::ram_copy_of(&mut random, add_dir.as_ref())?);
           }
-          // let mut j = 0;
-          // loop {
-          //   println!("{}: iter j={j}", thread::current().name().unwrap_or("worker"));
-          // only do addIndexes
+          // Cycle through directory imports with and without a forced merge,
+          // reader-based imports and commits while the reader is refreshed.
           for j in 0..num_iter {
             Self::do_body(
               j,
@@ -623,10 +621,6 @@ impl AddDirectoriesThreads {
               count.as_ref(),
             )?;
           }
-          // if num_iter > 0 && j == num_iter { break; }
-          // Self::do_body(j, &dirs, ...)?;
-          // Self::do_body(5, &dirs, ...)?;
-          // }
           Ok(())
         }));
         match result {
@@ -692,8 +686,8 @@ fn test_index_writer_reopen_segment() -> Result<()> {
 
 /// Creates a segment and checks that a reader opened from the writer can see it.
 fn do_test_index_writer_reopen_segment(do_full_merge: bool) -> Result<()> {
-  // TODO: getAssertNoDeletesDirectory is not implemented, so this currently lacks the wrapper
-  // assertion that reopened segments expose no deletes.
+  // TODO: The current directory wrapper does not check that reopened
+  // segments expose no deletions. The assertions below check visibility.
   let mut random = random();
   let dir1 = new_directory_shared(&mut random)?;
   let mut iwc = new_index_writer_config(&mut random)?;

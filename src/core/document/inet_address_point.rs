@@ -72,11 +72,9 @@ impl InetAddressPoint {
     0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
   ));
 
-  /// Return the [`IpAddr`] that compares immediately greater than `address`.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the provided address is the maximum ip address.
+  /// Returns the immediate successor in the 128-bit index order. Moving
+  /// across an edge of the IPv4-mapped range can change the address family.
+  /// Returns an error at [`Self::MAX_VALUE`].
   pub fn next_up(address: IpAddr) -> Result<IpAddr> {
     if address == Self::MAX_VALUE {
       return Err(LuceneError::number_overflow(format!(
@@ -97,11 +95,9 @@ impl InetAddressPoint {
     Ok(decode_address(&next_up_bytes))
   }
 
-  /// Return the [`IpAddr`] that compares immediately less than `address`.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the provided address is the minimum ip address.
+  /// Returns the immediate predecessor in the 128-bit index order. Moving
+  /// across an edge of the IPv4-mapped range can change the address family.
+  /// Returns an error at [`Self::MIN_VALUE`].
   pub fn next_down(address: IpAddr) -> Result<IpAddr> {
     if address == Self::MIN_VALUE {
       return Err(LuceneError::number_overflow(format!(
@@ -122,16 +118,8 @@ impl InetAddressPoint {
     Ok(decode_address(&next_down_bytes))
   }
 
-  /// Creates a new InetAddressPoint, indexing the provided address.
-  ///
-  /// # Arguments
-  ///
-  /// - `name` - Field name.
-  /// - `point` - InetAddress value.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the field name or value is invalid.
+  /// Indexes `point` as one 16-byte dimension under `name`. Add another field
+  /// with the same name to index more than one address in a document.
   pub fn new<T>(name: T, point: IpAddr) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -153,7 +141,7 @@ impl InetAddressPoint {
     Ok(ft)
   }
 
-  /// Change the values of this field.
+  /// Replaces the address, reusing the backing buffer when it is 16 bytes long.
   #[inline(always)]
   pub fn set_inet_address_value(&mut self, value: IpAddr) -> Result<()> {
     let encoded = encode_address(value);
@@ -171,13 +159,14 @@ impl InetAddressPoint {
     Ok(())
   }
 
-  /// Encode InetAddress value into binary encoding.
+  /// Encodes the address in the same 16-byte order used by [`encode_address`].
   #[inline]
   pub fn encode(value: IpAddr) -> [u8; Self::BYTES] {
     encode_address(value)
   }
 
-  /// Decodes InetAddress value from binary encoding.
+  /// Decodes the first 16 bytes with [`decode_address`]. IPv4-mapped addresses
+  /// become `IpAddr::V4`. Panics if the slice is shorter than 16 bytes.
   pub fn decode(value: &[u8]) -> IpAddr {
     decode_address(value)
   }
@@ -199,22 +188,11 @@ impl InetAddressPoint {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a prefix query for matching a CIDR network range.
-  ///
-  /// # Arguments
-  ///
-  /// - `field` - Field name.
-  /// - `value` - Any host address.
-  /// - `prefix_length` - The network prefix length for this address. This is also known as the
-  ///   subnet mask in the context of IPv4 addresses.
-  ///
-  /// # Returns
-  ///
-  /// A query matching documents with addresses contained within this network.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `prefix_length` is invalid.
+  /// Matches addresses in the CIDR network containing `value`. The prefix
+  /// length counts bits in the supplied address, before IPv4 mapping.
+  /// Valid lengths are `0..=32` for `IpAddr::V4` and `0..=128` for `IpAddr::V6`.
+  /// Other lengths return an error. A zero-length IPv4 prefix covers only
+  /// the IPv4-mapped range, while a zero-length IPv6 prefix covers all addresses.
   pub fn new_prefix_query<T>(
     field: T,
     value: IpAddr,
@@ -278,23 +256,10 @@ impl InetAddressPoint {
     Self::new_range_query(field, lower_value, upper_value)
   }
 
-  /// Create a range query for network addresses.
-  ///
-  /// You can have half-open ranges (which are in fact `<`/`<=` or `>`/`>=` queries) by using
-  /// [`Self::MIN_VALUE`] for `lower_value` or [`Self::MAX_VALUE`] for `upper_value`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, transform the bound with [`Self::next_up`] or
-  /// [`Self::next_down`].
-  ///
-  /// # Arguments
-  ///
-  /// - `field` - Field name.
-  /// - `lower_value` - Lower portion of the range (inclusive).
-  /// - `upper_value` - Upper portion of the range (inclusive).
-  ///
-  /// # Returns
-  ///
-  /// A query matching documents within this range.
+  /// Matches addresses from `lower_value` through `upper_value`, inclusive,
+  /// in the shared 128-bit index order. Use [`Self::MIN_VALUE`] or
+  /// [`Self::MAX_VALUE`] for an unbounded side. To exclude a lower endpoint,
+  /// use [`Self::next_up`]. To exclude an upper endpoint, use [`Self::next_down`].
   pub fn new_range_query<T>(
     field: T,
     lower_value: IpAddr,
@@ -479,7 +444,8 @@ impl fmt::Display for InetAddressPoint {
   }
 }
 
-/// Encode InetAddress value into binary encoding.
+/// Returns network-order bytes, using the IPv4-mapped IPv6 prefix for
+/// IPv4 addresses. Unsigned byte order is the order used by point queries.
 #[inline]
 pub fn encode_address(value: IpAddr) -> [u8; InetAddressPoint::BYTES] {
   match value {
@@ -493,7 +459,8 @@ pub fn encode_address(value: IpAddr) -> [u8; InetAddressPoint::BYTES] {
   }
 }
 
-/// Decodes InetAddress value from binary encoding.
+/// Reads the first 16 bytes in network order and converts IPv4-mapped
+/// addresses to `IpAddr::V4`. Panics if fewer than 16 bytes are supplied.
 pub fn decode_address(value: &[u8]) -> IpAddr {
   let mut bytes = [0u8; InetAddressPoint::BYTES];
   bytes.copy_from_slice(&value[..InetAddressPoint::BYTES]);

@@ -28,12 +28,13 @@ pub struct GeoPathFactory;
 
 impl GeoPathFactory {
   /// Constructs a path on `planet_model` with the specified angular width in
-  /// radians. A width below the angular resolution selects the center line alone.
+  /// radians. A half-width below the angular resolution selects the center line alone.
+  /// Both representations keep the last vertex of each run of nearly identical points.
   ///
   /// # Errors
   ///
-  /// An empty point array has no last element to retain. The selected path
-  /// constructor checks the width and whether the segments can be formed.
+  /// An empty point array has no last element to retain. Both representations
+  /// require valid segments. The standard path also checks the angular width.
   pub fn make_geo_path(
     planet_model: Arc<PlanetModel>,
     max_cutoff_angle: f64,

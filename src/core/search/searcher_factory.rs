@@ -29,31 +29,14 @@ use crate::test_framework::core::search::test_searcher_manager::{
   BlockingSearcherFactory, EvilSearcherFactory, TrackingSearcherFactory, WarmingSearcherFactory,
 };
 
-/// Factory used by [`SearcherManager`](crate::core::search::searcher_manager::SearcherManager) to create new [`IndexSearcher`] instances. The default
-/// implementation just creates an [`IndexSearcher`] with no custom behavior:
+/// Creates an [`IndexSearcher`] for [`SearcherManager`](crate::core::search::searcher_manager::SearcherManager).
+/// The public constructor uses the reader’s context, the default similarity and
+/// direct execution. Alternative factory hooks, including warmup, are internal
+/// test implementations.
 ///
-/// ```text
-/// fn new_searcher<IR>(
-///     reader: Arc<IR>,
-///     _previous_reader: Option<&Arc<IR>>,
-/// ) -> Result<IndexSearcher<IndexReaderContextType<Arc<IR>>>>
-/// where
-///     IR: IndexReader + 'static,
-///     IR::ContextKind: IndexReaderContextKind<Arc<IR>>,
-///     IndexReaderContextType<Arc<IR>>: Sync + 'static,
-/// {
-///     IndexSearcher::new(reader.get_context()?)
-/// }
-/// ```
-///
-/// You can pass your own factory instead if you want custom behavior, such as:
-///
-/// - Setting a custom scoring model: [`IndexSearcher::set_similarity`]
-/// - Parallel per-segment search
-/// - Configuring an [`IndexSearcher`] for distributed scoring
-/// - Running queries to warm your [`IndexSearcher`] before it is used. Note: when using
-///   near-realtime search you may also want to warm newly merged segments in the background,
-///   outside of the reopen path.
+/// For a standalone searcher, use the [`IndexSearcher`] constructors to configure
+/// a similarity or executor. In near-real-time applications, warming newly merged
+/// segments in the background can keep that work off the reopen path.
 ///
 /// This API is experimental.
 pub struct SearcherFactory<IR> {
@@ -139,11 +122,9 @@ impl<IR> SearcherFactory<IR> {
     Self { hook }
   }
 
-  /// Returns a new [`IndexSearcher`] over the given reader.
-  ///
-  /// `previous_reader` is the reader previously used to create a new searcher. It is `None` if
-  /// unknown or if `reader` is the initially opened reader. When it is present, it can be used to
-  /// find newly opened segments compared to the new reader and warm the searcher before returning.
+  /// Opens an [`IndexSearcher`] on `reader`. The initial call or a caller without
+  /// a previous reader supplies `None`. The factory hook can compare the two readers
+  /// to identify new segments for warming. The default ignores `previous_reader`.
   pub fn new_searcher(
     &self,
     reader: Arc<IR>,
@@ -163,14 +144,8 @@ impl<IR> SearcherFactory<IR> {
 }
 
 impl SearcherFactoryDefaults {
-  /// Returns a new [`IndexSearcher`] over the given reader.
-  ///
-  /// # Parameters
-  /// - `reader`: the reader to create a new searcher for.
-  /// - `_previous_reader`: the reader previously used to create a new searcher. It is `None` if
-  ///   unknown or if `reader` is the initially opened reader. When it is present, it can be used to
-  ///   find newly opened segments compared to the new reader and warm the searcher before
-  ///   returning.
+  /// Creates the default [`IndexSearcher`] from `reader.get_context()` without
+  /// comparing segments or using `_previous_reader`.
   pub(crate) fn new_searcher<IR>(
     reader: Arc<IR>,
     _previous_reader: Option<&Arc<IR>>,

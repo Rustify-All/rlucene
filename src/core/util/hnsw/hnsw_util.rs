@@ -32,18 +32,16 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::hnsw::hnsw_graph::{HnswGraph, NodesIterator};
 use smallvec::SmallVec;
 
-/// Utilities for use in tests involving HNSW graphs
+/// Reachability checks for HNSW graph construction and tests.
 pub struct HnswUtil;
 impl HnswUtil {
-  /*
-  For each level, check rooted components from previous level nodes, which are entry
-  points with the goal that each node should be reachable from *some* entry point.  For each entry
-  point, compute a spanning tree, recording the nodes in a single shared bitset.
-
-  Also record a bitset marking nodes that are not full to be used when reconnecting in order to
-  limit the search to include non-full nodes only.
-  */
-  /// Returns true if every node on every level is reachable from node 0.
+  // Pruning can leave directed links. Check reachability along outgoing
+  // edges from the entry points on each level. Mutual reachability
+  // between every pair of nodes is not required.
+  /// Returns `true` if each level is reachable from its entry points.
+  /// The highest level starts at the graph's entry node. Each lower level
+  /// starts from all nodes on the level immediately above it. A graph
+  /// with no levels passes without a traversal.
   #[cfg(test)]
   pub(crate) fn is_rooted<G>(hnsw: &mut G) -> Result<bool>
   where
@@ -57,9 +55,8 @@ impl HnswUtil {
     }
     Ok(true)
   }
-  /// Returns the sizes of the distinct graph components on level 0. If the
-  /// graph is fully-rooted the list will have one entry. If it is empty, the
-  /// returned list will be empty.
+  /// Returns the sizes of the groups found by traversing level zero.
+  /// See [`Self::component_sizes_on_level`] for how entry points are grouped.
   #[cfg(test)]
   pub(crate) fn component_sizes<G>(hnsw: &mut G) -> Result<Vec<usize>>
   where
@@ -67,12 +64,10 @@ impl HnswUtil {
   {
     Self::component_sizes_on_level(hnsw, 0)
   }
-  /// Returns the sizes of the distinct graph components on the given level.
-  /// The forest starting at the entry points (nodes in the next highest
-  /// level) is considered as a single component. If the entire graph is
-  /// rooted in the entry points--that is, every node is reachable from at
-  /// least one entry point--the returned list will have a single entry. If
-  /// the graph is empty, the returned list will be empty.
+  /// Returns the number of nodes reached from the entry points as one
+  /// group. Each subsequent size counts newly reached nodes starting from
+  /// a still-unvisited node on this level. A fully reachable level produces
+  /// one size. The requested level must exist.
   #[cfg(test)]
   pub(crate) fn component_sizes_on_level<G>(hnsw: &mut G, level: usize) -> Result<Vec<usize>>
   where
@@ -111,6 +106,13 @@ impl HnswUtil {
     Ok(total)
   }
 
+  /// Treat the union of the entry points' traversals as one component.
+  /// A shared visited set prevents double counting where paths meet.
+  /// Then traverse from each remaining unvisited node on the level.
+  ///
+  /// When supplied, `not_fully_connected` records visited nodes with fewer
+  /// than `max_conn` outgoing links. The builder uses it to restrict its
+  /// search for new connections to nodes with capacity left.
   pub(crate) fn components<G>(
     hnsw: &mut G,
     level: usize,
@@ -161,6 +163,9 @@ impl HnswUtil {
       )?
     };
 
+    // For the first component, prefer the first node with room for a
+    // new link when tracking capacity. An empty selection yields the
+    // `NO_MORE_DOCS` sentinel. Later components keep their traversal roots.
     let entry_point = if let Some(nfc) = not_fully_connected.as_ref() {
       nfc.next_set_bit(0)
     } else {
@@ -220,21 +225,10 @@ impl HnswUtil {
 
     Ok(components)
   }
-  /// Count the nodes in a rooted component of the graph and mark them in the
-  /// `connected_nodes` bitset. "Rooted" means all nodes reachable from a
-  /// specific root node.
-  ///
-  /// # Parameters
-  ///
-  /// - `hnsw_graph`: the graph to inspect
-  /// - `level`: the specific level of the graph to inspect
-  /// - `connected_nodes`: a bitset with the size equal to the number of nodes
-  ///   in the graph; this method will mark bits of all nodes reachable from
-  ///   the entry point
-  /// - `not_fully_connected`: optional bitset (same size) to mark visited
-  ///   nodes that have fewer than `max_conn` connections
-  /// - `max_conn`: the maximum number of neighbors a node can have (i.e., M)
-  /// - `entry_point`: the node ID from which traversal begins
+  /// Traverses outgoing edges from `entry_point` using a reusable stack.
+  /// Count and mark only nodes not already in `connected_nodes`. If the
+  /// optional capacity mask is present, mark each newly visited node
+  /// whose neighbor count falls below the limit for this level.
   fn mark_rooted<G>(
     hnsw_graph: &mut G,
     level: usize,
@@ -323,12 +317,9 @@ impl HnswUtil {
       next
     }
   }
-  /// In graph theory, "connected components" are formally defined for
-  /// undirected (i.e., bidirectional) graphs. The HNSW graph used here is
-  /// directed due to pruning, but it is *mostly* undirected.
-  ///
-  /// This method evaluates connectivity starting from a single node,
-  /// effectively checking whether the graph is a "rooted graph".
+  /// Checks every leaf's graph for `vector_field` using [`Self::is_rooted`].
+  /// Returns `false` on the first unreachable group. A missing vector reader
+  /// or one that cannot supply an HNSW graph for this field is an error.
   #[cfg(test)]
   pub fn graph_is_rooted<IR>(reader: IR, vector_field: &str) -> Result<bool>
   where
@@ -356,17 +347,15 @@ impl HnswUtil {
     Ok(true)
   }
 }
-/// A component (also called "connected component") of an undirected graph is a
-/// set of nodes that are connected via neighbor links: every node in the
-/// component is reachable from every other node in the same component.  
+/// A group found by traversing outgoing links on one level. Pruning may
+/// make a link one-way, so these groups describe reachability from
+/// chosen roots. See [connected components](https://en.wikipedia.org/wiki/Component_(graph_theory))
+/// for the undirected case.
 ///
-/// See: [Component (graph theory)](https://en.wikipedia.org/wiki/Component_(graph_theory)).
-///
-/// Such a graph is considered "fully connected" *iff* it has a single
-/// component, or it is empty.
-///
-/// - `start`: the lowest-numbered node in the component
-/// - `size`: the number of nodes in the component
+/// `size` counts newly visited nodes. For the combined entry-point group,
+/// `start` is the first set bit in the capacity mask when provided, or
+/// in the visited mask otherwise. It can be `NO_MORE_DOCS` if no node
+/// qualifies. Other groups record their traversal root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Component {
   pub start: usize,

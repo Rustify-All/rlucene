@@ -72,14 +72,13 @@ use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 
 type DocValuesUpdateList = smallvec::SmallVec<Arc<DocValuesFieldUpdatesEnum>, 1>;
 
-/// Used by IndexWriter to hold open SegmentReaders (for
-/// searching or merging), plus pending deletes and updates,
-/// for a given segment
+/// Holds the reader, pending deletions and DocValues updates for one segment.
+/// The writer can share the reader for searching and merging.
 pub(crate) struct ReadersAndUpdates<D>
 where
   D: Directory,
 {
-  // Tracks how many consumers are using this instance:
+  // Counts the pool’s reference and any outstanding counted acquisitions.
   ref_count: AtomicI32, // starts at 1
   // the major version this index was created with
   pub(crate) index_created_version_major: i32,
@@ -101,12 +100,10 @@ where
   // While merging, record resolved updates in both maps. The merge can then
   // carry them to its output even if they have since been written to this segment.
   is_merging: bool,
-  // Holds resolved (to docIDs) doc values updates that have not yet been
-  // written to the index
+  // Updates resolved to document IDs but not yet written to the index.
   pending_dv_updates: HashMap<Arc<str>, DocValuesUpdateList>,
-  // Holds resolved (to docIDs) doc values updates that were resolved while
-  // this segment was being merged; at the end of the merge we carry over
-  // these updates (remapping their docIDs) to the newly merged segment
+  // Preserve updates resolved during a merge so they can be remapped
+  // to document IDs in the merged segment when the merge finishes.
   merging_dv_updates: HashMap<Arc<str>, DocValuesUpdateList>,
 }
 
@@ -135,7 +132,7 @@ where
       info_id,
     }
   }
-  /// Init from a previously opened SegmentReader.
+  /// Initializes this entry with an existing reader and its pending delete state.
   pub(crate) fn with_reader(
     index_created_version_major: i32,
     reader: DefaultLeafReader<D>,
@@ -185,8 +182,9 @@ where
     debug_assert!(!dup, "duplicate delGen={}", update.del_gen);
     true
   }
-  /// Adds a new resolved (meaning it maps docIDs to new values) doc values packet.
-  /// We buffer these in RAM and write to disk when too much RAM is used or when a merge needs to kick off, or a commit/refresh.
+  /// Buffers a packet mapping document IDs to new values for one field.
+  /// Updates can be written to disk under memory pressure or when preparing
+  /// a merge, commit or refresh.
   pub fn add_dv_update<T>(&self, update: T) -> Result<()>
   where
     T: Into<Arc<DocValuesFieldUpdatesEnum>>,
@@ -268,7 +266,7 @@ where
         inner,
         self.index_created_version_major,
       )?
-      .dec_ref()?; // pass a reader to initialize the pending deletes
+      .dec_ref()?; // Release the temporary reference used to initialize pending deletes.
     }
 
     inner.pending_deletes.delete(doc_id, info)
@@ -278,11 +276,13 @@ where
     if let Some(reader) = inner.reader.take() {
       reader.dec_ref()?;
     }
-    // Release the caller's reference to this entry as well.
+    // Release the entry reference as well as the pooled reader’s reference.
     self.dec_ref();
     Ok(())
   }
-  /// Returns a reference to a read-only clone. Release the reader with `dec_ref`.
+  /// Returns a read-only view with the current live documents. With no deletions,
+  /// share the pooled reader. Otherwise open a view with the current masks. Release
+  /// the counted reference with `dec_ref` in either case.
   pub(crate) fn get_read_only_clone(
     &self,
     context: &IOContext,
@@ -299,7 +299,7 @@ where
       debug_assert!(inner.reader.is_some());
     }
 
-    // Force a new live-docs view.
+    // Preserve both the combined and hard-only masks for this snapshot.
     if let Some(live_docs) = inner.pending_deletes.get_live_docs() {
       let hard_live_docs = inner.pending_deletes.get_hard_live_docs();
       let sr = SegmentReader::new_from_reader(
@@ -379,19 +379,16 @@ where
     inner.pending_deletes.get_live_docs()
   }
 
-  /// Returns the live-docs bits excluding documents that are not live due to soft-deletes.
+  /// Returns the hard live-document mask. Documents hidden only by soft deletes
+  /// remain live in this view.
   pub fn get_hard_live_docs(&self) -> Option<DocBits> {
     let mut inner = self.inner.lock();
     inner.pending_deletes.get_hard_live_docs()
   }
   pub fn drop_changes(&self) {
-    // Discard (don't save) changes when we are dropping
-    // the reader; this is used only on the sub-readers
-    // after a successful merge.  If deletes had
-    // accumulated on those sub-readers while the merge
-    // is running, by now we have carried forward those
-    // deletes onto the newly merged segment, so we can
-    // discard them on the sub-readers:
+    // After carrying changes to a successful merge output, discard pending hard-delete
+    // counts and merge bookkeeping on this input. The ordinary pending DocValues
+    // map is separate from the updates tracked for the merge.
     let mut inner = self.inner.lock();
     inner.pending_deletes.drop_changes();
     self.drop_merging_updates(Some(&mut inner));
@@ -439,14 +436,14 @@ where
 
       for update in updates {
         if update.del_gen <= max_del_gen {
-          // safe to apply this one
+          // The completed generation includes this packet.
           bytes += update.ram_bytes_used()?;
           updates_to_apply.push(update);
         }
       }
 
       if updates_to_apply.is_empty() {
-        // nothing to apply yet
+        // All packets for this field are newer than the completed generation.
         continue;
       }
 
@@ -503,7 +500,7 @@ where
               fields_consumer.add_binary_field(&state, &info.info, field_info, &v)?
             } else {
               let v = DocValuesProducerNumeric::new(update_supplier, field, reader, field_info);
-              // Write numeric updates to a new generation of DocValues files.
+              // Merge numeric values with the selected updates for this field’s new generation.
               fields_consumer.add_numeric_field(&state, &info.info, field_info, &v)?;
             }
             Ok(())
@@ -535,14 +532,13 @@ where
     let mut suffix_digits = [0; 14];
     let segment_suffix =
       crate::core::index::index_file_names::base36(next_field_infos_gen, &mut suffix_digits);
-    // we write approximately that many bytes (based on Lucene46DVF):
-    // HEADER + FOOTER: 40
-    // 90 bytes per-field (over estimating long name and attributes map)
+    // Estimate 40 bytes for the header and footer and 90 bytes per field, allowing
+    // room for long names and attributes. This estimate is a flush hint.
     let est_infos_size = 40 + 90 * (field_infos.size() as i64);
-    // IOContext for a flush with estimated size
+    // Report the segment document count and estimated metadata bytes to the codec.
     let flush_info = FlushInfo::new(info.info.max_doc()?, est_infos_size);
     let infos_context = IOContext::with_flush(flush_info)?;
-    // separately also track which files were created for this gen
+    // Track the files written for this FieldInfos generation separately.
     let tracking_dir = TrackingDirectoryWrapper::new(dir);
     infos_format.write(
       &tracking_dir,
@@ -579,7 +575,7 @@ where
       }
     }
     if !any {
-      // no updates
+      // No nonempty update packet is eligible through max_del_gen.
       return Ok(false);
     }
 
@@ -588,8 +584,8 @@ where
     let mut field_infos_files: Option<HashSet<String>> = None;
     let mut field_infos = FieldInfos::default();
 
-    // Do this so we can delete any created files on
-    // error; this saves all codecs from having to do it:
+    // Track both metadata and DocValues files so a failed attempt can clean up
+    // its output across codecs.
     let tracking_dir = TrackingDirectoryWrapper::new(&dir);
 
     let mut success = false;
@@ -610,8 +606,9 @@ where
       };
 
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-        // clone FieldInfos so that we can update their dv_gen separately from
-        // the reader's infos and write them to a new fieldInfos_gen file.
+        // Copy the field metadata before changing doc values generations.
+        // The existing reader must keep its view of the old metadata while
+        // we write the next generation.
         let mut max_field_number: i32 = -1;
         let reader_field_infos = reader.get_field_infos()?;
         let mut updated_infos = Vec::with_capacity(reader_field_infos.size());
@@ -623,12 +620,12 @@ where
           max_field_number = max_field_number.max(fi.number);
         }
 
-        // create new fields with the right DV type for updates whose field doesn't yet exist
+        // Include fields introduced by updates, even if the original segment lacks them.
         for updates in inner.pending_dv_updates.values() {
           if let Some(update) = updates.first() {
             let field = &update.field;
             if let Some(fi) = reader_field_infos.field_info_by_name(field)? {
-              // the field already exists in this segment
+              // An existing field must have the update’s DocValues type.
               debug_assert_eq!(*fi.get_doc_values_type(), update.type_);
             } else {
               // Create metadata for this missing field from the global schema, assigning
@@ -688,14 +685,14 @@ where
     }));
 
     if !success {
-      // Advance only the next write generations. A retry must use fresh files while readers
-      // still see the last successful generation.
+      // Skip the next write generations for both file types and clean up this attempt.
+      // A field writer may already have advanced its generation before a later failure.
       info.advance_next_write_field_infos_gen();
       info.advance_next_write_doc_values_gen();
       IOUtils::delete_files_ignoring_exceptions(&dir, tracking_dir.take_created_files());
     }
     unwrap_caught_result!(result)?;
-    // Prune the now-written DV updates:
+    // Remove the applied packets from memory and subtract their recorded size.
     let mut bytes_freed: i64 = 0;
     for updates in inner.pending_dv_updates.values_mut() {
       let mut upto = 0;
@@ -718,16 +715,13 @@ where
     let prev = self.ram_bytes_used.fetch_sub(bytes_freed, Ordering::SeqCst);
     let bytes_now = prev - bytes_freed;
     debug_assert!(bytes_now >= 0, "ram_bytes_used should not go negative");
-    // writing field updates succeeded
+    // Install the files for the new FieldInfos generation.
     debug_assert!(field_infos_files.is_some());
     let field_infos_files = field_infos_files
       .take()
       .ok_or_else(|| LuceneError::illegal_state("field infos files were not written"))?;
     info.set_owned_field_infos_files(field_infos_files);
-    // update the doc-values updates files. the files map each field to its set
-    // of files, hence we copy from the existing map all fields w/ updates that
-    // were not updated in this session, and add new mappings for fields that
-    // were updated now.
+    // Retain the previous file sets only for fields that were not rewritten.
     debug_assert!(!new_dv_files.is_empty());
 
     let existing_dv_files = info.take_doc_values_updates_files();
@@ -735,7 +729,7 @@ where
       new_dv_files.entry(field_num).or_insert(files_set);
     }
     info.set_doc_values_updates_files(std::borrow::Cow::Owned(new_dv_files));
-    // if there is a reader open, reopen it to reflect the updates
+    // Refresh the pooled reader with the new files and latest live-document masks.
     if inner.reader.is_some() {
       swap_new_reader_with_latest_live_docs(&mut inner, info)?;
     }
@@ -767,7 +761,8 @@ where
     inner.is_merging
   }
 
-  /// Returns a reader for merge, with the latest doc values updates and deletions.
+  /// Opens a merge view with current deletions and the DocValues already on disk.
+  /// Pending updates are retained for replay on the output.
   pub(crate) fn get_reader_for_merge<F>(
     &self,
     context: &IOContext,
@@ -777,10 +772,9 @@ where
   where
     F: FnOnce(&MergeReaderSR<D>) -> Result<()>,
   {
-    // We must carry over any still-pending DV updates because they were not
-    // successfully written, e.g. because there was a hole in the delGens,
-    // or they arrived after we wrote all DVs for merge but before we set
-    // is_merging here:
+    // Include every still-pending packet in the merge bookkeeping. Gaps in completed
+    // delete generations can delay writes, and new updates may arrive between
+    // writing eligible packets and opening this merge view.
     let mut inner = self.inner.lock();
     let Inner {
       pending_dv_updates,
@@ -895,7 +889,7 @@ where
     D: Directory,
   {
     if inner.reader.is_none() {
-      // get a reader and dec the ref right away we just make sure we have a reader
+      // Initialize the pooled reader and release the temporary counted reference.
       get_reader(
         IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?,
         info,
@@ -916,7 +910,7 @@ where
       // Replace the pooled reader so the returned clone sees the latest live docs.
       swap_new_reader_with_latest_live_docs(inner, info)?;
     }
-    // Share the current reader with the caller.
+    // Clone the Arc without acquiring another manual reader reference.
     let reader = inner
       .reader
       .as_ref()
@@ -939,7 +933,7 @@ where
   }
 }
 pub(crate) fn create_new_reader_with_latest_live_docs<'a, D>(
-  inner: &'a mut Inner<D>, // The mutable borrow proves exclusive access to the writer state.
+  inner: &'a mut Inner<D>, // Exclusive access to this segment’s pooled state.
   reader: Option<&'a SegmentReader<D>>,
   info: &SegmentCommitInfo<D>,
 ) -> Result<SegmentReader<D>>
@@ -990,7 +984,8 @@ where
   )?));
   Ok(())
 }
-/// Returns a [`SegmentReader`].
+/// Opens the pooled reader if necessary and acquires one counted reference
+/// for the caller in addition to cloning its `Arc`.
 pub(crate) fn get_reader<D>(
   context: &IOContext,
   info: &SegmentCommitInfo<D>,
@@ -1005,7 +1000,7 @@ where
     inner.pending_deletes.on_new_reader(&reader, info)?;
     inner.reader = Some(Arc::new(reader));
   }
-  // Ref for caller
+  // Pair this increment with release or dec_ref.
   let reader = inner
     .reader
     .as_ref()
@@ -1018,14 +1013,14 @@ enum CurrentSource {
   OnDisk,
   Update,
 }
-/// Merges current on-disk doc values with incoming updates, giving the updates precedence.
-/// in other words the values of the update always wins over the on-disk version.
+/// Merges on-disk DocValues and updates in document ID order. On a tie the update
+/// wins. A reset consumes the old value and omits that document from the result.
 struct MergedDocValues<DI> {
-  // merged doc ID
+  // Last document ID selected from either source.
   doc_id_out: i32,
-  // doc ID from our original doc values
+  // Current document ID in the original on-disk values.
   doc_id_on_disk: i32,
-  // doc ID from our updates
+  // Current document ID in the update stream.
   update_doc_id: i32,
 
   on_disk_doc_values: Option<DI>,
@@ -1092,7 +1087,7 @@ where
       }
 
       if self.doc_id_on_disk < self.update_doc_id {
-        // no update to this doc - we use the on-disk values
+        // The on-disk document precedes the next update, so retain its value.
         self.doc_id_out = self.doc_id_on_disk;
         self.current_values_supplier = Some(CurrentSource::OnDisk);
         has_value = true;
@@ -1403,7 +1398,7 @@ where
       self.reader.get_numeric_doc_values(self.field)?,
       DocIdSetIteratorEnum2::B(NumericDocValuesDVFU::new(iterator)),
     );
-    // Merge sort of the original doc values with updated doc values:
+    // Combine numeric values with replacements and resets in document ID order.
     Ok(NumericDocValuesImpl::new(merged_doc_values))
   }
   type BinaryDocValues = DummyBinaryDocValues;

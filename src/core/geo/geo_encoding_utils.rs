@@ -36,23 +36,14 @@ pub static MAX_LON_ENCODED: LazyLock<i32> = LazyLock::new(|| {
     "MAX_LON_INCL is a valid longitude"
   )
 });
-/// Quantizes an `f64` longitude to 32 bits, rounding down toward −180°.
-///
-/// # Arguments
-///
-/// * `longitude` - longitude value: must be within standard +/-180 coordinate bounds.
-///
-/// # Returns
-///
-/// encoded value as a 32-bit `i32`
-///
-/// # Errors
-///
-/// Returns an error if longitude is out of bounds.
+/// Encodes a longitude in `[-180, 180]` degrees. Rounds down to the
+/// 32-bit grid. The highest grid point is just below +180 degrees, so
+/// the positive endpoint maps to `i32::MAX`. Returns an error for NaN
+/// or an out-of-range coordinate.
 pub fn encode_longitude(longitude: f64) -> Result<i32> {
   GeoUtils::check_longitude(longitude)?;
   let mut longitude = longitude;
-  // the maximum possible value cannot be encoded without overflow
+  // Move the positive endpoint toward the last encodable grid point.
   if longitude == 180.0 {
     longitude = longitude.next_down();
   }
@@ -69,86 +60,48 @@ impl GeoEncodingUtils {
   const LON_SCALE: f64 = (1u64 << Self::BITS) as f64 / 360.0;
   const LON_DECODE: f64 = 1.0 / Self::LON_SCALE;
 
-  /// Quantizes an `f64` latitude to 32 bits, rounding down toward −90°.
-  ///
-  /// # Arguments
-  ///
-  /// * `latitude` - latitude value: must be within standard +/-90 coordinate bounds.
-  ///
-  /// # Returns
-  ///
-  /// encoded value as a 32-bit `i32`
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if latitude is out of bounds.
+  /// Encodes a latitude in `[-90, 90]` degrees. Rounds down to the
+  /// 32-bit grid. The highest grid point is just below +90 degrees, so
+  /// the positive endpoint maps to `i32::MAX`. Returns an error for NaN
+  /// or an out-of-range coordinate.
   pub fn encode_latitude(latitude: f64) -> Result<i32> {
     GeoUtils::check_latitude(latitude)?;
     let mut latitude = latitude;
-    // the maximum possible value cannot be encoded without overflow
+    // Move the positive endpoint toward the last encodable grid point.
     if latitude == 90.0 {
       latitude = latitude.next_down();
     }
     Ok((latitude / Self::LAT_DECODE).floor() as i32)
   }
 
-  /// Quantizes an `f64` latitude to 32 bits, rounding up toward +90°.
-  ///
-  /// # Arguments
-  ///
-  /// * `latitude` - latitude value: must be within standard +/-90 coordinate bounds.
-  ///
-  /// # Returns
-  ///
-  /// encoded value as a 32-bit `i32`
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if latitude is out of bounds.
+  /// Encodes a latitude in `[-90, 90]` degrees. Rounds up to the
+  /// 32-bit grid. The highest grid point is just below +90 degrees, so
+  /// the positive endpoint maps to `i32::MAX`. Returns an error for NaN
+  /// or an out-of-range coordinate.
   pub fn encode_latitude_ceil(latitude: f64) -> Result<i32> {
     GeoUtils::check_latitude(latitude)?;
     let mut latitude = latitude;
-    // the maximum possible value cannot be encoded without overflow
+    // Move the positive endpoint toward the last encodable grid point.
     if latitude == 90.0 {
       latitude = latitude.next_down();
     }
     Ok((latitude / Self::LAT_DECODE).ceil() as i32)
   }
 
-  /// Quantizes an `f64` longitude to 32 bits, rounding down toward −180°.
-  ///
-  /// # Arguments
-  ///
-  /// * `longitude` - longitude value: must be within standard +/-180 coordinate bounds.
-  ///
-  /// # Returns
-  ///
-  /// encoded value as a 32-bit `i32`
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if longitude is out of bounds.
+  /// Encodes a longitude with the same validation and downward rounding
+  /// as [`encode_longitude`]. The positive endpoint maps to `i32::MAX`.
   pub fn encode_longitude(longitude: f64) -> Result<i32> {
     encode_longitude(longitude)
   }
 
-  /// Quantizes an `f64` longitude to 32 bits, rounding up toward +180°.
-  ///
-  /// # Arguments
-  ///
-  /// * `longitude` - longitude value: must be within standard +/-180 coordinate bounds.
-  ///
-  /// # Returns
-  ///
-  /// encoded value as a 32-bit `i32`
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if longitude is out of bounds.
+  /// Encodes a longitude in `[-180, 180]` degrees. Rounds up to the
+  /// 32-bit grid. The highest grid point is just below +180 degrees, so
+  /// the positive endpoint maps to `i32::MAX`. Returns an error for NaN
+  /// or an out-of-range coordinate.
   pub fn encode_longitude_ceil(longitude: f64) -> Result<i32> {
     GeoUtils::check_longitude(longitude)?;
     let mut longitude = longitude;
-    // the maximum possible value cannot be encoded without overflow
+    // Move the positive endpoint toward the last encodable grid point.
     if longitude == 180.0 {
       longitude = longitude.next_down();
     }
@@ -212,13 +165,15 @@ impl GeoEncodingUtils {
   pub fn decode_longitude_from_bytes(src: &[u8], offset: usize) -> f64 {
     Self::decode_longitude(NumericUtils::sortable_bytes_to_int(src, offset))
   }
-  /// Create a predicate that checks whether points are within a distance of a given point. It works
-  /// by computing the bounding box around the circle that is defined by the given points/distance
-  /// and splitting it into between 1024 and 4096 smaller boxes (4096*0.75^2=2304 on average). Then
-  /// for each sub box, it computes the relation between this box and the distance query. Finally at
-  /// search time, it first computes the sub box that the point belongs to, most of the time, no
-  /// distance computation will need to be performed since all points from the sub box will either be
-  /// in or out of the circle.
+  /// Precomputes the relation of grid cells to a circle with center `(lat, lon)`
+  /// in degrees and radius `radius_meters`. Shifting the encoded coordinates
+  /// limits the grid to 64 rows and 64 columns. A typical large box has about
+  /// 48 cells per axis, but a small box can have far fewer or cover no grid
+  /// points at all.
+  ///
+  /// A lookup outside the grid fails immediately. Inside and outside cells
+  /// answer the test directly. Only crossing cells require decoding the point
+  /// and comparing its haversine sort key with the distance threshold.
   pub fn create_distance_predicate(
     lat: f64,
     lon: f64,
@@ -259,10 +214,9 @@ impl GeoEncodingUtils {
       distance_sort_key,
     )
   }
-  /// Create a predicate that checks whether points are within a geometry. It works the same way as
-  /// [`Self::create_distance_predicate`].
-  ///
-  /// This is intended for internal Lucene use.
+  /// Builds the same grid as [`Self::create_distance_predicate`], classifying
+  /// cells with the geometry's `relate` method. Crossing cells need a point
+  /// test with longitude as x and latitude as y.
   pub fn create_component_predicate<C>(tree: C) -> Result<Component2DPredicate<C>>
   where
     C: Component2D,
@@ -370,8 +324,8 @@ impl DistancePredicate {
       distance_key,
     })
   }
-  /// Check whether the given point is within a distance of another point.
-  /// NOTE: this operates directly on the encoded representation of points.
+  /// Tests an encoded latitude and longitude against the distance threshold.
+  /// Only points in crossing cells require a haversine calculation.
   pub fn test(&self, lat: i32, lon: i32) -> bool {
     let lat2 = ((lat.wrapping_sub(i32::MIN)) as u32 >> self.base.lat_shift) as i32;
     let lat_delta = lat2.wrapping_sub(self.base.lat_base);
@@ -537,8 +491,8 @@ impl<C> Component2DPredicate<C>
 where
   C: Component2D,
 {
-  /// Check whether the given point is within the considered polygon. NOTE: this operates directly
-  /// on the encoded representation of points.
+  /// Tests an encoded latitude and longitude against the component. Only
+  /// points in crossing cells need the component's exact containment test.
   pub fn test(&self, lat: i32, lon: i32) -> bool {
     let base = &self.base;
 

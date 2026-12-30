@@ -37,7 +37,7 @@ fn test_random_circle_to_bbox() -> Result<()> {
     let center_lon = GeoTestUtil::next_longitude(&mut random);
 
     let radius_meters = if random.random_bool(0.5) {
-      // Roughly four degrees of longitude at the equator.
+      // Cap this draw at about four degrees of longitude at the equator.
       random.random::<f64>() * 444000.0
     } else {
       random.random::<f64>() * 50000000.0
@@ -54,8 +54,10 @@ fn test_random_circle_to_bbox() -> Result<()> {
 
       let distance_meters = SloppyMath::haversin_meters(center_lat, center_lon, lat, lon);
 
+      // Include the circle boundary in the distance test.
       let haversin_says = distance_meters <= radius_meters;
 
+      // A wrapping box accepts either longitude interval within the same latitude bounds.
       let bbox_says = if bbox.crosses_dateline() {
         if lat >= bbox.min_lat && lat <= bbox.max_lat {
           lon <= bbox.max_lon || lon >= bbox.min_lon
@@ -277,8 +279,9 @@ fn test_circle_opto() -> Result<()> {
         lon_bounds[min_lon_col + 1],
       );
 
-      // Constrain the opposite corner so the rectangle extends into the bounding box on both
-      // axes.
+      // Choose the lower-right corner with ordered bounds. Its latitude cannot
+      // exceed the top of the circle’s box, and its longitude cannot be west
+      // of the box. The sampled rectangle can still miss the box.
       let min_lat_max_row = if max_lat_row == 3 { 3 } else { max_lat_row + 1 };
       let min_lat_row = random.random_range(0..min_lat_max_row);
       let lat_min = random_in_range(
@@ -375,8 +378,9 @@ fn is_disjoint(
   lon_min: f64,
   lon_max: f64,
 ) -> bool {
-  // Exclude crossings of the center meridian and the latitude of maximum width before using the
-  // four corner distances to establish disjointness.
+  // Require the rectangle to miss the center meridian and the entire error
+  // band around the latitude of maximum width. All four corners must also
+  // lie strictly outside the circle.
   (center_lon < lon_min || center_lon > lon_max)
     && (axis_lat + Rectangle::AXISLAT_ERROR < lat_min
       || axis_lat - Rectangle::AXISLAT_ERROR > lat_max)

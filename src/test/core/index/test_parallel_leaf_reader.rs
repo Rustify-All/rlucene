@@ -150,11 +150,11 @@ fn test_ref_counts1() -> Result<()> {
   let dir2 = get_dir2(&mut random)?;
   let ir1 = get_only_leaf_reader(directory_reader::open(dir1.clone())?)?;
   let ir2 = get_only_leaf_reader(directory_reader::open(dir2.clone())?)?;
-  // Close subreaders. ParallelLeafReader will not change refCounts, but will
-  // close them when it is closed.
+  // The parallel reader takes responsibility for closing its children.
+  // Cloning their handles does not increment the readers' own reference counts.
   let pr = ParallelLeafReader::new(vec![ir1.clone(), ir2.clone()])?;
 
-  // Check refCounts.
+  // Check the reader reference counts.
   assert_eq!(1, ir1.get_ref_count());
   assert_eq!(1, ir2.get_ref_count());
   pr.close()?;
@@ -171,9 +171,10 @@ fn test_ref_counts2() -> Result<()> {
   let dir2 = get_dir2(&mut random)?;
   let ir1 = get_only_leaf_reader(directory_reader::open(dir1.clone())?)?;
   let ir2 = get_only_leaf_reader(directory_reader::open(dir2.clone())?)?;
-  // Don't close subreaders, so ParallelLeafReader will increment refCounts.
+  // The caller keeps the children open. The parallel reader retains
+  // one additional reference to each child until it closes.
   let pr = ParallelLeafReader::new_with_close_sub_readers(false, vec![ir1.clone(), ir2.clone()])?;
-  // Check refCounts.
+  // Check the reader reference counts.
   assert_eq!(2, ir1.get_ref_count());
   assert_eq!(2, ir2.get_ref_count());
   pr.close()?;
@@ -259,7 +260,7 @@ fn test_incompatible_indexes() -> Result<()> {
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
 
-  // Check refCounts.
+  // Check the reader reference counts.
   assert_eq!(1, ir1.get_ref_count());
   assert_eq!(1, ir2.get_ref_count());
   ir1.close()?;

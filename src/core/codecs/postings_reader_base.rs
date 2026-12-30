@@ -63,10 +63,11 @@ pub trait PostingsReaderBase: Display + CloseableRef {
   /// Return a newly created empty [`TermState`].
   fn new_term_state(&self) -> Result<Self::TermState>;
 
-  /// Actually decode metadata for next term
+  /// Decodes the next term's postings metadata into the supplied state.
+  /// An absolute entry can be decoded independently. For a delta entry,
+  /// the state must still contain the previous term's file pointers.
   ///
-  /// See also:
-  /// - [`PostingsWriterBase::encode_term`](crate::core::codecs::postings_writer_base::PostingsWriterBase::encode_term)
+  /// See [`PostingsWriterBase::encode_term`](crate::core::codecs::postings_writer_base::PostingsWriterBase::encode_term).
   fn decode_term<'a, DI, S, E>(
     &self,
     input: &mut DI,
@@ -97,7 +98,9 @@ pub trait PostingsReaderBase: Display + CloseableRef {
     S: TryInto<Self::TermStateRef<'a>, Error = E>,
     E: Display;
 
-  /// Resets compatible postings in their existing storage when supported.
+  /// Returns `true` if the supplied postings iterator was reset in place.
+  /// The default returns `false`, leaving the caller to request an iterator
+  /// via [`Self::postings`].
   #[doc(hidden)]
   fn try_reuse_postings<'a, S, E>(
     &self,

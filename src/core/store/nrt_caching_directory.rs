@@ -74,8 +74,8 @@ type CacheDirectory = ByteBuffersDirectory<SingleInstanceLockFactory>;
 pub struct NRTCachingDirectory<D> {
   closed: AtomicBool,
 
-  /// Current total size of files in the cache is maintained separately for
-  /// faster access.
+  /// Logical bytes accounted for by the cache. Open outputs do not reserve
+  /// their estimated size here.
   cache_size: Arc<AtomicI64>,
 
   /// RAM-resident directory that updates `cache_size` when files are
@@ -93,9 +93,10 @@ pub struct NRTCachingDirectory<D> {
 }
 
 impl<D> NRTCachingDirectory<D> {
-  /// Wraps `delegate` and caches a flush or merge when its estimated size is
-  /// at most `max_merge_size_mb` and the current cache size plus that estimate
-  /// is at most `max_cached_mb`. Both limits are in MiB.
+  /// Wraps `delegate`. Cache a write when its merge or flush estimate fits both
+  /// `max_merge_size_mb` and the space remaining under `max_cached_mb`. Both
+  /// limits are in MiB. Unestimated writes go to the delegate. The estimates
+  /// are admission checks, so actual cache usage can exceed the target.
   pub fn new(delegate: D, max_merge_size_mb: f64, max_cached_mb: f64) -> Self {
     Self::with_hook(
       delegate,
@@ -153,8 +154,8 @@ where
 }
 
 impl<D> NRTCachingDirectory<D> {
-  /// Returns true if the file exists (can be opened), false if it cannot be
-  /// opened, and returns an error if there is an unexpected failure.
+  /// Tests for a name using `file_length`. Only missing-file errors mean `false`.
+  /// Other errors propagate. A length can be available before the file is readable.
   pub(crate) fn slow_file_exists<T>(directory: &T, file_name: &str) -> Result<bool>
   where
     T: Directory + ?Sized,
@@ -184,11 +185,11 @@ where
   D: Directory,
 {
   fn un_cache(&self, file_name: &str) -> Result<()> {
-    // Must synchronize here because other methods use an
-    // `cache.file_name_exists(name)` check and the subsequent action.
+    // Hold the lock across copying, accounting and removal. Readers check
+    // cache membership and open the selected input under the same lock.
     let _guard = self.lock.lock();
     if !self.cache_directory.file_exists(file_name)? {
-      // Another thread beat us.
+      // The file may already be in the delegate or may have been deleted.
       return Ok(());
     }
     debug_assert!(
@@ -341,8 +342,8 @@ where
     }
   }
 
-  /// Creates a temporary output while ensuring that the generated name does
-  /// not already exist in the other directory.
+  /// Creates a temporary file on the selected side and checks the name against
+  /// the other directory. Retry collisions and clean up rejected candidates.
   fn create_temp_output(
     &self,
     prefix: &str,
@@ -420,7 +421,9 @@ impl<D> CloseableRef for NRTCachingDirectory<D>
 where
   D: Directory,
 {
-  /// Flushes cached files to the delegate, then closes the cache and the delegate.
+  /// On the first close, copy remaining cached files to the delegate. Attempt
+  /// to close both directories even if that copy fails. Unlike explicit `sync`,
+  /// this path does not ask the delegate to synchronize the copied files.
   fn close(&self) -> Result<()> {
     // Technically IndexWriter should already have synced all files, but do this
     // defensively and for applications that create outputs directly.
@@ -475,7 +478,8 @@ impl NRTCachingDirectoryDefaults {
       return false;
     };
 
-    // println!("{:?} cache check for {_name}, estimated bytes={bytes}", std::thread::current().name());
+    // Prefer a merge estimate when present. Both limits are inclusive.
+    // The cache-size check does not reserve space for this output.
     bytes <= directory.max_merge_size_bytes
       && bytes.wrapping_add(directory.cache_size.load(Ordering::SeqCst))
         <= directory.max_cached_bytes

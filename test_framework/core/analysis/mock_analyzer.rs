@@ -42,19 +42,16 @@ use rand::{Rng, RngExt, SeedableRng};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Analyzer for testing
+/// Analyzer for testing consumers of token streams, such as query parsers
+/// and analyzer wrappers. Configure the tokenizer and stop-word automata to
+/// model whitespace, simple or keyword analysis.
 ///
-/// This analyzer is a replacement for Whitespace/Simple/KeywordAnalyzers for unit tests. If you
-/// are testing a custom component such as a queryparser or analyzer-wrapper that consumes analysis
-/// streams, it's a great idea to test it with this analyzer instead. MockAnalyzer has the following
-/// behavior:
-///
-/// - By default, the assertions in [`MockTokenizer`] are turned on for extra checks that the
-///   consumer is consuming properly. These checks can be disabled with
-///   [`MockAnalyzer::set_enable_checks`].
-/// - Payload data is randomly injected into the stream for more thorough testing of payloads.
-///
-/// See [`MockTokenizer`].
+/// - [`MockTokenizer`] checks the order of stream operations by default.
+///   [`MockAnalyzer::set_enable_checks`] controls these workflow checks.
+/// - The analyzer occasionally adds a payload filter. It remembers the choice
+///   for each field name, including the choice of no payloads. A fixed length
+///   is reused for that field, while a variable length is drawn per token.
+///   Both filters generate fresh random bytes for each token.
 pub struct MockAnalyzer {
   run_automaton: CharacterRunAutomaton,
   lower_case: bool,
@@ -90,14 +87,12 @@ impl MockAnalyzer {
   {
     Self::with_filter(random, run_automaton, lower_case, EMPTY_STOPSET.clone())
   }
-  /// Creates a new [`MockAnalyzer`].
+  /// Builds an analyzer with separate automata for tokenization and filtering.
   ///
-  /// # Parameters
-  ///
-  /// - `random` - Random for payloads behavior
-  /// - `run_automaton` - DFA describing how tokenization should happen (e.g. `[a-zA-Z]+`)
-  /// - `lower_case` - true if the tokenizer should lowercase terms
-  /// - `filter` - DFA describing how terms should be filtered (set of stopwords, etc)
+  /// - `random` seeds the analyzer's payload decisions and tokenizer reads.
+  /// - `run_automaton` describes token text, for example `[a-zA-Z]+`.
+  /// - `lower_case` enables lowercasing in the tokenizer.
+  /// - `filter` accepts the terms to remove, such as stop words.
   pub fn with_filter<R>(
     random: &mut R,
     run_automaton: CharacterRunAutomaton,
@@ -160,7 +155,7 @@ impl MockAnalyzer {
             println!("MockAnalyzer: field={field_name} gets fixed length={val} payloads");
           }
         }
-        previous_mappings.insert(field_name.to_string(), val); // save it so we are consistent for this field
+        previous_mappings.insert(field_name.to_string(), val); // Reuse the policy for this field.
         val
       },
     };
@@ -193,12 +188,13 @@ impl MockAnalyzer {
   pub fn set_offset_gap(&mut self, offset_gap: i32) {
     self.offset_gap = Some(offset_gap);
   }
-  /// Toggle consumer workflow checking: if your test consumes tokenstreams normally you should leave
-  /// this enabled.
+  /// Enables or disables workflow checks for newly created tokenizers.
+  /// Leave these enabled for consumers that follow the token stream protocol.
   pub fn set_enable_checks(&mut self, enable_checks: bool) {
     self.enable_checks = enable_checks;
   }
-  /// Sets the maximum token length for the analyzer's [`MockTokenizer`].
+  /// Sets the length limit for newly created tokenizers, measured in Rust
+  /// `char` values. Token offsets are measured in UTF-16 code units.
   pub fn set_max_token_length(&mut self, length: i32) {
     self.max_token_length = length;
   }
@@ -244,11 +240,8 @@ impl Analyzer for MockAnalyzer {
     let _ = field_name;
     self.position_increment_gap
   }
-  /// Get the offset gap between tokens in fields if several fields with the same name were added.
-  ///
-  /// # Parameters
-  ///
-  /// - `field_name` - Currently not used, the same offset gap is returned for each field.
+  /// Returns the gap between offsets of successive values of a field.
+  /// All field names share the configured gap or, if unset, the default.
   fn get_offset_gap(&self, _field_name: &str) -> i32 {
     self.offset_gap.unwrap_or(DEFAULT_OFFSET_GAP)
   }

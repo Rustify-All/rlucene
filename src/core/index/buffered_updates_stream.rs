@@ -33,15 +33,13 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-/// Tracks the stream of [`FrozenBufferedUpdates`]. When [`DocumentsWriterPerThread`](crate::core::index::documents_writer_per_thread::DocumentsWriterPerThread) flushes, its
-/// buffered deletes and updates are appended to this stream and immediately resolved (to actual
-/// doc IDs, per segment) using the indexing thread that triggered the flush for concurrency. When a
-/// merge kicks off, we synchronize to ensure all resolving packets complete. We also apply updates
-/// to all segments when an NRT reader is pulled, on commit/close, or when too many deletes or
-/// updates are buffered and must be flushed (by RAM usage or by count).
+/// Tracks pending [`FrozenBufferedUpdates`] packets. Each packet and each flushed or merged
+/// segment has a generation that determines which updates must be resolved for that segment.
 ///
-/// Each packet is assigned a generation, and each flushed or merged segment is also assigned a
-/// generation, so we can track which buffered-deletes packets to apply to any given segment.
+/// Indexing threads can resolve packets concurrently through queued events. Refreshes and
+/// commits take a snapshot of the pending packets and help apply them before waiting for
+/// work already in progress. A merge needs to wait only through the highest generation of
+/// its input segments. Completed generations are tracked even when packets finish out of order.
 pub(crate) struct BufferedUpdatesStream {
   inner: Mutex<BufferedUpdatesStreamInner>,
   bytes_used: AtomicI64,
@@ -50,9 +48,8 @@ pub(crate) struct BufferedUpdatesStream {
 pub(crate) struct BufferedUpdatesStreamInner {
   // The owning Arc keeps the packet address live until the entry is removed.
   updates: HashMap<usize, Arc<FrozenBufferedUpdates>>,
-  // Starts at 1 so that SegmentInfos that have never had
-  // deletes applied (whose bufferedDelGen defaults to 0)
-  // will be correct:
+  // Reserve generation zero for segments with no applied deletes.
+  // The first packet must be newer than those segments.
   next_gen: i64,
 }
 impl BufferedUpdatesStream {
@@ -66,17 +63,14 @@ impl BufferedUpdatesStream {
       finished_segments: FinishedSegments::new(info_stream),
     }
   }
-  // Appends a new packet of buffered deletes to the stream,
-  // setting its generation:
+  // Assigns a generation and registers the packet, returning the generation and a shared handle.
   pub(crate) fn push(
     &self,
     mut packet: FrozenBufferedUpdates,
   ) -> Result<(i64, Arc<FrozenBufferedUpdates>)> {
-    // The insert operation must be atomic. If we let threads increment the gen
-    // and push the packet afterwards we risk that packets are out of order.
-    // With DWPT this is possible if two or more flushes are racing for pushing
-    // updates. If the pushed packets get our of order would loose documents
-    // since deletes are applied to the wrong segments.
+    // Assign the generation and publish the packet under one lock. Otherwise racing
+    // flushes could expose a later generation before an earlier packet is visible,
+    // causing deletes to be applied to the wrong segments.
     let mut inner = self.inner.lock();
     packet.set_del_gen(inner.next_gen);
     inner.next_gen += 1;
@@ -107,7 +101,7 @@ impl BufferedUpdatesStream {
     let inner = self.inner.lock();
     inner.updates.len()
   }
-  /// Only used when the index writer rolls back.
+  /// Resets pending packets, generation tracking and byte accounting for rollback.
   #[allow(dead_code)]
   pub(crate) fn clear(&self) {
     let mut inner = self.inner.lock();
@@ -119,11 +113,9 @@ impl BufferedUpdatesStream {
   pub(crate) fn any(&self) -> bool {
     self.bytes_used.load(Ordering::SeqCst) != 0
   }
-  /// Waits for all in-flight packets, which are being resolved concurrently by indexing threads, to finish.
-  ///
-  /// Returns `true` if there were any new deletes or updates.
-  ///
-  /// This is called during refresh and commit.
+  /// During refresh or commit, take a snapshot of the pending update packets.
+  /// Release the stream lock before attempting to apply them and waiting for
+  /// packets being resolved by other threads.
   pub(crate) fn wait_apply_all<D>(&self, writer: &IndexWriter<D>) -> Result<()>
   where
     D: Directory + 'static,
@@ -142,9 +134,9 @@ impl BufferedUpdatesStream {
   pub(crate) fn finished_segment(&self, del_gen: i64) -> Result<()> {
     self.finished_segments.finished_segment(del_gen)
   }
-  /// Called by indexing threads once they are fully done resolving all deletes for the provided `del_gen`.
-  /// We track completed deletion generations and record the maximum `del_gen` for which all prior generations,
-  /// inclusive, are completed, so that it’s safe for doc values updates to apply and write.
+  /// Marks a packet applied, releases its entry and byte charge, and records completion.
+  /// Doc values updates can be written through the highest generation for which all
+  /// packets up to and including that generation have finished.
   pub(crate) fn finished(&self, packet: &FrozenBufferedUpdates) -> Result<()> {
     debug_assert!(!packet.applied.load(Ordering::SeqCst), "packet={packet}");
     packet.applied.store(true, Ordering::SeqCst);
@@ -164,8 +156,8 @@ impl BufferedUpdatesStream {
   pub fn get_completed_del_gen(&self) -> i64 {
     self.finished_segments.get_completed_del_gen()
   }
-  /// Waits only for those in-flight packets that apply to these merge segments.
-  /// This is called when a merge needs to finish and must ensure all deletes to the merging segments are resolved.
+  /// Resolves pending packets up to the highest delete generation of the merge inputs.
+  /// Later packets need not delay completion of this merge.
   pub(crate) fn wait_apply_for_merge<D>(
     &self,
     merge_infos_id: &[Arc<str>],
@@ -196,8 +188,8 @@ impl BufferedUpdatesStream {
 
       for packet in inner.updates.values() {
         if packet.del_gen() <= max_del_gen {
-          // We must wait for this packet before finishing the merge because its
-          // deletes apply to a subset of the segments being merged.
+          // This generation may affect a merge input. Include it even if a packet
+          // ultimately deletes no documents from the merging segments.
           packets.push(packet.clone());
         }
       }
@@ -258,7 +250,8 @@ impl BufferedUpdatesStream {
       // Another thread is resolving this packet. Defer waiting until we have tried the
       // remaining packets.
       if !applied {
-        // A preceding completed packet can fill the current slot.
+        // Move unresolved packets to the front. The displaced packet has already
+        // been tried, so the loop can advance to the next index.
         wait_for.swap(pending_count, index);
         pending_count += 1;
       }
@@ -287,7 +280,7 @@ impl BufferedUpdatesStream {
     inner.next_gen += 1;
     gen_
   }
-  // only for assert
+  // Recompute the byte total for debug assertions while the stream lock is held.
   fn check_delete_stats(&self, inner: &BufferedUpdatesStreamInner) -> bool {
     let mut bytes_used2 = 0i64;
     for packet in inner.updates.values() {
@@ -358,9 +351,8 @@ where
   }
 }
 
-/// Tracks the contiguous range of packets that have finished resolving.
-///
-/// Packets are resolved concurrently, and only contiguous completed packets can be written to disk.
+/// Tracks the contiguous range of completed generations. Packets can finish out of
+/// order, but a gap prevents writing later doc values updates to disk.
 pub(crate) struct FinishedSegments {
   info_stream: InfoStreamMT,
   inner: Mutex<Inner>,
@@ -368,8 +360,8 @@ pub(crate) struct FinishedSegments {
 pub(crate) struct Inner {
   /// Largest del gen, inclusive, for which all prior packets have finished applying.
   completed_del_gen: i64,
-  /// This lets us track the "holes" in the current frontier of applying del gens;
-  /// once the holes are filled in we can advance `completed_del_gen`.
+  /// Generations that have already finished beyond a gap. Once the next missing
+  /// generation finishes, consume consecutive entries to advance `completed_del_gen`.
   finished_del_gens: HashSet<i64>,
 }
 impl FinishedSegments {
@@ -427,10 +419,9 @@ impl FinishedSegments {
     Ok(())
   }
 }
-/// Result of applying deletes.
-///
-/// - `any_new_deletes`: true if any actual deletes took place
-/// - `all_deleted`: if `Some`, contains segments_id that are 100% deleted
+/// Result of applying deletes. `any_deletes` indicates whether the number of deleted
+/// documents increased. `all_deleted` holds the IDs of fully deleted segments, or
+/// `None` if there are none to report.
 pub(crate) struct ApplyDeletesResult {
   pub(crate) any_deletes: bool,
   pub(crate) all_deleted: Option<smallvec::SmallVec<Arc<str>, 1>>,

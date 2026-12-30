@@ -17,6 +17,8 @@
 use super::*;
 use crate::core::search::disjunction_matches_iterator::DisjunctionMatchesIterator;
 
+/// Submatches of an interval, read from a cache, a single postings match
+/// or a disjunction of other submatch iterators.
 pub enum IntervalSubMatchesIterator<'a, P> {
   Cached(CachedIntervalSubMatches<'a>),
   Singleton(SingletonMatchesIterator<'a, P>),
@@ -24,6 +26,8 @@ pub enum IntervalSubMatchesIterator<'a, P> {
 }
 
 impl<'a, P: PostingsEnum> IntervalSubMatchesIterator<'a, P> {
+  /// An empty list has no submatches. Keep a lone iterator intact and
+  /// allocate a merging iterator only for multiple sources.
   pub(super) fn disjunction(mut matches: Vec<Self>) -> Result<Option<Self>> {
     match matches.len() {
       0 => Ok(None),
@@ -38,6 +42,7 @@ impl<'a, P: PostingsEnum> IntervalSubMatchesIterator<'a, P> {
     match self {
       Self::Cached(it) => it.query_for_cache(),
       Self::Singleton(it) => it.matches.query_for_cache(),
+      // Use the query belonging to the current match in the merged order.
       Self::Disjunction(it) => it
         .current()
         .ok_or_else(|| LuceneError::illegal_state("no top available"))?
@@ -84,6 +89,7 @@ impl<P: PostingsEnum> MatchesIterator for IntervalSubMatchesIterator<'_, P> {
 
   fn get_sub_matches(&mut self) -> Result<Option<Self::SubMatches<'_>>> {
     match self {
+      // A cached position is a leaf of the submatch tree.
       Self::Cached(_) => Ok(None),
       Self::Singleton(it) => it.get_sub_matches(),
       Self::Disjunction(it) => it.get_sub_matches(),

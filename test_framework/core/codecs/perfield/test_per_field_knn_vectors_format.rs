@@ -43,7 +43,7 @@ use std::collections::HashSet;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Tracks per-field vector writes and dimension limits.
 pub(crate) struct TestPerFieldKnnVectorsFormat;
 
 #[derive(Clone)]

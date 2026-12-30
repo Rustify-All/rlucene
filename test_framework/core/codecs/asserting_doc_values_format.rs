@@ -51,7 +51,8 @@ use std::fmt::{Display, Formatter};
 use std::sync::{Arc, OnceLock};
 use std::thread::ThreadId;
 
-/// Just like the default but with additional asserts.
+/// Checks document IDs, value ordering and dictionary ordinals as appropriate
+/// for each doc values type. Wraps the default producer and consumer.
 pub struct AssertingDocValuesFormat {
   in_: DefaultDocValuesFormat,
   identity: Identity,

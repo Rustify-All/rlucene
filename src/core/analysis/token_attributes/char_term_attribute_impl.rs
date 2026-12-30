@@ -33,7 +33,9 @@ use std::sync::Arc;
 pub struct CharTermAttributeImpl<T> {
   term_buffer: smallvec::SmallVec<char, 13>,
   term_length: usize,
-  /// Implementations may use this to convert to other character sets or encodings when implementing [`get_bytes_ref`](Self::get_bytes_ref).
+  /// Reusable UTF-8 output for [`Self::get_bytes_ref`]. The conversion
+  /// uses the valid term prefix. A different encoding requires a
+  /// different [`TermToBytesRefAttribute`] implementation.
   pub(crate) builder: BytesRefBuilder<Vec<u8>>,
   pub sub: T,
   #[cfg(any(test, debug_assertions))]
@@ -84,13 +86,16 @@ where
     Ok(())
   }
 
-  // Character sequence operations.
+  /// Returns the character at `index` in the valid term, or an error if
+  /// `index` is outside the term.
   pub fn char_at(&self, index: usize) -> Result<char> {
     debug_assert!(index <= i32::MAX as usize);
     debug_assert!(self.term_length <= i32::MAX as usize);
     CoreHelper::check_index(index, self.term_length)?;
     Ok(self.term_buffer[index])
   }
+  /// Borrows `start..end` from the valid term. Both indices count Rust
+  /// characters. Reversed or out-of-range bounds return an error.
   pub fn sub_sequence(&self, start: usize, end: usize) -> Result<&[char]> {
     CoreHelper::check_from_to_index(start, end, self.term_length)?;
     Ok(&self.term_buffer[start..end])

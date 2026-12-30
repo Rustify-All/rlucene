@@ -50,7 +50,8 @@ use std::fmt::{Display, Formatter};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-/// Buffers pending `i64` values per document, then writes them during segment flush.
+/// Buffers one `i64` per document containing this field. Document IDs must increase
+/// strictly, and no values may be added once the buffer has been finished.
 pub(crate) struct NumericDocValuesWriter {
   values: NumericValues,
   iw_bytes_used: SharedCounter,
@@ -221,7 +222,7 @@ where
   type DocValuesSkipper = DummyDocValuesSkipper;
 }
 
-// iterates over the values we have in ram
+// Advances a packed value iterator in step with the documents that have values.
 pub(crate) struct BufferedNumericDocValues<V = PackedLongValues, D = DocsWithFieldSetDISI> {
   iter: PackedLongValuesIterator<V>,
   doc_with_field: D,
@@ -409,7 +410,7 @@ where
     if let Some(bits) = &self.docs_with_field {
       bits.next_set_bit(target as usize) as i32
     } else {
-      // Only called when target is less than max_doc
+      // The caller checks max_doc first. Every in-range target has a value here.
       target
     }
   }

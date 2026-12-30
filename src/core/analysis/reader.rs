@@ -34,7 +34,7 @@ use crate::core::analysis::tokenizer::IllegalStateReader;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 pub trait Reader {
-  /// Reads a single character. Returns -1 on EOF
+  /// Returns the next Unicode scalar as an integer, or `-1` at EOF.
   fn read(&mut self) -> Result<i32> {
     let mut cb = [char::from(0); 1];
     if self.read_range(&mut cb, 0, 1)? == -1 {
@@ -45,9 +45,9 @@ pub trait Reader {
   fn read_buf(&mut self, cbuf: &mut [char]) -> Result<i32> {
     self.read_range(cbuf, 0, cbuf.len())
   }
-  /// Reads characters into the buffer, starting at `off`,
-  /// up to `len` characters. Returns the number of chars read,
-  /// or -1 on EOF.
+  /// Reads up to `len` characters into `buf` starting at `off`. Returns
+  /// the number of Rust `char` values written. A nonempty request must
+  /// return a positive count, `-1` at EOF, or an error.
   fn read_range(&mut self, buf: &mut [char], off: usize, len: usize) -> Result<i32>;
   fn close(&mut self) -> Result<()>;
 }

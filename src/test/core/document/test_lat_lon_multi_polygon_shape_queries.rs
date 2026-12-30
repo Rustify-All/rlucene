@@ -32,8 +32,8 @@ use crate::test::core::document::test_lat_lon_polygon_shape_queries::PolygonVali
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::{Rng, RngExt};
 
-/// Random bounding box, line, and polygon query tests for random indexed arrays of
-/// [`Polygon`] types.
+/// Exercises box, line, polygon, point and distance queries over `LatLonShape`.
+/// Each nonmissing value represents one to four geographic polygons.
 #[allow(dead_code)] // for quick search
 struct TestLatLonMultiPolygonShapeQueries;
 
@@ -57,15 +57,15 @@ impl BaseLatLonShapeTestCaseHook for TestLatLonMultiPolygonShapeQueries {
         let LatLonGeometryEnum::Polygon(p) = self.get_shape_type().next_shape(random)? else {
           unreachable!("ShapeType::Polygon must produce a Polygon");
         };
-        // Polygons are disjoint so CONTAINS works. Note that if we intersect
-        // any shape then contains returns false.
+        // Keep the polygons separate for Contains. The validator needs a
+        // Candidate and rejects the whole document on any NotWithin result.
         if self.is_disjoint(&polygons, &p) {
           polygons.push(p);
           break;
         }
         repetitions += 1;
         if repetitions > 50 {
-          // Try again.
+          // After 51 rejected candidates for one slot, regenerate the entire group.
           return self.next_shape(random);
         }
       }
@@ -89,7 +89,8 @@ impl BaseLatLonShapeTestCaseHook for TestLatLonMultiPolygonShapeQueries {
 
 impl TestLatLonMultiPolygonShapeQueries {
   fn is_disjoint(&self, polygons: &[Polygon], check: &Polygon) -> bool {
-    // We use bounding boxes so we do not get intersecting polygons.
+    // Require a strict gap on at least one axis after quantization.
+    // Reject even touching boxes, without testing polygon edges.
     for polygon in polygons {
       if self.get_encoder().quantize_y(polygon.min_lat)
         > self.get_encoder().quantize_y(check.max_lat)

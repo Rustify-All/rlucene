@@ -43,59 +43,51 @@ use std::sync::Arc;
 /// Value accessors and integrity checks are unsupported unless overridden.
 pub trait DocValuesProducer: CloseableRef {
   type NumericDocValues: NumericDocValues;
-  /// Returns [`NumericDocValues`] for this field. The returned instance need
-  /// not be thread-safe: it will only be used by a single thread. The
-  /// behavior is undefined if the doc values type of the given field is
-  /// not [`DocValuesType::Numeric`](crate::core::index::doc_values_type::DocValuesType::Numeric).
+  /// Returns a [`NumericDocValues`] cursor for a field declared as
+  /// [`DocValuesType::Numeric`](crate::core::index::doc_values_type::DocValuesType::Numeric).
+  /// Use the cursor on one thread. A successful call returns the cursor
+  /// directly. The default implementation reports an unsupported operation.
   fn get_numeric(&self, _field: &Arc<FieldInfo>) -> Result<Self::NumericDocValues> {
     Err(LuceneError::unsupported_operation(""))
   }
   type BinaryDocValues: BinaryDocValues;
-  /// Returns [`BinaryDocValues`] for this field. The returned instance need
-  /// not be thread-safe: it will only be used by a single thread. The
-  /// behavior is undefined if the doc values type of the given field is
-  /// not
+  /// Returns a [`BinaryDocValues`] cursor for a field declared as
   /// [`DocValuesType::Binary`](crate::core::index::doc_values_type::DocValuesType::Binary).
-  /// A value is always returned on success.
+  /// Use the cursor on one thread. A successful call returns the cursor
+  /// directly. The default implementation reports an unsupported operation.
   fn get_binary(&self, _field: &Arc<FieldInfo>) -> Result<Self::BinaryDocValues> {
     Err(LuceneError::unsupported_operation(""))
   }
   type SortedDocValues: SortedDocValues;
-  /// Returns [`SortedDocValues`] for this field. The returned instance need
-  /// not be thread-safe: it will only be used by a single thread. The
-  /// behavior is undefined if the doc values type of the given field is
-  /// not
+  /// Returns a [`SortedDocValues`] cursor for a field declared as
   /// [`DocValuesType::Sorted`](crate::core::index::doc_values_type::DocValuesType::Sorted).
-  /// A value is always returned on success.
+  /// Use the cursor on one thread. A successful call returns the cursor
+  /// directly. The default implementation reports an unsupported operation.
   fn get_sorted(&self, _field: &Arc<FieldInfo>) -> Result<Self::SortedDocValues> {
     Err(LuceneError::unsupported_operation(""))
   }
   type SortedNumericDocValues: SortedNumericDocValues;
-  /// Returns [`SortedNumericDocValues`] for this field. The returned instance
-  /// need not be thread-safe: it will only be used by a single thread.
-  /// The behavior is undefined if the doc values type of the given field
-  /// is not [`DocValuesType::SortedNumeric`](crate::core::index::doc_values_type::DocValuesType::SortedNumeric).
-  /// A value is always returned on success.
+  /// Returns a [`SortedNumericDocValues`] cursor for a field declared as
+  /// [`DocValuesType::SortedNumeric`](crate::core::index::doc_values_type::DocValuesType::SortedNumeric).
+  /// Use the cursor on one thread. A successful call returns the cursor
+  /// directly. The default implementation reports an unsupported operation.
   fn get_sorted_numeric(&self, _field: &Arc<FieldInfo>) -> Result<Self::SortedNumericDocValues> {
     Err(LuceneError::unsupported_operation(""))
   }
 
   type SortedSetDocValues: SortedSetDocValues;
-  /// Returns [`SortedSetDocValues`] for this field. The returned instance
-  /// need not be thread-safe: it will only be used by a single thread.
-  /// The behavior is undefined if the doc values type of the given field
-  /// is not
+  /// Returns a [`SortedSetDocValues`] cursor for a field declared as
   /// [`DocValuesType::SortedSet`](crate::core::index::doc_values_type::DocValuesType::SortedSet).
-  /// A value is always returned on success.
+  /// Use the cursor on one thread. A successful call returns the cursor
+  /// directly. The default implementation reports an unsupported operation.
   fn get_sorted_set(&self, _field: &Arc<FieldInfo>) -> Result<Self::SortedSetDocValues> {
     Err(LuceneError::unsupported_operation(""))
   }
   type DocValuesSkipper: DocValuesSkipper;
-  /// Returns a [`DocValuesSkipper`] for this field. The returned instance
-  /// need not be thread-safe: it will only be used by a single thread.
-  /// The return value is undefined if
-  /// [`FieldInfo::doc_values_skip_index_type()`](FieldInfo::doc_values_skip_index_type) returns
+  /// Returns an optional [`DocValuesSkipper`] for use on one thread.
+  /// Call this only when [`FieldInfo::doc_values_skip_index_type`] differs from
   /// [`DocValuesSkipIndexType::None`](crate::core::index::doc_values_skip_index_type::DocValuesSkipIndexType::None).
+  /// The default implementation reports an unsupported operation.
   fn get_skipper(&self, _field: &Arc<FieldInfo>) -> Result<Option<Self::DocValuesSkipper>> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -106,11 +98,8 @@ pub trait DocValuesProducer: CloseableRef {
   fn check_integrity(&self) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
-  /// Returns an instance optimized for merging. This instance may only be consumed in the thread
-  /// that called [`get_merge_instance()`](DocValuesProducer::get_merge_instance).
-  /// The default implementation returns `self`.
-  /// # Note
-  /// Returning None means returning itself.
+  /// Returns a producer optimized for merging. Use it only on the thread that requested it.
+  /// The default returns `Ok(None)`, so the caller keeps using the original producer.
   fn get_merge_instance(&self) -> Result<Option<Self>>
   where
     Self: Sized,

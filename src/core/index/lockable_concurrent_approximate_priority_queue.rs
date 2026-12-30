@@ -61,7 +61,7 @@ where
     }
     None
   }
-  /// Remove an entry from the queue.
+  /// Removes the entry with this identity, if present, without acquiring its lock.
   pub(crate) fn remove(&self, o: &str) -> Option<T> {
     self.queue.remove(o)
   }
@@ -70,7 +70,8 @@ where
     self.queue.contains(o)
   }
 
-  /// Adds the entry to the queue before unlocking it.
+  /// Queues the entry before releasing its lock through a cloned handle. Advance
+  /// the retry counter only after the unlock succeeds.
   pub(crate) fn add_and_unlock(&self, entry: T, weight: i64) -> Result<()> {
     let entry_to_unlock = entry.clone();
     self.queue.add(entry, weight);

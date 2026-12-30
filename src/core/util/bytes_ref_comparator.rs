@@ -30,6 +30,8 @@ pub trait BytesRefComparator<AV = Vec<u8>>: Comparator<BytesRef<AV>> {
   /// only be called with a value of `i` between `0` (inclusive) and
   /// `compared_bytes_count` (exclusive).
   fn byte_at(&self, _bytes_ref: &BytesRef<AV>, _i: usize) -> Result<i32>;
+  /// Compares the two sequences after skipping the first `k` bytes, which
+  /// are known to be equal. The offset is relative to the start of each value.
   fn compare_with_offset(&self, o1: &BytesRef<AV>, o2: &BytesRef<AV>, k: usize) -> Result<i32> {
     for i in k..self.compared_bytes_count() {
       let b1 = self.byte_at(o1, i)?;
@@ -42,9 +44,11 @@ pub trait BytesRefComparator<AV = Vec<u8>>: Comparator<BytesRef<AV>> {
     }
     Ok(0)
   }
+  /// Upper bound on the number of bytes used to compare two values.
   fn compared_bytes_count(&self) -> usize;
 }
 
+/// Compares byte sequences lexicographically in unsigned byte order.
 pub struct Natural {
   compared_bytes_count: usize,
 }
@@ -59,6 +63,8 @@ impl Default for Natural {
 impl<AV: ByteSource> Comparator<BytesRef<AV>> for Natural {
   const TYPE: &'static str = BYTES_REF_COMPARATOR_TYPE;
 
+  /// Compares the active byte ranges in unsigned lexicographic order,
+  /// starting with no known common prefix.
   fn compare(&self, a: &BytesRef<AV>, b: &BytesRef<AV>) -> Result<i32> {
     self.compare_with_offset(a, b, 0)
   }

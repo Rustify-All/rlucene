@@ -26,8 +26,8 @@ use rand::Rng;
 use rand::prelude::StdRng;
 use std::sync::LazyLock;
 
-/// Test `AssertingPostingsFormat` directly.
-#[allow(dead_code)] // for quick search
+/// Runs the shared postings format tests through `AssertingCodec`.
+#[allow(dead_code)] // Retain the Lucene test name on the Rust fixture.
 struct TestAssertingPostingsFormat {
   codec: AssertingCodec,
 }

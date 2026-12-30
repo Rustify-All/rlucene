@@ -37,7 +37,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::ThreadId;
 
-/// Just like the default stored fields format but with additional asserts.
+/// Checks document boundaries and counts while writing stored fields, and
+/// thread ownership and document IDs while reading them.
 pub struct AssertingStoredFieldsFormat {
   in_: DefaultStoredFieldsFormat,
 }
@@ -304,7 +305,7 @@ where
 {
   fn close(&mut self) -> Result<()> {
     self.in_.close()?;
-    // Repeat the close to verify that the writer releases its resources only once.
+    // Check that a second close succeeds after the first has released the writer.
     self.in_.close()
   }
 }

@@ -28,8 +28,10 @@ use crate::test_framework::core::util::test_util::{DefaultCodec, TestUtil};
 use rand::{Rng, RngExt};
 use std::fmt::{Display, Formatter};
 
-/// A codec that uses [`Lucene90CompressingStoredFieldsFormat`] for its stored
-/// fields and delegates to the default codec for everything else.
+/// Uses the same compression mode, segment suffix, chunk limits and block
+/// shift for [stored fields](Lucene90CompressingStoredFieldsFormat) and
+/// [term vectors](Lucene90CompressingTermVectorsFormat). All other formats
+/// come from the default codec.
 #[derive(Clone)]
 pub struct CompressingCodec {
   name: &'static str,
@@ -39,7 +41,9 @@ pub struct CompressingCodec {
 }
 
 impl CompressingCodec {
-  /// Create a random instance.
+  /// Chooses one of six compression modes, including a pass-through mode.
+  /// Keeps the supplied chunk and block settings. When `with_segment_suffix`
+  /// is false, both formats use an empty suffix.
   pub fn random_instance_with_parameters<R>(
     random: &mut R,
     chunk_size: i32,
@@ -107,7 +111,8 @@ impl CompressingCodec {
     }
   }
 
-  /// Creates a random [`CompressingCodec`] that is using an empty segment suffix.
+  /// Randomizes the mode, byte and document limits per chunk and block shift.
+  /// Both formats use an empty segment suffix.
   pub fn random_instance<R>(random: &mut R) -> Result<Self>
   where
     R: Rng + ?Sized,
@@ -130,7 +135,8 @@ impl CompressingCodec {
     Self::random_instance_with_parameters(random, chunk_size, chunk_docs, false, block_shift)
   }
 
-  /// Creates a random [`CompressingCodec`] with more reasonable parameters for big tests.
+  /// Chooses larger chunks for big tests and uses an empty segment suffix.
+  /// The byte and document limits are randomized independently.
   pub fn reasonable_instance<R>(random: &mut R) -> Result<Self>
   where
     R: Rng + ?Sized,
@@ -144,6 +150,8 @@ impl CompressingCodec {
     Self::random_instance_with_parameters(random, chunk_size, chunk_docs, false, block_shift)
   }
 
+  /// Builds both formats with the supplied suffix if enabled, or an empty
+  /// suffix otherwise. The codec name is independent of that choice.
   pub(super) fn new(
     name: &'static str,
     segment_suffix: &'static str,

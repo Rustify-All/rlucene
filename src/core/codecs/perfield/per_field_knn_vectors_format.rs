@@ -65,17 +65,15 @@ pub trait PerFieldKnnVectorsFormatBase {
   fn get_knn_vectors_format_for_field(&self, field: &str) -> Result<&Self::Format>;
 }
 
-/// Enables per-field numeric vector support.
+/// Selects a format for each field's numeric vectors. Fields assigned to the
+/// same format instance share a writer. A numeric suffix distinguishes
+/// instances with the same format name, as in `_1_Lucene99HnswVectorsFormat_0.vex`.
 ///
-/// The selected numeric vector format's name is written into the index. In
-/// order for a field to be read, that name must resolve to the same
-/// implementation through [`KnnVectorsFormat::for_name`].
+/// The field metadata records the name and suffix. On read, the name must
+/// resolve through [`KnnVectorsFormat::for_name`]. Fields with the same full
+/// suffix share a reader.
 ///
-/// Files written by each numeric vector format have an additional suffix
-/// containing the format name. For example, in a per-field configuration, a
-/// file named `_1.dat` would instead look like `_1_Lucene40_0.dat`.
-///
-/// # Experimental
+/// This API is experimental.
 pub struct PerFieldKnnVectorsFormat<B> {
   base: Arc<B>,
   identity: Identity,
@@ -91,7 +89,8 @@ impl<B> Clone for PerFieldKnnVectorsFormat<B> {
 }
 
 impl<B> PerFieldKnnVectorsFormat<B> {
-  /// Sole constructor.
+  /// Wraps the field selector in a new format. Clones share the selector
+  /// and keep this format's identity.
   pub fn new(base: B) -> Self {
     Self {
       base: Arc::new(base),
@@ -187,7 +186,7 @@ where
     field.put_borrowed_attribute(PER_FIELD_FORMAT_KEY, format_name);
     let (writer_and_suffix, segment_suffix) = match self.formats.entry(identity.clone()) {
       Entry::Occupied(entry) => {
-        // We've already seen this format, so just grab its suffix.
+        // Reuse the suffix assigned to this format instance.
         if !self.suffixes.contains_key(format_name) {
           return Err(LuceneError::illegal_state(format!(
             "no suffix for format name: {format_name}"
@@ -198,7 +197,7 @@ where
         (entry.into_mut(), segment_suffix)
       },
       Entry::Vacant(entry) => {
-        // First time we are seeing this format; create a new instance.
+        // Allocate a suffix and open this format instance's vector writer.
         let suffix = match self.suffixes.get_mut(format_name) {
           Some(suffix) => {
             *suffix += 1;
@@ -364,7 +363,7 @@ where
           let field_name = &field_info.name;
           let attributes = field_info.attributes();
           let Some(format_name) = attributes.get(PER_FIELD_FORMAT_KEY) else {
-            // A missing format name means the field is in field infos, but has no vectors.
+            // No format was recorded, so there is no vector reader to open.
             continue;
           };
           let suffix = attributes.get(PER_FIELD_SUFFIX_KEY).ok_or_else(|| {
@@ -402,7 +401,8 @@ where
     })
   }
 
-  // Clone for merge.
+  // Request a merge reader per field. If the delegate has no specialized
+  // reader, share its original handle.
   fn from_other(other: &Self) -> Result<Self> {
     let mut fields = HashMap::with_capacity(other.fields.len());
     for field_info in other.field_infos.iter() {
@@ -422,7 +422,8 @@ where
     })
   }
 
-  /// Returns the underlying vector reader for the given field.
+  /// Looks up the delegate by field number. Returns `None` if the field
+  /// is unknown or has no vector reader in this segment.
   pub fn get_field_reader(&self, field: &str) -> Result<Option<&Arc<KVR>>> {
     let Some(field_info) = self.field_infos.field_info_by_name(field)? else {
       return Ok(None);

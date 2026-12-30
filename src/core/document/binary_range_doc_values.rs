@@ -21,7 +21,8 @@ use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::util::CoreHelper;
 use crate::core::util::error::lucene_error::Result;
 
-/// A binary representation of a range that wraps a BinaryDocValues field
+/// Reads one packed range for each document with binary doc values.
+/// The first half contains the lower bounds and the second the upper bounds.
 pub struct BinaryRangeDocValues<T> {
   in_: T,
   packed_value: Vec<u8>,
@@ -31,11 +32,9 @@ pub struct BinaryRangeDocValues<T> {
 }
 
 impl<T: BinaryDocValues> BinaryRangeDocValues<T> {
-  /// Creates BinaryRangeDocValues
-  ///
-  /// - `inner`: the binary doc values source field
-  /// - `num_dims`: the number of dimensions in each doc values field
-  /// - `num_bytes_per_dimension`: size of each dimension (2 * encoded value size)
+  /// Wraps `inner` with a reusable buffer for `num_dims` dimensions.
+  /// `num_bytes_per_dimension` is the encoded width of a single bound.
+  /// The full range occupies `2 * num_dims * num_bytes_per_dimension` bytes.
   pub fn new(inner: T, num_dims: usize, num_bytes_per_dimension: usize) -> Self {
     let packed_value = vec![0u8; 2 * num_dims * num_bytes_per_dimension];
     Self {
@@ -47,7 +46,8 @@ impl<T: BinaryDocValues> BinaryRangeDocValues<T> {
     }
   }
 
-  /// Gets the packed value that represents this range
+  /// Borrows the current packed range. Use only after an advance that
+  /// found a value. A failed exact lookup leaves the buffer unchanged.
   pub fn get_packed_value(&self) -> &[u8] {
     &self.packed_value
   }

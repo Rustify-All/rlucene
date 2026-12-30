@@ -36,7 +36,8 @@ impl MaxScoreAccumulator {
     }
   }
 
-  /// Returns the larger of two `i64` score and document ID pairs encoded by `accumulate`.
+  /// Returns the encoded pair with the higher decoded score, preferring the
+  /// smaller document ID on a tie.
   fn max_encode(v1: i64, v2: i64) -> i64 {
     let score1 = f32::from_bits((v1 >> 32) as u32);
     let score2 = f32::from_bits((v2 >> 32) as u32);

@@ -348,6 +348,8 @@ impl DocHelper {
       doc.add(f());
     }
   }
+  /// Writes the document with a whitespace mock analyzer and the default similarity.
+  /// Returns the resulting segment metadata.
   pub fn write_doc<D, R>(
     random: &mut R,
     dir: Arc<D>,

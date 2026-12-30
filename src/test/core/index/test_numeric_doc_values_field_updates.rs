@@ -1472,10 +1472,10 @@ fn test_update_segment_with_posting_but_no_doc_values() -> Result<()> {
   writer.add_document(doc)?;
   writer.commit()?;
 
-  // update docValues of "ndv" field in the second segment (allowed)
+  // The second segment can gain a value for `ndv`, a doc-values-only field.
   writer.update_numeric_doc_value(Term::from_text("id", "doc1"), "ndv", 5)?;
 
-  // update docValues of "ndv2" field in the second segment (NOT allowed)
+  // Reject the same update for `ndv2` because that field also has postings.
   let result = writer.update_numeric_doc_value(Term::from_text("id", "doc1"), "ndv2", 10);
   assert!(matches!(
     result.as_ref().map_err(LuceneError::kind),

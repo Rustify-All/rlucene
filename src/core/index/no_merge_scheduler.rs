@@ -23,18 +23,12 @@ use crate::core::store::directory::Directory;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::Arc;
-/// A [`MergeScheduler`] which never executes any merges.
+/// A [`MergeScheduler`] that returns without taking or executing pending merges.
+/// The directory passes through unchanged and no intra-merge executor is available.
 ///
-/// Use it if you want to prevent an
-/// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) from ever executing merges,
-/// regardless of the [`MergePolicy`](crate::core::index::merge_policy::MergePolicy) used.
-///
-/// Note that you can achieve the same thing by using [`NoMergePolicy`](crate::core::index::no_merge_policy::NoMergePolicy).
-/// However, with [`NoMergeScheduler`] you also ensure that no unnecessary code
-/// of any [`MergeScheduler`] implementation is ever executed.
-///
-/// Hence, it is recommended to use both [`NoMergePolicy`](crate::core::index::no_merge_policy::NoMergePolicy) and
-/// [`NoMergeScheduler`] if you want to disable merges from ever happening.
+/// Pair it with [`NoMergePolicy`](crate::core::index::no_merge_policy::NoMergePolicy)
+/// to avoid selecting merges of existing segments as well. Codec-reader imports
+/// require a scheduler that actually executes the reader merge plan.
 pub struct NoMergeScheduler;
 impl Default for NoMergeScheduler {
   fn default() -> Self {

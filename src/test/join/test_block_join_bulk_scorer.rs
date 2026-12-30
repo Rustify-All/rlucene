@@ -349,7 +349,7 @@ fn assert_scores_list(
       Self: 'a;
 
     fn set_scorer<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<()> {
-      // The borrowed scorer cannot be null. Keep track of setScorer before collect.
+      // Record that set_scorer ran before the first call to collect.
       self.scorer_set = true;
       if let Some(min_score) = self.min_score {
         scorer.set_min_competitive_score(min_score)?;
@@ -448,7 +448,7 @@ fn test_score_random_indices() -> Result<()> {
         let weight = searcher.create_weight(searcher.rewrite(query)?, search_score_mode, 1.0)?;
         let context = &searcher.get_leaf_contexts()?[0];
         let Some(mut ss) = weight.scorer_supplier(context, &searcher)? else {
-          // Score supplier will be null when there are no matches
+          // A missing scorer supplier is valid only if no matches are expected.
           assert!(expected_scores.is_empty());
           return Ok(());
         };

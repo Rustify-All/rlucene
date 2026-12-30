@@ -34,6 +34,10 @@ use std::ptr;
 use std::sync::Arc;
 
 /// Constructs polygons by tiling a ring or by indexing the edges of large rings.
+///
+/// Vertex order determines which side of a ring is filled. Viewed from a test pole,
+/// a clockwise ring includes the pole and a counterclockwise ring excludes it.
+/// Reversing the ring therefore selects the complementary region.
 pub struct GeoPolygonFactory;
 const SMALL_POLYGON_CUTOFF_EDGES: usize = 100;
 // A ring may produce many tiles. They all use the same hole polygons.
@@ -112,11 +116,16 @@ impl GeoPolygonFactory {
   /// Processes holes first. Small rings are tiled when possible. Large rings and
   /// rings that cannot be tiled are indexed together with their holes.
   /// Returns `None` when filtering eliminates the ring or one of its holes.
+  ///
+  /// The edge filter uses the plane's numerical tolerance. The supplied
+  /// `leniency_value` is passed through to the filter but does not change that test.
   pub fn make_geo_polygon_from_description_with_leniency(
     planet_model: Arc<PlanetModel>,
     description: &PolygonDescription,
     leniency_value: f64,
   ) -> Result<Option<GeoPolygonEnum>> {
+    // Build the holes recursively before selecting a representation for the outer ring.
+    // Keep the descriptions for the fallback, which needs the original vertices.
     let holes = if !description.holes.is_empty() {
       let mut holes = Vec::with_capacity(description.holes.len());
       for hole_description in &description.holes {
@@ -134,6 +143,7 @@ impl GeoPolygonFactory {
     } else {
       None
     };
+    // Use the input vertex count, before removing duplicates, to choose the tiling path.
     if description.points.len() <= SMALL_POLYGON_CUTOFF_EDGES {
       let Some(first_filtered_point_list) = Self::filter_points(&description.points)? else {
         return Ok(None);
@@ -155,6 +165,8 @@ impl GeoPolygonFactory {
             inside,
           );
         }
+        // An inconclusive winding needs a different pole. Use a repeatable sequence
+        // so that the same input visits the same candidate points.
         let mut generator = JavaRandom::new(1234);
         for _ in 0..1_000_000 {
           let pole = Self::pick_pole(&mut generator, &planet_model, &filtered_point_list);
@@ -182,6 +194,8 @@ impl GeoPolygonFactory {
         Err(TileError::TileException(_)) => {},
       }
     }
+    // Large rings and recoverable tiling failures use one index for all the rings,
+    // including the original hole boundaries.
     let polygon = Self::make_large_geo_polygon(planet_model, std::slice::from_ref(description))?;
     Ok(Some(polygon.into()))
   }
@@ -207,6 +221,8 @@ impl GeoPolygonFactory {
 
   /// Attempts tiling after filtering duplicate points and coplanar edges.
   /// If tiling fails, a ring with no prebuilt holes can use the large polygon algorithm.
+  /// The filter accepts `leniency_value` for compatibility and applies the fixed
+  /// coplanarity tolerance of the plane.
   pub fn make_geo_polygon_with_leniency(
     planet_model: Arc<PlanetModel>,
     point_list: Vec<GeoPoint>,
@@ -222,6 +238,8 @@ impl GeoPolygonFactory {
       return Ok(None);
     };
     let attempt = (|| -> TileResult<GeoCompositePolygon> {
+      // The projected vertex sum is cheap to try. Only sample other poles if it
+      // does not give a definite winding direction.
       let center_of_mass = Self::get_center_of_mass(&planet_model, &filtered_point_list);
       if let Some(inside) = Self::is_inside_polygon(&center_of_mass, &filtered_point_list) {
         return Self::generate_geo_polygon(
@@ -257,6 +275,8 @@ impl GeoPolygonFactory {
       Ok(polygon) => Ok(Some(polygon.into())),
       Err(TileError::Failure(error)) => Err(error),
       Err(TileError::TileException(message)) => {
+        // The fallback needs the vertices of every ring. A prebuilt hole cannot
+        // be converted back into its original ring description here.
         if holes.as_ref().is_some_and(|holes| !holes.is_empty()) {
           return Err(LuceneError::illegal_argument(message));
         }
@@ -275,6 +295,7 @@ impl GeoPolygonFactory {
       y += point.y;
       z += point.z;
     }
+    // Projection onto the surface also normalizes the sum, so its scale is immaterial.
     planet_model.create_surface_point_xyz(x, y, z)
   }
 
@@ -289,6 +310,8 @@ impl GeoPolygonFactory {
     planet_model: Arc<PlanetModel>,
     shapes_list: &[PolygonDescription],
   ) -> Result<GeoComplexPolygon> {
+    // Flatten the nesting into edge rings. One pole with known membership is
+    // enough to classify points by the parity of crossings of all these boundaries.
     let mut points_list = Vec::new();
     let mut test_point_shape = None;
     for shape in shapes_list {
@@ -309,6 +332,8 @@ impl GeoPolygonFactory {
     )? {
       return Ok(polygon);
     }
+    // The projected center was inconclusive. Repeatably sample near vertices
+    // of the selected leaf ring until the crossing test can use the pole.
     let mut generator = JavaRandom::new(1234);
     for _ in 0..1_000_000 {
       let pole = Self::pick_pole(
@@ -336,9 +361,12 @@ impl GeoPolygonFactory {
     mut test_point_shape: Option<BestShape>,
     must_be_inside: bool,
   ) -> Result<Option<BestShape>> {
+    // Ignore a degenerate ring together with its descendants.
     let Some(filtered_points) = Self::filter_points(&shape.points)? else {
       return Ok(test_point_shape);
     };
+    // A leaf has no enclosed holes to change membership. Prefer the fewest
+    // vertices so that testing each candidate pole takes less work.
     if shape.holes.is_empty()
       && test_point_shape
         .as_ref()
@@ -384,6 +412,8 @@ impl BestShape {
           is_test_point_inside,
         )
       } else {
+        // The winding selects the other side. The antipode reverses the winding
+        // and must also reverse the recorded membership.
         GeoComplexPolygon::from_points_list(
           planet_model.clone(),
           points_list,
@@ -393,6 +423,7 @@ impl BestShape {
       };
       return match polygon {
         Ok(polygon) => Ok(Some(polygon)),
+        // A geometrically unusable pole can be retried. Propagate other errors.
         Err(e) if matches!(e.kind(), LuceneErrorKind::IllegalArgument(_)) => Ok(None),
         Err(e) => Err(e),
       };
@@ -462,6 +493,8 @@ impl GeoPolygonFactory {
       )?;
       return Ok(rval);
     }
+    // The tentative tiling ran to completion without containing the pole.
+    // Keep it for an outside pole, otherwise rebuild with the opposite siding.
     if !test_point_inside {
       return Ok(rval);
     }
@@ -500,6 +533,8 @@ impl GeoPolygonFactory {
     let Some(start_index) = start_index else {
       return Ok(None);
     };
+    // Keep the first vertex of each run and compare the rest to that vertex.
+    // Stop on returning to the starting index, including across the closing edge.
     let mut current_index = start_index;
     loop {
       let current_point = &input[current_index];
@@ -530,6 +565,8 @@ impl GeoPolygonFactory {
     no_identical_points: &[GeoPoint],
     leniency_value: f64,
   ) -> Result<Option<Vec<GeoPoint>>> {
+    // Removing a coplanar point changes the next triple tested. A different
+    // starting edge can therefore produce a path that closes safely.
     for i in 0..no_identical_points.len() {
       if let Some(result_path) = Self::find_safe_path(no_identical_points, i, leniency_value)?
         && result_path.points.len() > 1
@@ -552,6 +589,8 @@ impl GeoPolygonFactory {
     let mut safe_path = SafePath { points: Vec::new() };
     let mut i = start_index;
     while i < start_index + points.len() {
+      // Keep the start fixed while extending this edge to the farthest usable
+      // endpoint. This tests coplanarity over the longer span.
       let start_point_index = Self::get_legal_index(i as isize - 1, points.len());
       let start_point = &points[start_point_index];
       let mut end_point_index = Self::get_legal_index(i as isize, points.len());
@@ -564,6 +603,7 @@ impl GeoPolygonFactory {
       loop {
         let next_point_index = Self::get_legal_index(end_point_index as isize + 1, points.len());
         let next_point = &points[next_point_index];
+        // The run doubles back to its start, so this choice of starting edge fails.
         if start_point.is_numerically_identical(next_point) {
           return Ok(None);
         }
@@ -577,9 +617,11 @@ impl GeoPolygonFactory {
         end_point = next_point;
         i += 1;
       }
+      // Returning to the first endpoint closes the path without appending it twice.
       if !safe_path.points.is_empty() && end_point_index == start_index {
         break;
       }
+      // Validate the final pair as a plane before recording the endpoint.
       let _current_plane = Plane::from_points(start_point, end_point)?;
       safe_path.points.push(end_point);
       i += 1;
@@ -597,6 +639,8 @@ impl GeoPolygonFactory {
     let point_index = generator.next_int(points.len() as i32) as usize;
     let close_point = &points[point_index];
     let angle = generator.next_double() * PI * 2.0 - PI;
+    // Use the larger of the first two arcs from vertex zero as the sampling
+    // radius, independently of which vertex was picked as the center.
     let mut max_arc_distance = points[0].arc_distance(&points[1]);
     let trial_arc_distance = points[0].arc_distance(&points[2]);
     if trial_arc_distance > max_arc_distance {
@@ -610,16 +654,19 @@ impl GeoPolygonFactory {
     let z = sin_angle * sin_arc_distance;
     let (sin_latitude, cos_latitude) = java_sin_cos(close_point.get_latitude());
     let (sin_longitude, cos_longitude) = java_sin_cos(close_point.get_longitude());
+    // Rotate (1, 0, 0) to the vertex direction, first in XZ by latitude and
+    // then in XY by longitude. Apply the same rotations to the sampled offset.
     let x1 = x * cos_latitude - z * sin_latitude;
     let y1 = y;
     let z1 = x * sin_latitude + z * cos_latitude;
     let x2 = x1 * cos_longitude - y1 * sin_longitude;
     let y2 = x1 * sin_longitude + y1 * cos_longitude;
     let z2 = z1;
+    // Project the rotated direction back onto the ellipsoid.
     planet_model.create_surface_point_xyz(x2, y2, z2)
   }
 
-  /// Determines winding about the test point. None means the pole is inconclusive.
+  /// Determines winding about the test point. `None` means the pole is inconclusive.
   fn is_inside_polygon(point: &GeoPoint, poly_points: &[GeoPoint]) -> Option<bool> {
     let latitude = point.get_latitude();
     let longitude = point.get_longitude();
@@ -638,6 +685,7 @@ impl GeoPolygonFactory {
         cos_longitude,
       )?;
       if let Some(prev) = prev_angle {
+        // Use the shorter angular difference when the two angles straddle ±π.
         let mut angle_delta = angle - prev;
         if angle_delta < -PI {
           angle_delta += PI * 2.0;
@@ -645,6 +693,7 @@ impl GeoPolygonFactory {
         if angle_delta > PI {
           angle_delta -= PI * 2.0;
         }
+        // A half turn at the positive π boundary leaves the direction ambiguous.
         if (angle_delta - PI).abs() < Vector::MINIMUM_ANGULAR_RESOLUTION {
           return None;
         }
@@ -673,6 +722,7 @@ impl GeoPolygonFactory {
       }
       arc_distance += angle_delta;
     }
+    // With no net winding, this pole cannot distinguish the two orientations.
     if arc_distance.abs() < Vector::MINIMUM_ANGULAR_RESOLUTION {
       return None;
     }
@@ -688,6 +738,8 @@ impl GeoPolygonFactory {
     sin_longitude: f64,
     cos_longitude: f64,
   ) -> Option<f64> {
+    // Undo longitude in XY and latitude in XZ. Only the final Y and Z are
+    // needed to measure the angle around the pole.
     let x1 = point.x * cos_longitude + point.y * sin_longitude;
     let y1 = -point.x * sin_longitude + point.y * cos_longitude;
     let z1 = point.z;
@@ -700,6 +752,9 @@ impl GeoPolygonFactory {
   }
 
   /// Remove convex tiles from the ring, leaving at most one concave component.
+  ///
+  /// Returns `false` as soon as a tile contains the test point. The caller can then
+  /// choose the correct side and rebuild. With no test point the whole ring is tiled.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn build_polygon_shape<P: AsRef<GeoPoint>>(
     rval: &mut GeoCompositePolygon,
@@ -736,6 +791,8 @@ impl GeoPolygonFactory {
         return Ok(false);
       };
       if found_it {
+        // Replacing a section changes its neighbors. Restart the full pass
+        // from a live edge of the shortened ring.
         stopping_point = edge_buffer.pick_one();
         current_edge = stopping_point;
         continue;
@@ -751,6 +808,8 @@ impl GeoPolygonFactory {
     let mut found_bad_edge = false;
     for check_id in edge_buffer.iter() {
       let check_edge = edge_buffer.edges[check_id];
+      // A concave remainder has a convex complement. Every other vertex must
+      // therefore lie on the accepted side of each reversed edge plane.
       let flipped_plane = SidedPlane::reversed(&check_edge.plane);
       for confirm_id in edge_buffer.iter() {
         if confirm_id == check_id {
@@ -771,6 +830,8 @@ impl GeoPolygonFactory {
           continue;
         };
         found_bad_edge = true;
+        // A coplanar third vertex would give a degenerate triangle. Keep looking
+        // for another way to split the ring before rejecting the tiling.
         if Plane::are_points_coplanar(check_edge.start_point, check_edge.end_point, the_point)? {
           continue;
         }
@@ -779,6 +840,8 @@ impl GeoPolygonFactory {
           check_edge.end_point.clone(),
           the_point.clone(),
         ];
+        // Preserve the original edge flag. The two diagonals shared with the
+        // recursive rings are internal and must not count as boundary crossings.
         let third_part_internal = vec![check_edge.is_internal, true];
         debug_assert!(check_edge.plane.is_within_vector(the_point)?);
         let convex_part = GeoConvexPolygon::with_shared_holes_and_internal_edges(
@@ -862,6 +925,7 @@ impl GeoPolygonFactory {
         return Ok(true);
       }
     }
+    // All candidate splits at the offending edges were degenerate.
     if found_bad_edge {
       return Err(TileError::TileException(
         "Could not tile polygon; found a pathological coplanarity that couldn't be addressed"
@@ -902,6 +966,8 @@ impl GeoPolygonFactory {
         LuceneError::illegal_argument("Illegal polygon; polygon edges intersect each other").into(),
       );
     }
+    // Walk the live cycle in order. The tile constructor takes the closing
+    // edge flag separately from the flags on the other edges.
     let mut points = Vec::with_capacity(edge_buffer.size());
     let mut internal_edges = Vec::with_capacity(edge_buffer.size() - 1);
     let mut edge_id = expect_invariant!(edge_buffer.pick_one(), "nonempty ring has a first edge");
@@ -953,8 +1019,8 @@ impl GeoPolygonFactory {
     .map_err(TileError::from_tile)
   }
 
-  /// Some(true) means a tile was removed, Some(false) means this edge cannot
-  /// start one, and None indicates that the test point fell inside the tile.
+  /// `Some(true)` means a tile was removed, `Some(false)` means this edge cannot
+  /// start one, and `None` indicates that the test point fell inside the tile.
   fn find_convex_polygon(
     planet_model: &Arc<PlanetModel>,
     current_edge: usize,
@@ -963,6 +1029,8 @@ impl GeoPolygonFactory {
     holes: &Holes,
     test_point: Option<&GeoPoint>,
   ) -> TileResult<Option<bool>> {
+    // Track membership by edge ID. The first and last IDs delimit the ordered
+    // section in the ring, independently of the iteration order of the set.
     let mut included_edges = HashSet::new();
     included_edges.insert(current_edge);
     let mut first_edge = current_edge;
@@ -980,10 +1048,14 @@ impl GeoPolygonFactory {
       if Plane::are_points_coplanar(last.start_point, last.end_point, new_last.end_point)? {
         break;
       }
+      // Numerically indistinguishable adjacent planes cannot bound a stable
+      // tile, even when the three vertices passed the coplanarity check.
       if last.plane.is_functionally_identical(&new_last.plane) {
         return Err(TileError::TileException(PARALLEL_EDGES.into()));
       }
       if Self::is_within(new_last.end_point, edge_buffer, &included_edges)? {
+        // Close the proposed tile with a temporary plane unless this extension
+        // already meets the first vertex. Neither end may collapse into a line.
         let return_boundary = if !ptr::eq(first.start_point, new_last.end_point) {
           if Plane::are_points_coplanar(first.end_point, first.start_point, new_last.end_point)?
             || Plane::are_points_coplanar(
@@ -1007,6 +1079,8 @@ impl GeoPolygonFactory {
         for id in edge_buffer.iter() {
           if !included_edges.contains(&id) && id != new_id {
             let edge = edge_buffer.edges[id];
+            // Test both endpoints against the existing planes, the extension and
+            // its closing plane. Skip the vertices shared with the candidate tile.
             if !ptr::eq(edge.start_point, new_last.end_point)
               && Self::is_within_extension(
                 edge.start_point,
@@ -1054,10 +1128,13 @@ impl GeoPolygonFactory {
       if Plane::are_points_coplanar(new_first.start_point, new_first.end_point, first.end_point)? {
         break;
       }
+      // Apply the same precision check at the leading end of the section.
       if first.plane.is_functionally_identical(&new_first.plane) {
         return Err(TileError::TileException(PARALLEL_EDGES.into()));
       }
       if Self::is_within(new_first.start_point, edge_buffer, &included_edges)? {
+        // When extending backward, the closing plane runs from the old last
+        // vertex to the proposed first vertex.
         let return_boundary = if !ptr::eq(last.end_point, new_first.start_point) {
           if Plane::are_points_coplanar(last.start_point, last.end_point, new_first.start_point)?
             || Plane::are_points_coplanar(
@@ -1116,6 +1193,7 @@ impl GeoPolygonFactory {
       break;
     }
 
+    // One edge and its reverse enclose no area.
     if included_edges.len() < 2 {
       return Ok(Some(false));
     }
@@ -1126,12 +1204,15 @@ impl GeoPolygonFactory {
     let return_is_internal;
     if ptr::eq(first.start_point, last.end_point) {
       // The polygon is closed, so the whole ring is convex.
+      // A closed cycle of two edges is also degenerate.
       if included_edges.len() < 3 {
         return Ok(Some(false));
       }
       if first.plane.is_functionally_identical(&last.plane) {
         return Err(TileError::TileException(PARALLEL_EDGES.into()));
       }
+      // Follow the live links to recover vertex order. The last edge returns
+      // to the first vertex and supplies the separate closing flag.
       let mut id = first_edge;
       points.push(first.start_point.clone());
       while id != last_edge {
@@ -1152,6 +1233,8 @@ impl GeoPolygonFactory {
         plane: return_sided_plane,
         is_internal: true,
       };
+      // A closing plane too close to either adjacent plane makes this
+      // decomposition unstable. Let the caller try the complex polygon path.
       if return_edge.plane.is_functionally_identical(&last.plane)
         || return_edge.plane.is_functionally_identical(&first.plane)
       {
@@ -1171,6 +1254,8 @@ impl GeoPolygonFactory {
         }
         id = edge_buffer.get_next(id);
       }
+      // The remaining ring retains only the diagonal. Both pieces treat
+      // that shared edge as internal.
       edge_buffer.replace(&edges, return_edge);
     }
 
@@ -1263,13 +1348,16 @@ struct Edge<'a> {
   start_point: &'a GeoPoint,
   end_point: &'a GeoPoint,
   plane: SidedPlane,
+  /// A shared edge between tiles is excluded from exterior intersection tests.
   is_internal: bool,
 }
 
 /// Traverses the live circular links once, starting at the current anchor.
 struct EdgeBufferIterator<'a> {
   next_edges: &'a [usize],
+  /// Anchor used to detect a complete traversal of the ring.
   first_edge: Option<usize>,
+  /// Next edge to yield, or `None` once the traversal returns to the anchor.
   current_edge: Option<usize>,
 }
 impl Iterator for EdgeBufferIterator<'_> {
@@ -1287,10 +1375,15 @@ impl Iterator for EdgeBufferIterator<'_> {
 /// A circular doubly linked ring of edges. Stable slot indices carry edge
 /// identity independently of the coordinates of the two endpoints.
 struct EdgeBuffer<'a> {
+  /// Any live edge can anchor a traversal. An empty ring has no anchor.
   one_edge: Option<usize>,
+  /// Slots are appended as tiles introduce diagonals. Removed edges stay allocated.
   edges: Vec<Edge<'a>>,
+  /// Predecessor of each live edge, indexed by its slot in `edges`.
   previous_edges: Vec<usize>,
+  /// Successor of each live edge, indexed by its slot in `edges`.
   next_edges: Vec<usize>,
+  /// Number of edges still linked into the ring.
   size: usize,
 }
 
@@ -1324,6 +1417,7 @@ impl<'a> EdgeBuffer<'a> {
     loop {
       let current_edge = edges[current];
       if ptr::eq(current_edge.end_point, start_edge.start_point) {
+        // Link the last edge back to the initial edge in both directions.
         previous_edges[0] = current;
         next_edges[current] = 0;
         break;
@@ -1334,6 +1428,8 @@ impl<'a> EdgeBuffer<'a> {
         end_index -= point_list.len();
       }
       let new_point = point_list[end_index].as_ref();
+      // Propagate the siding across the shared vertex. The old start must
+      // lie inside the new plane exactly when the new end lies inside the old one.
       let is_new_point_within = current_edge.plane.is_within_vector(new_point)?;
       let point_to_present = current_edge.start_point;
       let new_plane = SidedPlane::with_side(
@@ -1390,9 +1486,11 @@ impl<'a> EdgeBuffer<'a> {
     Ok(())
   }
 
+  /// Returns the live predecessor, wrapping around the ring.
   fn get_previous(&self, current: usize) -> usize {
     self.previous_edges[current]
   }
+  /// Returns the live successor, wrapping around the ring.
   fn get_next(&self, current: usize) -> usize {
     self.next_edges[current]
   }
@@ -1424,9 +1522,11 @@ impl<'a> EdgeBuffer<'a> {
     self.one_edge = None;
     self.size = 0;
   }
+  /// Returns the number of edges that remain available for tiling.
   fn size(&self) -> usize {
     self.size
   }
+  /// Visits every remaining edge once in ring order.
   fn iter(&self) -> EdgeBufferIterator<'_> {
     let current_edge = self.pick_one();
     EdgeBufferIterator {
@@ -1435,17 +1535,19 @@ impl<'a> EdgeBuffer<'a> {
       current_edge,
     }
   }
+  /// Picks a live edge from which to start a new pass.
   fn pick_one(&self) -> Option<usize> {
     self.one_edge
   }
 }
 
-// Store the previous links in insertion order to avoid a recursive drop on large rings.
+/// Endpoints retained after merging coplanar runs. A flat list avoids a recursive
+/// walk or drop for rings with many vertices.
 struct SafePath<'a> {
   points: Vec<&'a GeoPoint>,
 }
 impl SafePath<'_> {
-  /// Walks the predecessor chain, then restores forward vertex order.
+  /// Copies the endpoints in reverse and then restores forward ring order.
   fn fill_in_list(&self, point_list: &mut Vec<GeoPoint>) {
     point_list.extend(self.points.iter().rev().map(|point| (*point).clone()));
     point_list.reverse();
@@ -1456,7 +1558,9 @@ const PARALLEL_EDGES: &str =
   "Two adjacent edge planes are effectively parallel despite filtering; give up on tiling";
 #[derive(Debug)]
 pub(crate) enum TileError {
+  /// A precision or tiling failure for which the caller can try an edge index.
   TileException(String),
+  /// An error that must propagate without attempting another representation.
   Failure(LuceneError),
 }
 type TileResult<T> = std::result::Result<T, TileError>;

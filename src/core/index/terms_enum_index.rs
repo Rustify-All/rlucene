@@ -21,12 +21,8 @@ use crate::core::util::access::ByteSource;
 use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
-/// Wrapper around a [`TermsEnum`] and an integer that identifies it.
-///
-/// All operations that move the current position of the [`TermsEnum`]
-/// must be performed via this wrapper, not directly on the wrapped [`TermsEnum`].
-///
-/// This follows the behavior of Lucene's `TermsEnumIndex`.
+/// Pairs a [`TermsEnum`] with its source index. Move the cursor through this wrapper so the
+/// cached term bytes and their eight-byte prefix stay synchronized with the cursor.
 pub struct TermsEnumIndex<TE> {
   pub(crate) sub_index: usize,
   pub(crate) terms_enum: Option<TE>,
@@ -166,7 +162,7 @@ where
     )
   }
 }
-/// Wrapper around a term that allows for quick equals comparisons.
+/// Stores the term and its prefix so unequal prefixes can rule out a match immediately.
 pub(crate) struct TermState {
   term: BytesRefBuilder<Vec<u8>>,
   pub(crate) term_prefix8: u64,
@@ -198,17 +194,10 @@ impl TermState {
     Ok(())
   }
 }
-/// Copy the first 8 bytes of the given term as a comparable unsigned long.
-///
-/// In case the term has less than 8 bytes, missing bytes will be replaced with zeroes.
-///
-/// Note that two terms that produce the same long could still be different
-/// due to the fact that missing bytes are replaced with zeroes, e.g.
-/// `[1, 0]` and `[1]` get mapped to the same long.
-///
-/// This is used by `TermsEnumIndex` to perform fast prefix comparisons.
-///
-/// Ported from Lucene's `TermsEnumIndex.prefix8ToComparableUnsignedLong`.
+/// Packs the first eight active bytes as a big-endian `u64`, padding short terms on the
+/// right with zeros. Unequal prefixes determine term order. Equal prefixes require a full
+/// comparison because later bytes may differ and padding makes `[1]` and `[1, 0]` share
+/// the same prefix.
 pub fn prefix8_to_comparable_unsigned_long<BS: ByteSource>(term: &BytesRef<BS>) -> u64 {
   let bytes = term.bytes.as_slice();
   let offset = term.offset;

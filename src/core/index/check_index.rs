@@ -115,14 +115,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Basic tool and API to check the health of an index and write a new segments file that removes
-/// references to problematic segments.
+/// Checks the health of an index. Reading checksums and verifying segment contents can
+/// take a long time on a large index. The configured level controls the additional logical
+/// and slow checks. This API is experimental.
 ///
-/// As this tool checks every byte in the index, it can take quite a long time to run on a large
-/// index.
-///
-/// This API is experimental. Make a complete backup of the index before using it to exorcise
-/// corrupted documents.
+/// **Warning:** Make a complete backup before using [`Self::exorcise_index`]. It writes a
+/// new commit that drops entire failed segments, including any readable documents in them.
 pub struct CheckIndex<D: Directory, L = <D as Directory>::Lock, W = std::io::Sink> {
   dir: Arc<D>,
   write_lock: L,
@@ -137,48 +135,48 @@ pub struct CheckIndex<D: Directory, L = <D as Directory>::Lock, W = std::io::Sin
 /// Details the health and status of the index returned by
 /// [`CheckIndex::check_index`].
 pub struct Status<D> {
-  /// True if no problems were found with the index.
+  /// True if the requested checks passed and the latest commit has a valid segment counter.
   pub clean: bool,
 
-  /// True if the segments_N file could not be located and loaded.
+  /// Set when a commit file, even an older one, could not be read and the check returned
+  /// a status. If no commit file is found at all, the check returns an error.
   pub missing_segments: bool,
 
-  /// Name of latest segments_N file in the index.
+  /// Name of the latest `segments_N` file, populated after the commit files have been read.
   pub segments_file_name: Option<String>,
 
-  /// Number of segments in the index.
+  /// Number of segments in the latest commit, including any omitted from a partial check.
   pub num_segments: i32,
 
-  /// Empty unless a specific list of segments was passed to check.
+  /// Names requested for a partial check. Empty for a full check.
   pub segments_checked: Vec<String>,
 
-  /// True if the index was created with a newer version of Lucene than the
-  /// CheckIndex tool.
+  /// Reserved for reporting an unsupported index version. The current checker leaves it false.
   pub tool_out_of_date: bool,
 
-  /// Status of each segment in the index.
+  /// Status of each segment actually checked in the latest commit.
   pub segment_infos: Vec<SegmentInfoStatus>,
 
   /// Directory the index is in.
   pub dir: Option<Arc<D>>,
 
-  /// SegmentInfos containing only segments that had no problems. This is used
-  /// by `exorcise_index` to repair the index.
+  /// Candidate commit containing the checked segments that passed. Only a full check
+  /// can supply a result for `exorcise_index`.
   pub(crate) new_segments: Option<SegmentInfos<D>>,
 
-  /// How many documents will be lost to bad segments.
+  /// Estimated number of documents that would be lost by dropping the failed segments.
   pub tot_lose_doc_count: i32,
 
   /// How many bad segments were found.
   pub num_bad_segments: i32,
 
-  /// True if only specific segments were checked.
+  /// True when the caller supplied a segment filter, even if it included every segment.
   pub partial: bool,
 
-  /// The greatest segment name.
+  /// Largest numeric segment name in the latest commit, parsed in base 36 after the underscore.
   pub max_segment_name: i64,
 
-  /// Whether the SegmentInfos counter is greater than every segment name.
+  /// Whether the commit counter exceeds the largest numeric segment name.
   pub valid_counter: bool,
 
   /// User data of the last commit in the index.
@@ -224,58 +222,59 @@ pub struct SegmentInfoStatus {
   /// Number of files referenced by this segment.
   pub num_files: i32,
 
-  /// Net size in MB of the files referenced by this segment.
+  /// Size of the referenced files in MiB.
   pub size_mb: f64,
 
-  /// True if this segment has pending deletions.
+  /// Whether the segment commit metadata reports deletions.
   pub has_deletions: bool,
 
-  /// Current deletions generation.
+  /// Deletion generation recorded when the segment reports deletions.
   pub deletions_gen: i64,
 
-  /// True if a CodecReader was successfully opened on this segment.
+  /// True once the segment reader has opened successfully, before its integrity check.
   pub open_reader_passed: bool,
 
-  /// Document count in this segment that would be lost.
+  /// Estimated loss if this segment failed. Starts from `max_doc` and uses the live count
+  /// once it is available. Successful segments contribute zero.
   pub to_lose_doc_count: i32,
 
   /// Debugging details recorded by IndexWriter when it created the segment.
   pub diagnostics: Option<HashMap<String, String>>,
 
-  /// Status for testing live docs.
+  /// Result of checking live document bits, when run.
   pub live_doc_status: Option<LiveDocStatus>,
 
-  /// Status for testing field infos.
+  /// Result of checking field metadata, when run.
   pub field_info_status: Option<FieldInfoStatus>,
 
-  /// Status for testing field norms, or None if they could not be tested.
+  /// Result of checking norms, or `None` if the check did not produce a status.
   pub field_norm_status: Option<FieldNormStatus>,
 
-  /// Status for testing indexed terms, or None if they could not be tested.
+  /// Result of checking the term dictionary, or `None` if the check did not produce a status.
   pub term_index_status: Option<TermIndexStatus>,
 
-  /// Status for testing stored fields, or None if they could not be tested.
+  /// Result of checking stored fields, or `None` if the check did not produce a status.
   pub stored_field_status: Option<StoredFieldStatus>,
 
-  /// Status for testing term vectors, or None if they could not be tested.
+  /// Result of checking term vectors, or `None` if the check did not produce a status.
   pub term_vector_status: Option<TermVectorStatus>,
 
-  /// Status for testing DocValues, or None if they could not be tested.
+  /// Result of checking doc values, or `None` if the check did not produce a status.
   pub doc_values_status: Option<DocValuesStatus>,
 
-  /// Status for testing PointValues, or None if they could not be tested.
+  /// Result of checking points, or `None` if the check did not produce a status.
   pub points_status: Option<PointsStatus>,
 
-  /// Status of index sort.
+  /// Sort check result when the segment declares a sort and the check runs.
   pub index_sort_status: Option<IndexSortStatus>,
 
-  /// Status of vectors.
+  /// Result of checking byte and floating-point vector values, when run.
   pub vector_values_status: Option<VectorValuesStatus>,
 
-  /// Status of soft deletes.
+  /// Soft-delete check result when the field is configured and the check runs.
   pub soft_deletes_status: Option<SoftDeletesStatus>,
 
-  /// Error returned by the segment test, or `None` on success.
+  /// Error or panic captured by the segment check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
@@ -315,7 +314,7 @@ pub struct LiveDocStatus {
   /// Number of deleted documents.
   pub num_deleted: i32,
 
-  /// Error returned by the live docs test, or `None` on success.
+  /// Error or panic captured by the live docs check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
@@ -325,17 +324,17 @@ pub struct FieldInfoStatus {
   /// Number of fields successfully tested.
   pub tot_fields: i64,
 
-  /// Error returned by the field infos test, or `None` on success.
+  /// Error or panic captured by the field metadata check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
 /// Status from testing field norms.
 #[derive(Default)]
 pub struct FieldNormStatus {
-  /// Number of fields successfully tested.
+  /// Number of fields whose norms passed the numeric value checks.
   pub tot_fields: i64,
 
-  /// Error returned by the field norms test, or `None` on success.
+  /// Error or panic captured by the norms check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
@@ -348,43 +347,44 @@ pub struct TermIndexStatus {
   /// Number of terms with zero live documents.
   pub del_term_count: i64,
 
-  /// Total frequency across all terms.
+  /// Number of postings for live documents, counting each term-document pair once.
   pub tot_freq: i64,
 
-  /// Total number of positions.
+  /// Sum of frequencies over live postings. A field without frequencies contributes
+  /// one per posting, even if it stores no positions.
   pub tot_pos: i64,
 
-  /// Error returned by the term index test, or `None` on success.
+  /// Error or panic captured by the term dictionary check, or `None` on success.
   pub error: Option<CaughtResult>,
 
-  /// Details of block allocations in the block tree terms dictionary. This is
-  /// only set when the postings format for the segment uses block tree.
+  /// Statistics reported by `Terms::get_stats` for each field with a terms dictionary.
+  /// The format determines the details, which can include block tree allocation statistics.
   pub block_tree_stats: Option<HashMap<String, String>>,
 }
 
 /// Status from testing stored fields.
 #[derive(Default)]
 pub struct StoredFieldStatus {
-  /// Number of documents tested.
+  /// Number of live documents visited. Deleted documents are also read but excluded here.
   pub doc_count: i32,
 
-  /// Total number of stored fields tested.
+  /// Total number of stored fields in live documents.
   pub tot_fields: i64,
 
-  /// Error returned by the stored fields test, or `None` on success.
+  /// Error or panic captured by the stored fields check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
 /// Status from testing term vectors.
 #[derive(Default)]
 pub struct TermVectorStatus {
-  /// Number of documents tested.
+  /// Number of live documents for which the reader returned term vectors.
   pub doc_count: i32,
 
-  /// Total number of term vectors tested.
+  /// Number of fields with term vectors, summed over those live documents.
   pub tot_vectors: i64,
 
-  /// Error returned by the term vector test, or `None` on success.
+  /// Error or panic captured by the term vectors check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
@@ -409,10 +409,10 @@ pub struct DocValuesStatus {
   /// Total number of sorted-set fields.
   pub total_sorted_set_fields: i64,
 
-  /// Total number of skipping indexes tested.
+  /// Number of fields encountered with a doc values skip index.
   pub total_skipping_index: i64,
 
-  /// Error returned by the DocValues test, or `None` on success.
+  /// Error or panic captured by the doc values check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
@@ -425,7 +425,7 @@ pub struct PointsStatus {
   /// Total number of fields with points.
   pub total_value_fields: i32,
 
-  /// Error returned by the PointValues test, or `None` on success.
+  /// Error or panic captured by the points check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
@@ -438,21 +438,21 @@ pub struct VectorValuesStatus {
   /// Total number of fields with vectors.
   pub total_knn_vector_fields: i32,
 
-  /// Error returned by the vector values test, or `None` on success.
+  /// Error or panic captured by the vector values check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
 /// Status from testing index sort.
 #[derive(Default)]
 pub struct IndexSortStatus {
-  /// Error returned by the index sort test, or `None` on success.
+  /// Error or panic captured by the sort check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
 /// Status from testing soft deletes.
 #[derive(Default)]
 pub struct SoftDeletesStatus {
-  /// Error returned by the soft deletes test, or `None` on success.
+  /// Error recorded by the soft-delete count check, or `None` on success.
   pub error: Option<CaughtResult>,
 }
 
@@ -461,7 +461,7 @@ where
   D: Directory,
   W: Write,
 {
-  /// Creates a new CheckIndex on the directory.
+  /// Acquires the directory write lock and constructs a checker that holds it until closed.
   pub fn new(dir: Arc<D>) -> Result<Self> {
     let write_lock = dir.obtain_lock(WRITE_LOCK_NAME)?;
     Ok(Self::with_lock(dir, write_lock))
@@ -474,9 +474,8 @@ where
   L: Lock,
   W: Write,
 {
-  /// Expert: creates a CheckIndex with the specified lock. This should only
-  /// be used by special tests that would otherwise need to close the writer
-  /// before every check.
+  /// Takes the supplied write lock instead of acquiring one. This is intended for tests
+  /// that already control access to the directory. Closing the checker closes the lock.
   pub fn with_lock(dir: Arc<D>, write_lock: L) -> Self {
     let thread_count = std::thread::available_parallelism().map_or(1, |parallelism| {
       i32::try_from(parallelism.get()).unwrap_or(i32::MAX)
@@ -527,14 +526,14 @@ where
     Ok(())
   }
 
-  /// Returns the level configured by [`Self::set_level`].
+  /// Returns the current level. A newly constructed checker stores zero until configured.
   pub fn get_level(&self) -> i32 {
     self.level
   }
 
-  /// If true, returns the original error immediately when corruption is
-  /// detected rather than continuing to look for corruption in other
-  /// segments.
+  /// Propagates a failed check instead of recording it in a status and continuing.
+  /// In parallel mode other segment checks may already be running, and failures are
+  /// observed in report order.
   pub fn set_fail_fast(&mut self, v: bool) {
     self.fail_fast = v;
   }
@@ -544,7 +543,8 @@ where
     self.fail_fast
   }
 
-  /// Sets the thread count used to parallelize index integrity checking.
+  /// Sets the maximum number of concurrent segment checks. Use one to check on the
+  /// calling thread. Zero and negative values are rejected.
   pub fn set_thread_count(&mut self, thread_count: i32) -> Result<()> {
     if thread_count <= 0 {
       return Err(LuceneError::illegal_argument(format!(
@@ -588,23 +588,20 @@ where
     Ok(())
   }
 
-  /// Returns a status detailing the state of the index.
-  ///
-  /// As this method checks every byte in the index, it can take quite a long time to run on a large
-  /// index.
+  /// Checks all segments in the latest commit and returns the index status. Reading the
+  /// segment files can take considerable time on a large index.
   ///
   /// # Warning
   ///
-  /// Only call this method when the index is not open by any writer.
+  /// Only run this check while the index is protected against concurrent writes.
   pub fn check_index(&mut self) -> Result<Status<D>> {
     self.check_index_with_segments(None)
   }
 
-  /// Returns a status detailing the state of the index, checking only the
-  /// specified segments when `only_segments` is not None.
-  ///
-  /// As this method checks every byte in the specified segments, it can take quite a long time to
-  /// run on a large index.
+  /// Opens the commit files and checks the latest commit. With `Some(names)`, limits
+  /// detailed checks to segments whose names appear in the list and marks the status
+  /// as partial. With `None`, checks every segment in that commit. Reading all selected
+  /// files can take considerable time.
   #[allow(clippy::field_reassign_with_default, clippy::unnecessary_sort_by)]
   pub fn check_index_with_segments(
     &mut self,
@@ -631,14 +628,10 @@ where
       ))
     })?;
 
-    // https://github.com/apache/lucene/issues/7820: also attempt to open any older commit
-    // points (segments_N), which will catch certain corruption like missing _N.si files
-    // for segments not also referenced by the newest commit point (which was already
-    // loaded, successfully, above). Note that we do not do a deeper check of segments
-    // referenced ONLY by these older commit points, because such corruption would not
-    // prevent a new IndexWriter from opening on the newest commit point. But it is still
-    // corruption, e.g. a reader opened on those old commit points can hit corruption
-    // errors that we still will not detect here. Progress, not perfection.
+    // Also open older commits (https://github.com/apache/lucene/issues/7820). This catches
+    // missing segment metadata such as a .si file needed only by an older reader. Deeper
+    // checks use only the latest commit, so corruption in data files referenced exclusively
+    // by older commits can still go undetected even when the newest index opens normally.
 
     let mut all_segments_files = Vec::new();
     for file_name in &files {
@@ -649,9 +642,7 @@ where
         ));
       }
     }
-    // Sort descending by generation so that we always attempt to read the last commit first. This
-    // way if an index has a broken last commit AND a broken old commit, we report the last commit
-    // error first:
+    // Read the newest generation first so its failure takes precedence over a broken older commit.
     all_segments_files.sort_by(|a, b| b.0.cmp(&a.0));
 
     let mut last_commit = None;
@@ -675,7 +666,7 @@ where
       match read_result {
         Ok(infos) => {
           if is_last_commit {
-            // Retain the latest commit for the detailed checks of every referenced segment.
+            // Keep only the latest commit for detailed checks of the selected segments.
             last_commit = Some(infos);
           }
         },
@@ -698,9 +689,8 @@ where
       }
     }
 
-    // We know there is a lastSegmentsFileName, so we must have attempted to load it in the loop
-    // above. If it failed to load, fail-fast rethrew the failure or non-fail-fast returned the
-    // failure status, so a valid last_commit should always be present here.
+    // The latest commit was among the files just examined. A read failure would already
+    // have returned a status or propagated the failure in fail-fast mode.
     debug_assert!(last_commit.is_some());
     let last_commit = match last_commit {
       Some(last_commit) => last_commit,
@@ -730,7 +720,7 @@ where
       )?;
     }
 
-    // find the oldest and newest segment versions
+    // Find the oldest and newest segment versions for the report.
     let mut oldest = None;
     let mut newest = None;
     let mut old_segments = None;
@@ -806,7 +796,7 @@ where
     result.new_segments = Some(new_segments);
     result.max_segment_name = -1;
 
-    // if thread_count == 1, then use the main thread to do index checking sequentially
+    // With one thread, check the selected segments in commit order on the calling thread.
     if self.thread_count == 1 {
       for (index, info) in last_commit.iter().iter().enumerate() {
         Self::update_max_segment_name(&mut result, info)?;
@@ -838,11 +828,11 @@ where
         Self::process_segment_info_status_result(&mut result, info, segment_info_status)?;
       }
     } else {
-      // checks segments concurrently
+      // Run segment checks on scoped workers and buffer each segment's output separately.
       let mut segment_commit_infos = last_commit.iter().iter().collect::<Vec<_>>();
 
-      // sort segment_commit_infos by segment size, as smaller segment tends to finish faster, and
-      // hence its output can be printed out faster
+      // Arrange results by increasing segment size so smaller segments can be reported
+      // without waiting for the output of larger ones.
       let mut sort_error = None;
       segment_commit_infos.sort_by(|info1, info2| {
         if sort_error.is_some() {
@@ -887,7 +877,7 @@ where
       }
 
       let mut jobs = Vec::with_capacity(segment_commit_infos.len());
-      // start larger segments earlier
+      // Hand out jobs in reverse order so the largest segments get a head start.
       for index in (0..segment_commit_infos.len()).rev() {
         let info = segment_commit_infos[index];
         Self::update_max_segment_name(&mut result, info)?;
@@ -978,7 +968,7 @@ where
             }
           };
 
-          // print segment results in order
+          // Report the next selected segment in size order, regardless of which worker finished first.
           Self::msg_bytes(self.info_stream.as_mut(), &output)?;
           let segment_info_status = match segment_result {
             Ok(Ok(segment_info_status)) => segment_info_status,
@@ -1255,28 +1245,28 @@ where
         )));
       }
       if level >= Level::MIN_LEVEL_FOR_INTEGRITY_CHECKS {
-        // Test Livedocs
+        // Verify live bits and the number of deleted documents.
         segment_status.live_doc_status = Some(CheckIndex::test_live_docs(
           opened_reader,
           info_stream.as_deref_mut(),
           fail_fast,
         )?);
 
-        // Test Fieldinfos
+        // Check each field's metadata for consistency.
         segment_status.field_info_status = Some(CheckIndex::test_field_infos(
           opened_reader,
           info_stream.as_deref_mut(),
           fail_fast,
         )?);
 
-        // Test Field Norms
+        // Check numeric norms for fields that declare them.
         segment_status.field_norm_status = Some(CheckIndex::test_field_norms(
           opened_reader,
           info_stream.as_deref_mut(),
           fail_fast,
         )?);
 
-        // Test the Term Index
+        // Verify terms, postings and the statistics derived from them.
         segment_status.term_index_status = Some(CheckIndex::test_postings(
           opened_reader,
           info_stream.as_deref_mut(),
@@ -1285,14 +1275,14 @@ where
           fail_fast,
         )?);
 
-        // Test Stored Fields
+        // Read stored fields even for deleted documents.
         segment_status.stored_field_status = Some(CheckIndex::test_stored_fields(
           opened_reader,
           info_stream.as_deref_mut(),
           fail_fast,
         )?);
 
-        // Test Term Vectors
+        // Check term vectors and, at the slow level, compare them with postings.
         segment_status.term_vector_status = Some(CheckIndex::test_term_vectors(
           opened_reader,
           info_stream.as_deref_mut(),
@@ -1301,28 +1291,28 @@ where
           fail_fast,
         )?);
 
-        // Test Docvalues
+        // Check doc values by type, including any declared skip indexes.
         segment_status.doc_values_status = Some(CheckIndex::test_doc_values(
           opened_reader,
           info_stream.as_deref_mut(),
           fail_fast,
         )?);
 
-        // Test PointValues
+        // Traverse point values and validate cell bounds and counts.
         segment_status.points_status = Some(CheckIndex::test_points(
           opened_reader,
           info_stream.as_deref_mut(),
           fail_fast,
         )?);
 
-        // Test FloatVectorValues and ByteVectorValues
+        // Check float and byte vector dimensions and sample searches where supported.
         segment_status.vector_values_status = Some(CheckIndex::test_vectors(
           opened_reader,
           info_stream.as_deref_mut(),
           fail_fast,
         )?);
 
-        // Test Index Sort
+        // Check adjacent sort keys if the segment declares an index sort.
         if let Some(index_sort) = info.info.get_index_sort() {
           segment_status.index_sort_status = Some(CheckIndex::test_sort(
             opened_reader,
@@ -1332,7 +1322,7 @@ where
           )?);
         }
 
-        // Test Soft Deletes
+        // Compare the soft-delete count with segment metadata when a field is configured.
         let field_infos = opened_reader.get_field_infos()?;
         if let Some(soft_deletes_field) = field_infos.get_soft_deletes_field() {
           segment_status.soft_deletes_status = Some(CheckIndex::check_soft_deletes(
@@ -1344,11 +1334,9 @@ where
           )?);
         }
 
-        // Return the first error encountered.
-        //  This will cause stats for failed segments to be incremented properly
-        // We won't be able to (easily) stop check running in another thread, so we may as well
-        // wait for all of them to complete before we proceed, and that we don't return the
-        // check error below while the segment part check may still print out messages
+        // The checks within this segment run in sequence. When failures were captured in
+        // individual statuses, promote the first one in check order to a segment failure.
+        // The caller can then count this segment once and omit it from a repair commit.
         if let Some(error) = segment_status
           .live_doc_status
           .as_ref()
@@ -1515,7 +1503,8 @@ where
 }
 
 impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
-  /// Tests index sort order.
+  /// Checks adjacent documents against the declared sort. For document blocks with a
+  /// parent field, compares the parents in document ID order.
   pub fn test_sort<R, O>(
     reader: &R,
     sort: Option<&Sort>,
@@ -1526,8 +1515,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     R: CodecReader,
     O: Write,
   {
-    // This segment claims its documents are sorted according to the incoming sort ... let's make
-    // sure:
+    // Use the segment comparators and respect each field's sort direction.
     let start = Instant::now();
     let mut status = IndexSortStatus::default();
 
@@ -1631,7 +1619,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     Ok(status)
   }
 
-  /// Test live docs.
+  /// Checks live bits against the reported deletion count.
   pub fn test_live_docs<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -1713,7 +1701,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     Ok(status)
   }
 
-  /// Test field infos.
+  /// Checks each field's metadata for consistency.
   pub fn test_field_infos<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -1727,7 +1715,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     let mut status = FieldInfoStatus::default();
 
     let check_result = panic::catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-      // Test Field Infos
+      // Check all field definitions before recording the field count.
       if let Some(info_stream) = info_stream.as_deref_mut() {
         write!(info_stream, "    test: field infos.........")?;
       }
@@ -1767,7 +1755,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     Ok(status)
   }
 
-  /// Test field norms.
+  /// Checks norms for each field that declares them.
   pub fn test_field_norms<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -1783,7 +1771,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     let mut merge_norms_reader = None;
 
     let check_result = panic::catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-      // Test Field Norms
+      // Use independent iterators to verify numeric norm values.
       if let Some(info_stream) = info_stream.as_deref_mut() {
         write!(info_stream, "    test: field norms.........")?;
       }
@@ -1844,8 +1832,9 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     Ok(status)
   }
 
-  /// Checks that the Fields API is consistent with itself. The searcher is optional, to verify
-  /// with queries, and can be None.
+  /// Checks field ordering and metadata, term enumeration, postings and aggregate counts.
+  /// The same checks run on a single document's term vectors with vector-specific rules.
+  /// For postings, also check norms against live documents when the field stores norms.
   #[allow(
     clippy::too_many_arguments,
     clippy::unnecessary_unwrap,
@@ -1882,7 +1871,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
       let field = fields_iterator
         .next()?
         .ok_or_else(|| LuceneError::illegal_state("Fields.iterator().has_next returned true"))?;
-      // MultiFieldsEnum relies upon this order...
+      // Merged field iteration relies on strictly increasing field names.
       if last_field.is_some_and(|last_field| field <= last_field) {
         return Err(LuceneError::corrupt_index(format!(
           "fields out of order: lastField={} field={field}",
@@ -1891,7 +1880,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
       }
       last_field = Some(field);
 
-      // check that the field is in fieldinfos, and is indexed.
+      // Every enumerated field must be present in the field metadata and marked as indexed.
       let field_info = field_infos.field_info_by_name(field)?.ok_or_else(|| {
         LuceneError::corrupt_index(format!(
           "fieldsEnum inconsistent with fieldInfos, no fieldInfos for: {field}"
@@ -1923,7 +1912,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
       let has_offsets = terms.has_offsets();
 
       let (min_term, max_term) = if is_vectors {
-        // Term vectors impls can be very slow for getMax
+        // Skip both bounds because finding the last term can be costly for term vectors.
         (None, None)
       } else {
         let min_term = terms.get_min()?.map(Cow::into_owned);
@@ -1947,7 +1936,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         (min_term, max_term)
       };
 
-      // term vectors cannot omit TF:
+      // Term vectors always report frequencies, even if the postings omit them.
       let expected_has_freqs =
         is_vectors || *field_info.get_index_options() >= IndexOptions::DocsAndFreqs;
       if has_freqs != expected_has_freqs {
@@ -2243,7 +2232,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           )));
         }
 
-        // Test skipping
+        // Probe up to seven advance targets across the document range, then check the
+        // posting reached and the next document in sequence.
         if has_positions {
           for idx in 0..7 {
             let skip_doc_id = (((idx + 1) * i64::from(max_doc)) / 8).try_convert()?;
@@ -2285,10 +2275,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
               if has_offsets {
                 let start_offset = postings_ref.start_offset()?;
                 let end_offset = postings_ref.end_offset()?;
-                // NOTE: we cannot enforce any bounds whatsoever on vectors... they were a
-                // free-for-all before?
-                // but for offsets in the postings lists these checks are fine: they were always
-                // enforced by IndexWriter
+                // Enforce nonnegative, ordered start offsets and an end at or after the
+                // start for postings. Older term vectors did not enforce these bounds.
                 if !is_vectors {
                   if start_offset < 0 {
                     return Err(LuceneError::corrupt_index(format!(
@@ -2326,7 +2314,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
             }
 
             if is_vectors {
-              // Only 1 doc in the postings for term vectors, so we only test 1 advance:
+              // A term vector describes one document, so one advance is enough.
               break;
             }
           }
@@ -2356,20 +2344,20 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
               )));
             }
             if is_vectors {
-              // Only 1 doc in the postings for term vectors, so we only test 1 advance:
+              // A term vector describes one document, so one advance is enough.
               break;
             }
           }
         }
 
-        // Checking score blocks is heavy, we only do it on long postings lists, on every 1024th
-        // term or if slow checks are enabled.
+        // Check impacts for every term at the slow level. Otherwise sample every 1,024th
+        // term and include every list with more than 1,024 postings.
         if level >= Level::MIN_LEVEL_FOR_SLOW_CHECKS
           || doc_freq > 1024
           || (status.term_count + status.del_term_count) % 1024 == 0
         {
-          // First check max scores and block uptos
-          // But only if slow checks are enabled since we visit all docs
+          // The slow check walks every posting, comparing document IDs and frequencies and
+          // checking the frequency bound for each block.
           if level >= Level::MIN_LEVEL_FOR_SLOW_CHECKS {
             let mut max = -1;
             let mut max_freq = 0;
@@ -2418,7 +2406,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
             }
           }
 
-          // Now check advancing
+          // Mix single steps and advances, deriving targets from the field's UTF-16 hash
+          // and the current document ID so the same field takes a reproducible path.
           let mut impacts_enum = terms_enum.impacts(FREQS as i32)?;
           postings = Some(terms_enum.postings_with_flags(postings.take(), FREQS as i32)?);
 
@@ -2579,9 +2568,9 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
             ))
           })?;
           let mut norms = norms_producer.get_norms(field_info)?;
-          // count of valid norm values found for the field
+          // Count live documents with a nonzero norm.
           let mut actual_count = 0;
-          // Cross-check terms with norms
+          // For live documents, a nonzero norm and the presence of terms must agree.
           loop {
             let doc = norms.next_doc()?;
             if doc == NO_MORE_DOCS {
@@ -2636,7 +2625,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           }
         }
 
-        // Test seek to last term:
+        // Seek back to the last term seen during enumeration.
         if let Some(last_term) = last_term.as_ref() {
           if terms_enum.seek_ceil(last_term.get_bytes_ref())? != SeekStatus::Found {
             return Err(LuceneError::corrupt_index(format!(
@@ -2667,7 +2656,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           }
         }
 
-        // check unique term count
+        // Compare the enumerated count with the dictionary size when available.
         let mut term_count = -1;
         if field_term_count > 0 {
           term_count = field_terms.size()?;
@@ -2678,14 +2667,14 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           }
         }
 
-        // Test seeking by ord
+        // Sample up to 10,000 terms if the iterator supports ordinal seeks.
         if has_ord && status.term_count - term_count_start > 0 {
           let seek_count = std::cmp::min(10000, term_count);
           if seek_count > 0 {
             let seek_count_usize: usize = seek_count.try_convert()?;
             let mut seek_terms = vec![BytesRef::<Vec<u8>>::new(); seek_count_usize];
 
-            // Seek by ord
+            // Seek in descending ordinal order and save the term bytes.
             for i in (0..seek_count_usize).rev() {
               let ord = (i as i64) * (term_count / seek_count);
               terms_enum.seek_exact_with_ord(ord)?;
@@ -2698,7 +2687,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
               seek_terms[i] = terms_enum.term()?.into_owned();
             }
 
-            // Seek by term
+            // Seek to the saved bytes and verify the term returned at each position.
             for i in (0..seek_count_usize).rev() {
               if terms_enum.seek_ceil(&seek_terms[i])? != SeekStatus::Found {
                 return Err(LuceneError::corrupt_index(format!(
@@ -2720,8 +2709,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           }
         }
 
-        // Exercise `Terms::intersect`.
-        // An automaton that should match a good number of terms
+        // Exercise `Terms::intersect` with binary terms containing a byte from a through e.
+        // Compare an unbounded start with a start after the empty term.
         let any_binary_1 = Automata::make_any_binary()?;
         let char_range = Automata::make_char_range('a' as i32, 'e' as i32)?;
         let any_binary_2 = Automata::make_any_binary()?;
@@ -2736,15 +2725,12 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         let start_term = BytesRef::from_bytes(vec![b'l']);
         Self::check_terms_intersect(&terms, automaton.clone(), Some(&start_term))?;
 
-        // a term that likely compares greater than every other term in the dictionary
+        // Start after four 0xff bytes, which usually sort beyond the last dictionary entry.
         let start_term = BytesRef::from_bytes(vec![0xff, 0xff, 0xff, 0xff]);
         Self::check_terms_intersect(&terms, automaton, Some(&start_term))?;
       } else {
-        // Unusual: the FieldsEnum returned a field but
-        // `Terms` for that field is absent; this should
-        // only happen if it's a ghost field (field with
-        // no terms, e.g. there used to be terms but all
-        // docs got deleted and then merged away):
+        // Tolerate a missing terms dictionary here for a field left without terms,
+        // for example after all its documents were deleted and merged away.
       }
     }
 
@@ -2851,7 +2837,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     Ok(())
   }
 
-  /// For use in tests only.
+  /// Checks impact levels and their bounds for the target document. Also used by tests.
   pub(crate) fn check_impacts(
     #[cfg(not(test))] impacts: &impl Impacts,
     #[cfg(test)] impacts: &dyn Impacts,
@@ -2900,8 +2886,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           "First impact had a norm == 0: {first}"
         )));
       }
-      // Impacts must increase in both frequency and unsigned norm. This comparison
-      // uses the first impact as the lower bound for each later entry.
+      // Each later entry must exceed the first impact in frequency and unsigned norm.
+      // The comparison here uses the first entry throughout the loop.
       let previous = first;
       for impact in per_level_impacts.iter().skip(1) {
         if impact.freq <= previous.freq || (impact.norm as u64) <= previous.norm as u64 {
@@ -2939,7 +2925,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     Ok(())
   }
 
-  /// Test the term index.
+  /// Checks the postings fields, terms, statistics and iterators exposed by the reader.
   #[allow(clippy::field_reassign_with_default)]
   pub fn test_postings<R, O>(
     reader: &R,
@@ -3022,7 +3008,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     }
   }
 
-  /// Test the points index.
+  /// Checks point count estimates for each cell relation, then verifies every point
+  /// and compares the observed point and document counts with the reported totals.
   pub fn test_points<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -3145,7 +3132,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
 }
 
 impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
-  /// Test vector values.
+  /// Checks vector fields by encoding. Validates every dimension and samples nearest-neighbor
+  /// queries where the reader supports vector search.
   pub fn test_vectors<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -3261,7 +3249,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     let mut count = 0;
     let every_n_doc = std::cmp::max(values.size() / 64, 1);
     while count < values.size() {
-      // Check the graph with float vectors sampled at regular document ID intervals.
+      // Sample by document ID for supported nearest-neighbor searches. Every ordinal still
+      // gets a dimension check, including those outside the sample.
       if values.ord_to_doc(count)? % every_n_doc == 0 {
         let mut collector = TopKnnCollector::new(10, i32::MAX as usize)?;
         if Self::vectors_reader_supports_search(codec_reader, &field_info.name)? {
@@ -3322,7 +3311,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     let every_n_doc = std::cmp::max(values.size() / 64, 1);
     let supports_search = Self::vectors_reader_supports_search(codec_reader, &field_info.name)?;
     while count < values.size() {
-      // Sample byte vectors by document ID when this reader supports graph search.
+      // Sample searches by document ID when supported. Check the byte length of every
+      // vector against the field dimension regardless of search support.
       if supports_search && values.ord_to_doc(count)? % every_n_doc == 0 {
         let mut collector = TopKnnCollector::new(10, i32::MAX as usize)?;
         let vector = values.vector_value(count)?;
@@ -3368,10 +3358,9 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
   }
 }
 
-/// Walks the entire N-dimensional points space, verifying that all points fall within the last
-/// cell's boundaries.
-///
-/// This is an internal API.
+/// Visits every point and checks its indexed dimensions against the most recent cell
+/// bounds. Also checks the cell bounds against the global range and verifies traversal
+/// order for one-dimensional data. This is an internal API.
 pub struct VerifyPointsVisitor<'a> {
   point_count_seen: i64,
   last_doc_id: i32,
@@ -3391,7 +3380,8 @@ pub struct VerifyPointsVisitor<'a> {
 }
 
 impl<'a> VerifyPointsVisitor<'a> {
-  /// Sole constructor
+  /// Validates the reported counts and packed bounds, then prepares to track distinct
+  /// document IDs and point order for this field.
   pub fn new<P, FName>(field_name: FName, max_doc: i32, values: &'a P) -> Result<Self>
   where
     P: PointValues,
@@ -3479,12 +3469,12 @@ impl<'a> VerifyPointsVisitor<'a> {
     })
   }
 
-  /// Returns total number of points in this BKD tree
+  /// Returns the number of point values visited so far.
   pub fn get_point_count_seen(&self) -> i64 {
     self.point_count_seen
   }
 
-  /// Returns total number of unique docIDs in this BKD tree
+  /// Returns the number of distinct document IDs visited so far.
   pub fn get_doc_count_seen(&self) -> i64 {
     self.docs_seen.cardinality() as i64
   }
@@ -3510,7 +3500,7 @@ impl IntersectVisitor for VerifyPointsVisitor<'_> {
       for dim in 0..self.num_index_dims {
         let offset = self.bytes_per_dim * dim;
 
-        // Compare to last cell:
+        // Compare each indexed dimension with the last cell bounds saved by `compare`.
         if self.comparator.compare(
           packed_value,
           offset,
@@ -3518,8 +3508,7 @@ impl IntersectVisitor for VerifyPointsVisitor<'_> {
           offset,
         ) < 0
         {
-          // This doc's point, in this dimension, is lower than the minimum value of the last cell
-          // checked:
+          // The value is below the cell minimum in this dimension.
           return Err(LuceneError::corrupt_index(format!(
             "packed points value {packed_value:?} for field=\"{}\", docID={doc_id} is out-of-bounds of the last cell min={:?} max={:?} dim={dim}",
             self.field_name,
@@ -3535,8 +3524,7 @@ impl IntersectVisitor for VerifyPointsVisitor<'_> {
           offset,
         ) > 0
         {
-          // This doc's point, in this dimension, is greater than the maximum value of the last cell
-          // checked:
+          // The value exceeds the cell maximum in this dimension.
           return Err(LuceneError::corrupt_index(format!(
             "packed points value {packed_value:?} for field=\"{}\", docID={doc_id} is out-of-bounds of the last cell min={:?} max={:?} dim={dim}",
             self.field_name,
@@ -3547,11 +3535,9 @@ impl IntersectVisitor for VerifyPointsVisitor<'_> {
       }
     }
 
-    // In the 1D data case, PointValues must make a single in-order sweep through all values, and
-    // tie-break by
-    // increasing doc ID:
-    // for data dimension > 1, leaves are sorted by the dimension with the lowest cardinality to
-    // improve block compression
+    // With one data dimension, values must be nondecreasing and equal values must have
+    // nondecreasing document IDs. Multidimensional leaves can be ordered by a dimension
+    // of low cardinality for compression, so there is no such global order to check.
     if self.num_data_dims == 1 {
       let cmp = self
         .comparator
@@ -3613,7 +3599,7 @@ impl IntersectVisitor for VerifyPointsVisitor<'_> {
         )));
       }
 
-      // Make sure this cell is not outside the global min/max:
+      // Verify that this cell stays within the global bounds in every indexed dimension.
       if self
         .comparator
         .compare(min_packed_value, offset, global_min_packed_value, offset)
@@ -3658,8 +3644,8 @@ impl IntersectVisitor for VerifyPointsVisitor<'_> {
       }
     }
 
-    // We always pretend the query shape is so complex that it crosses every cell, so
-    // that packed_value is passed for every document
+    // Report every cell as crossing the query so the traversal supplies each packed point
+    // instead of visiting only document IDs or skipping an entire cell.
     Ok(Relation::CellCrossesQuery)
   }
 }
@@ -3702,7 +3688,7 @@ impl IntersectVisitor for ConstantRelationIntersectVisitor {
 }
 
 impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
-  /// Test stored fields.
+  /// Reads stored fields from every document and counts fields only for live documents.
   pub fn test_stored_fields<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -3722,7 +3708,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         write!(info_stream, "    test: stored fields.......")?;
       }
 
-      // Scan stored fields for all documents
+      // Use a merge reader when available for the full scan.
       let live_docs = reader.get_live_docs()?;
       stored_fields_reader = reader.get_fields_reader()?;
       let fields_reader = stored_fields_reader
@@ -3734,8 +3720,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         .or(stored_fields_reader.as_mut())
         .ok_or_else(|| LuceneError::illegal_state("the stored fields reader is missing"))?;
       for j in 0..reader.max_doc()? {
-        // Intentionally pull even deleted documents to
-        // make sure they too are not corrupt:
+        // Visit deleted documents too, so corruption in their stored fields is still detected.
         let mut visitor = DocumentStoredFieldVisitor::new();
         if (j & 0x03) == 0 {
           stored_fields.prefetch(j)?;
@@ -3754,7 +3739,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         }
       }
 
-      // Validate doc_count
+      // The live documents counted during the scan must agree with the reader.
       if status.doc_count != reader.num_docs()? {
         return Err(LuceneError::corrupt_index(format!(
           "docCount={} but saw {} undeleted docs",
@@ -3795,7 +3780,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     Ok(status)
   }
 
-  /// Test docvalues.
+  /// Checks doc values iterators, values for each field type and any declared skip indexes.
   pub fn test_doc_values<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -4462,7 +4447,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
     }
   }
 
-  /// Test term vectors.
+  /// Checks term vectors for every document that has them. At the slow level, also
+  /// compares terms and shared posting features with the inverted index.
   pub fn test_term_vectors<R, O>(
     reader: &R,
     mut info_stream: Option<&mut O>,
@@ -4489,7 +4475,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
 
       let mut postings = None;
 
-      // Only used if the Level is high enough to include slow checks:
+      // Only the slow cross-check needs access to the inverted index.
       let mut postings_docs = None;
 
       let live_docs = reader.get_live_docs()?;
@@ -4513,14 +4499,12 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
           if (j & 0x03) == 0 {
             vectors_reader.prefetch(j)?;
           }
-          // Intentionally pull/visit (but don't count in
-          // stats) deleted documents to make sure they too
-          // are not corrupt:
+          // Read deleted documents to detect corruption, but exclude them from the totals.
           let Some(tfv) = vectors_reader.get(j)? else {
             continue;
           };
 
-          // First run with no deletions:
+          // Check the term vector as a one-document postings list without live bits or norms.
           #[cfg(not(test))]
           let no_live_docs: Option<&R::Bits> = None;
           #[cfg(test)]
@@ -4547,7 +4531,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
             level,
           )?;
 
-          // Only agg stats if the doc is live:
+          // Only live documents with term vectors contribute to the statistics.
           let do_stats = match live_docs.as_ref() {
             Some(live_docs) => live_docs.get(j.try_convert()?)?,
             None => true,
@@ -4565,7 +4549,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
               status.tot_vectors += 1;
             }
 
-            // Make sure FieldInfo thinks this field is vector'd:
+            // Confirm that the field metadata declares term vectors for this field.
             let field_info = field_infos.field_info_by_name(field)?.ok_or_else(|| {
               LuceneError::corrupt_index(format!(
                 "docID={j} has term vectors for field={field} but field is missing from FieldInfos"
@@ -4608,7 +4592,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
                   None => break,
                 };
 
-                // This is the term vectors:
+                // Read the vector postings for local document zero. Alternate direct and
+                // prepared exact seeks when locating the same term in the inverted index.
                 postings = Some(terms_enum.postings_with_flags(postings.take(), ALL as i32)?);
 
                 let term_exists = if (seek_exact_counter & 0x01) == 0 {
@@ -4627,7 +4612,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
                   )));
                 }
 
-                // This is the inverted index ("real" postings):
+                // Advance the inverted postings to the original segment document ID.
                 postings_docs =
                   Some(postings_terms_enum.postings_with_flags(postings_docs.take(), ALL as i32)?);
 
@@ -4666,7 +4651,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
                     )));
                   }
 
-                  // Term vectors has prox?
+                  // Read each occurrence when the vector stores positions or offsets.
                   if has_prox {
                     for _ in 0..tf {
                       let pos = postings
@@ -4687,8 +4672,8 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
                         }
                       }
 
-                      // Call the methods to at least make
-                      // sure they do not return an error:
+                      // Read both vector offsets even if they are unavailable. Compare them with
+                      // postings when both offsets are present and the index stores offsets.
                       let start_offset = postings
                         .as_ref()
                         .ok_or_else(|| {
@@ -4816,11 +4801,11 @@ where
   L: Lock,
   W: Write,
 {
-  /// Repairs the index using a previously returned [`Status`]. This does not remove unreferenced
-  /// files; opening an [`IndexWriter`](crate::core::index::index_writer::IndexWriter) afterwards
-  /// will delete them.
+  /// Commits the surviving segments from a full check. A partial result is rejected.
+  /// This writes a new `segments_N` file and leaves unreferenced files for later
+  /// cleanup by an [`IndexWriter`](crate::core::index::index_writer::IndexWriter).
   ///
-  /// **WARNING**: this writes a new segments file, removing all documents in broken segments.
+  /// **Warning:** Every document in a dropped segment is lost. Back up the entire index first.
   pub fn exorcise_index(&mut self, result: &mut Status<D>) -> Result<()> {
     self.ensure_open()?;
     if result.partial {
@@ -4847,17 +4832,17 @@ where
 }
 
 impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
-  /// Command-line interface to check and exorcise corrupt segments from an index.
+  /// Runs the index checker with an index path and optional flags. Use `-verbose` for
+  /// more detail and repeat `-segment X` to check selected segments. With no repair
+  /// flag, the checker reports problems and the estimated loss without writing a commit.
   ///
-  /// Run it with an index path and optional `-exorcise`, `-verbose`, and one or more
-  /// `-segment X` arguments. `-exorcise` writes a new `segments_N` file that removes
-  /// problematic segments and therefore loses all documents in those segments. `-segment X`
-  /// restricts checking to the named segments and cannot be combined with `-exorcise`.
+  /// **Warning:** `-exorcise` writes a new `segments_N` file that discards every document
+  /// in failed segments. It cannot be combined with `-segment`. Back up the complete index
+  /// first and keep writers closed during the check.
   ///
-  /// Make a complete backup before using `-exorcise`, and do not run it while the index is being
-  /// written. Without `-exorcise`, this reports version information, errors, and the action
-  /// that an exorcise would take. The process exits with code 1 if the index cannot be opened or
-  /// has corruption, and 0 otherwise.
+  /// Exits with zero for a clean check and one for invalid arguments, a directory open
+  /// failure or a reported problem, even if repaired. Other errors can propagate to
+  /// the caller before the process exits.
   pub fn main(args: &[String]) -> Result<()> {
     let exit_code = Self::do_main(args)?;
     std::process::exit(exit_code)
@@ -4892,17 +4877,18 @@ impl<W: Write> Default for Options<W> {
 }
 
 impl<W: Write> Options<W> {
-  /// Sole constructor.
+  /// Creates the default options. Argument parsing changes an empty segment list to
+  /// `None` so that an unrestricted command checks every segment.
   pub fn new() -> Self {
     Self::default()
   }
 
-  /// Gets the name of the FSDirectory implementation to use.
+  /// Returns the requested filesystem directory implementation, if specified.
   pub fn get_dir_impl(&self) -> Option<&str> {
     self.dir_impl.as_deref()
   }
 
-  /// Gets the directory containing the index.
+  /// Returns the index path supplied on the command line, if any.
   pub fn get_index_path(&self) -> Option<&str> {
     self.index_path.as_deref()
   }
@@ -4914,7 +4900,7 @@ impl<W: Write> Options<W> {
 }
 
 impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
-  // Actual main: returns exit code instead of terminating the process, for easy testing.
+  // Runs the command and returns its exit code to the caller for testing.
   fn do_main(args: &[String]) -> Result<i32> {
     let options = match Self::parse_options(args) {
       Ok(options) => options,
@@ -5024,7 +5010,7 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
   }
 }
 
-/// Static information about CheckIndex's `-level` parameter.
+/// Bounds and thresholds for the `-level` command-line option.
 pub struct Level;
 
 impl Level {
@@ -5034,19 +5020,19 @@ impl Level {
   /// Maximum valid level.
   pub const MAX_VALUE: i32 = 3;
 
-  /// The default level if none is specified.
+  /// Level used by command-line options when no level is specified.
   pub const DEFAULT_VALUE: i32 = Self::MIN_VALUE;
 
-  /// Minimum level required to run checksum checks.
+  /// Lowest selectable level. The segment reader integrity check runs unconditionally.
   pub const MIN_LEVEL_FOR_CHECKSUM_CHECKS: i32 = 1;
 
-  /// Minimum level required to run integrity checks.
+  /// First level that also checks the logical structure of segment data.
   pub const MIN_LEVEL_FOR_INTEGRITY_CHECKS: i32 = 2;
 
-  /// Minimum level required to run slow checks.
+  /// First level that runs slow checks such as comparing term vectors with postings.
   pub const MIN_LEVEL_FOR_SLOW_CHECKS: i32 = 3;
 
-  /// Checks if given level value is within the allowed bounds else it returns an error.
+  /// Rejects values outside the inclusive range of supported levels.
   pub fn check_if_level_in_bounds(level_val: i32) -> Result<()> {
     if !(Self::MIN_VALUE..=Self::MAX_VALUE).contains(&level_val) {
       return Err(LuceneError::illegal_argument(format!(
@@ -5082,18 +5068,18 @@ impl CheckIndex<DirectoryEnum, LockEnum, Sink> {
         Level::check_if_level_in_bounds(level)?;
         options.level = level;
       } else if arg == "-fast" {
-        // Deprecated. Remove in Lucene 11.
+        // Deprecated compatibility flag. Warn without changing a previously selected level.
         eprintln!(
           "-fast is deprecated, use '-level 1' for explicitly verifying file checksums only. This is also now the default behaviour!"
         );
       } else if arg == "-slow" {
-        // Deprecated. Remove in Lucene 11.
+        // The deprecated -slow option selects level 3.
         eprintln!("-slow is deprecated, use '-level 3' instead for slow checks");
         options.level = Level::MIN_LEVEL_FOR_SLOW_CHECKS;
       } else if arg == "-exorcise" {
         options.do_exorcise = true;
       } else if arg == "-crossCheckTermVectors" {
-        // Deprecated. Remove in Lucene 11.
+        // The deprecated -crossCheckTermVectors option enables all level 3 checks.
         eprintln!("-crossCheckTermVectors is deprecated, use '-level 3' instead");
         options.level = Level::MAX_VALUE;
       } else if arg == "-verbose" {
@@ -5170,7 +5156,9 @@ where
   L: Lock,
   W: Write,
 {
-  /// Actually performs the index check, returning 0 if the index is clean and 1 otherwise.
+  /// Takes the output writer from `options` and runs the selected checks. The return code
+  /// reflects the original status, zero for clean and one for problems, even if a repair
+  /// is written. An unreadable commit returns one without attempting repair.
   pub fn do_check(&mut self, options: &mut Options<W>) -> Result<i32> {
     self.set_level(options.level)?;
     self.set_info_stream_with_verbose(options.out.take(), options.verbose);

@@ -67,70 +67,27 @@ use crate::spatial3d::geom;
 use crate::spatial3d::geom::standard_objects::{GeoDistanceSortShape, GeoOutsideDistanceSortShape};
 use std::sync::Arc;
 
-/// Expert: comparator that gets instantiated on each leaf from a top-level
-/// [`FieldComparator`]
-/// instance.
+/// Compares leaf-relative hits using a parent [`FieldComparator`]. The collector
+/// identifies the queue’s weakest slot with [`Self::set_bottom`], checks new hits
+/// with [`Self::compare_bottom`] and copies competitive values with [`Self::copy`].
+/// The weakest hit overall need not have the weakest value on a secondary key.
+/// Use [`Self::compare_top`] for the boundary set by [`FieldComparator::set_top_value`]
+/// when paging.
 ///
-/// A leaf comparator must define these functions:
-///
-/// - [`set_bottom`](LeafFieldComparator::set_bottom) This method is called by
-///   [`FieldValueHitQueue`](crate::core::search::field_value_hit_queue::FieldValueHitQueue)
-///   to notify the [`FieldComparator`] of the current weakest ("bottom") slot.
-///   Note that this slot may not hold the weakest value according to your
-///   comparator, in cases where your comparator is not the primary one (i.e.,
-///   is only used to break ties from the comparators before it).
-/// - [`compare_bottom`](LeafFieldComparator::compare_bottom) Compare a new hit
-///   (document ID) against the "weakest" (bottom) entry in the queue.
-/// - [`compare_top`](LeafFieldComparator::compare_top) Compares a new hit
-///   (document ID) against the top value previously set by a call to
-///   [`FieldComparator::set_top_value`].
-/// - [`copy`](LeafFieldComparator::copy) Installs a new hit into the priority
-///   queue. The
-///   [`FieldValueHitQueue`](crate::core::search::field_value_hit_queue::FieldValueHitQueue)
-///   calls this method when a new hit is competitive.
-///
-/// # See Also
-/// - [`FieldComparator`]
-///
-/// # Lucene Experimental
-/// This API is experimental and may change in future versions.
+/// This API is experimental.
 pub trait LeafFieldComparator {
   type FieldComparator: FieldComparator;
-  /// Set the bottom slot, i.e., the "weakest" (sorted last) entry in the
-  /// queue. When `compare_bottom` is called, you should compare against
-  /// this slot.
-  ///
-  /// This will always be called before `compare_bottom`.
-  ///
-  /// # Arguments
-  /// - `slot`: The currently weakest (sorted last) slot in the queue.
-  ///
-  /// # Errors
-  /// Returns an error if an I/O error occurs.
+  /// Records `slot` from the parent `comparator` as the queue’s weakest hit before
+  /// [`Self::compare_bottom`] is called. Loading its value may return an I/O error.
   fn set_bottom(&mut self, slot: usize, comparator: &mut Self::FieldComparator) -> Result<()>;
 
-  /// Compare the bottom of the queue with this document.
+  /// Compares the bottom slot set by [`Self::set_bottom`] with leaf document `doc`,
+  /// using the current `scorer` and parent `comparator`. This is often the most
+  /// frequent comparison in a large search.
   ///
-  /// This will only be invoked after `set_bottom` has been called. This
-  /// should return the same result as if `bottom` were slot1 and the new
-  /// document were slot2.
-  ///
-  /// For a search that hits many results, this method will be the hotspot
-  /// (invoked the most frequently).
-  ///
-  /// # Arguments
-  /// - `doc`: The document ID that was hit.
-  /// - `scorer`: The scorer instance currently used to evaluate the hit.
-  /// - `comparator`: The parent field comparator associated with this leaf comparator.
-  ///
-  /// # Returns
-  /// - `N < 0` if the doc's value is sorted after the bottom entry (not
-  ///   competitive).
-  /// - `N > 0` if the doc's value is sorted before the bottom entry.
-  /// - `0` if they are equal.
-  ///
-  /// # Errors
-  /// Returns an error if an I/O error occurs.
+  /// A negative result puts the bottom value first, a positive result puts the
+  /// document first and zero means equal values. The collector applies the sort
+  /// direction when judging competitiveness. Reading values can fail with an I/O error.
   fn compare_bottom<S>(
     &mut self,
     doc: i32,
@@ -140,26 +97,12 @@ pub trait LeafFieldComparator {
   where
     S: Scorable + ?Sized;
 
-  /// Compare the top value with this document.
-  ///
-  /// This will only be invoked after `set_top_value` has been called. This
-  /// should return the same result as if `top_value` were slot1 and the
-  /// new document were slot2.
-  ///
-  /// Only called when paging through results with `IndexSearcher::search_after`.
-  /// # Arguments
-  /// - `doc`: The document ID that was hit.
-  /// - `scorer`: The scorer instance currently used to evaluate the hit.
-  /// - `comparator`: The parent field comparator associated with this leaf comparator.
-  ///
-  /// # Returns
-  /// - `N < 0` if the doc's value is sorted after the top entry (not
-  ///   competitive).
-  /// - `N > 0` if the doc's value is sorted before the top entry.
-  /// - `0` if they are equal.
-  ///
-  /// # Errors
-  /// Returns an error if an I/O error occurs.
+  /// Compares the previous page’s boundary from [`FieldComparator::set_top_value`]
+  /// with leaf document `doc`, using the current `scorer` and parent `comparator`.
+  /// A negative result puts the boundary first, a positive result puts the document
+  /// first and zero means equal values. After applying the sort direction, paging
+  /// skips hits before the boundary and resolves ties by document ID. Reading values
+  /// can fail with an I/O error.
   fn compare_top<S>(
     &mut self,
     doc: i32,
@@ -192,15 +135,9 @@ pub trait LeafFieldComparator {
   where
     S: Scorable + ?Sized;
 
-  /// Sets the scorer to use in case a document's score is needed.
-  ///
-  /// # Arguments
-  /// - `scorer`: Scorer instance to get the current hit's score, if
-  ///   necessary.
-  /// - `comparator`: The parent field comparator associated with this leaf comparator.
-  ///
-  /// # Errors
-  /// Returns an error if an I/O error occurs.
+  /// Prepares the leaf and parent `comparator` for the current `scorer`. The borrow
+  /// lasts for this call. Comparison and copy methods receive their own scorer
+  /// borrow. Setup can return an I/O error.
   fn set_scorer<S>(&mut self, scorer: &mut S, comparator: &mut Self::FieldComparator) -> Result<()>
   where
     S: Scorable + ?Sized;
@@ -208,15 +145,10 @@ pub trait LeafFieldComparator {
   type DocIdSetIteratorRef<'a>: DocIdSetIterator
   where
     Self: 'a;
-  /// Returns a competitive iterator over documents stronger than already
-  /// collected docs, or `None` if such an iterator is not available for
-  /// the current comparator or segment.
-  ///
-  /// # Returns
-  /// An iterator over competitive docs.
-  ///
-  /// # Arguments
-  /// - `comparator`: The parent field comparator associated with this leaf comparator.
+  /// Returns a cursor over documents that may still compete with collected
+  /// hits. A leaf comparator can use its parent comparator's state to skip
+  /// uncompetitive documents. The default returns `None`, disabling this
+  /// form of skipping.
   fn competitive_iterator(
     &mut self,
     _comparator: &mut Self::FieldComparator,
@@ -224,13 +156,9 @@ pub trait LeafFieldComparator {
     Ok(None)
   }
 
-  /// Informs this leaf comparator that the hit's threshold is reached.
-  ///
-  /// This method is called from a collector when the hit's threshold is
-  /// reached.
-  ///
-  /// # Arguments
-  /// - `comparator`: The parent field comparator associated with this leaf comparator.
+  /// Notifies the leaf comparator that the collector has reached its hit
+  /// threshold. Implementations may use the parent comparator to enable
+  /// competitive skipping. The default does nothing.
   fn set_hits_threshold_reached(&mut self, _comparator: &mut Self::FieldComparator) -> Result<()> {
     Ok(())
   }

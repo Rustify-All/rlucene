@@ -17,10 +17,8 @@
 use crate::core::index::impacts::Impacts;
 use crate::core::util::error::lucene_error::Result;
 
-/// Source of [`Impacts`].
-///
-/// NOTE: Advancing the iterator may invalidate the returned impacts,
-/// so they should not be used after the iterator has been advanced.
+/// Provides score bounds for upcoming documents. Refresh the bounds after
+/// advancing, since the covered range may have changed.
 pub trait ImpactsSource {
   /// Shallow-advance to `target`.
   ///
@@ -43,17 +41,11 @@ pub trait ImpactsSource {
   type Impacts<'a>: Impacts
   where
     Self: 'a;
-  /// Get information about upcoming impacts for doc IDs greater than or equal
-  /// to the max of the current
-  /// [`doc_id()`](crate::core::search::doc_id_set_iterator::DocIdSetIterator::doc_id)
-  /// and the last target passed to
-  /// [`advance_shallow()`](ImpactsSource::advance_shallow).
+  /// Returns bounds for documents starting at the greater of the current
+  /// [`doc_id`](crate::core::search::doc_id_set_iterator::DocIdSetIterator::doc_id)
+  /// and the last [`Self::advance_shallow`] target.
   ///
-  /// This method may not be called on an unpositioned iterator where
-  /// [`advance_shallow()`](ImpactsSource::advance_shallow) has never been
-  /// called.
-  ///  advancing this iterator may
-  ///   invalidate the returned impacts, so they should not be used after the
-  /// iterator has been advanced.
+  /// Position the iterator or call [`Self::advance_shallow`] before requesting
+  /// bounds. Advancing again may invalidate them.
   fn get_impacts(&self) -> Result<Self::Impacts<'_>>;
 }

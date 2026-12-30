@@ -82,8 +82,9 @@ impl LatLonShape {
     )
   }
 
-  /// Creates indexable fields for a polygon. Enabling `check_self_intersections` checks
-  /// polygon validity at a small additional cost.
+  /// Tessellates the polygon and emits one indexable field per triangle.
+  /// Enable `check_self_intersections` for additional self-intersection
+  /// checks during tessellation.
   pub fn create_indexable_fields_from_polygon_with_check_self_intersections(
     field_name: &str,
     polygon: &Polygon,
@@ -132,7 +133,7 @@ impl LatLonShape {
   pub fn create_indexable_fields_from_line(field_name: &str, line: &Line) -> Result<Vec<Fields>> {
     let num_points = line.num_points();
     let mut fields = Vec::with_capacity(num_points - 1);
-    // create "flat" triangles
+    // Repeat the first endpoint as the third vertex to index each segment as A, B, A.
     let mut i = 0;
     let mut j = 1;
     while j < num_points {
@@ -161,7 +162,7 @@ impl LatLonShape {
   ) -> Result<LatLonShapeDocValuesField> {
     let num_points = line.num_points();
     let mut triangles = Vec::with_capacity(num_points - 1);
-    // Create "flat" triangles.
+    // Store one degenerate triangle per segment, repeating the first endpoint.
     let mut i = 0;
     let mut j = 1;
     while j < num_points {
@@ -187,7 +188,7 @@ impl LatLonShape {
     LatLonShapeDocValuesField::from_tessellation(field_name, triangles)
   }
 
-  /// Creates indexable fields for point geometry.
+  /// Indexes a point as a single triangle with three identical vertices.
   pub fn create_indexable_fields(field_name: &str, lat: f64, lon: f64) -> Result<Vec<Fields>> {
     Ok(vec![
       Triangle::new(
@@ -203,7 +204,7 @@ impl LatLonShape {
     ])
   }
 
-  /// Creates a point doc value directly from its coordinates.
+  /// Encodes the point as a single doc values entry with three identical vertices.
   pub fn create_doc_value_field(
     field_name: &str,
     lat: f64,
@@ -267,7 +268,9 @@ impl LatLonShape {
     LatLonShapeDocValuesField::from_tessellation(field_name, tess)
   }
 
-  /// Matches indexed shapes against a bounding box that may cross the dateline.
+  /// Tests indexed shapes against a box that may cross the dateline.
+  /// For `Contains`, a wrapped box becomes two required queries, one for
+  /// each longitude interval.
   pub fn new_box_query(
     field: &str,
     query_relation: QueryRelation,
@@ -310,7 +313,10 @@ impl LatLonShape {
     Ok(LatLonShapeBoundingBoxQuery::new(field.to_string(), query_relation, rectangle)?.into())
   }
 
-  /// Matches geographic shape doc values against a bounding box.
+  /// Tests a box against binary shape doc values for `Intersects`, `Within`
+  /// or `Disjoint`. A `Contains` query on a box crossing the dateline uses
+  /// two required [`Self::new_box_query`] clauses and therefore needs indexed
+  /// shapes. Other `Contains` boxes return an error.
   pub fn new_slow_doc_values_box_query(
     field: &str,
     query_relation: QueryRelation,
@@ -355,7 +361,8 @@ impl LatLonShape {
     )
   }
 
-  /// Matches indexed shapes against one or more lines. Lines cannot cross the dateline.
+  /// Matches indexed shapes against one or more lines. Lines must not cross
+  /// the dateline and `Within` is unsupported for line queries.
   pub fn new_line_query<I>(field: &str, query_relation: QueryRelation, lines: I) -> Result<Query>
   where
     I: IntoIterator<Item = Line>,
@@ -400,7 +407,10 @@ impl LatLonShape {
     Self::new_geometry_query(field, query_relation, circle)
   }
 
-  /// Matches indexed shapes against one or more geometries using the specified [`QueryRelation`].
+  /// Tests indexed shapes against the supplied geometries using [`QueryRelation`].
+  /// A single rectangle uses [`Self::new_box_query`]. For `Contains` with multiple
+  /// geometries, each geometry is required and the result has a constant score.
+  /// A `Within` query with a line returns an error.
   #[allow(clippy::collapsible_else_if)]
   pub fn new_geometry_query<T, I>(
     field: &str,

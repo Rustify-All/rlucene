@@ -19,7 +19,8 @@ use crate::core::util::recycling_byte_block_allocator::RecyclingByteBlockAllocat
 use crate::core::util::{BYTE_BLOCK_SIZE, Counter, SharedCounter};
 use crate::impl_from_for_enum;
 
-/// A simple [`AllocatorByte`] that never recycles, but tracks how much total RAM is in use.
+/// Allocates fresh zeroed blocks. Recycling drops their storage and subtracts
+/// their payload bytes from the shared counter without keeping a free list.
 #[derive(Debug)]
 pub struct DirectTrackingAllocatorByte {
   pub(crate) byte_used: SharedCounter,
@@ -67,7 +68,8 @@ pub trait AllocatorByte {
   fn get_block_size(&self) -> usize;
 }
 
-/// Allocates fresh byte blocks without keeping a free list.
+/// Allocates fresh zeroed blocks. Recycling is a no-op, so the caller retains
+/// the supplied vectors until it replaces or drops them.
 #[derive(Debug)]
 pub struct DirectAllocatorByte {
   // ByteBlockPool uses a fixed shift and mask to address blocks. An allocator used with

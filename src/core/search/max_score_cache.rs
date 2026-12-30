@@ -36,7 +36,7 @@ impl Default for CacheEntry {
   }
 }
 
-// Common levels have fixed addresses; unusual sources retain growable storage.
+// Store the first two levels inline and grow a vector for additional levels.
 struct CacheEntries {
   inline: [CacheEntry; 2],
   extra: Vec<CacheEntry>,
@@ -139,7 +139,8 @@ where
     }
     max_score
   }
-  /// Returns the maximum score up to and including `upto`.
+  /// Bounds scores through `upto` inclusive using the first level that covers it.
+  /// Falls back to the global bound if no level reaches that document.
   pub fn get_max_score(&mut self, upto: i32) -> Result<f32> {
     match self.get_level(upto)? {
       Some(level) => self.get_max_score_with_level(level),
@@ -164,7 +165,8 @@ where
   pub fn get_max_score_with_level_zero(&mut self) -> Result<f32> {
     self.get_max_score_with_level(0)
   }
-  /// Return the maximum score for the given `level`.
+  /// Returns the bound for `level`, recomputing it when the level’s inclusive
+  /// end advances past the cached end.
   fn get_max_score_with_level(&mut self, level: usize) -> Result<f32> {
     self.ensure_cache_size(level + 1)?;
     let impacts = self.impacts_source.get_impacts()?;
@@ -178,8 +180,8 @@ where
     Ok(cache_entry.score)
   }
 
-  /// Return the maximum level at which scores are all less than `min_score`,
-  /// or None if none.
+  /// Starting at level zero, returns the last level before the first bound at
+  /// least `min_score`. Returns `None` if level zero may already be competitive.
   fn get_skip_level(&mut self, min_score: f32) -> Result<Option<usize>> {
     let num_levels = {
       let impacts = self.impacts_source.get_impacts()?;

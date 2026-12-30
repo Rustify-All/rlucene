@@ -56,40 +56,27 @@ pub enum FieldValues<T, P> {
   Points(Option<P>),
 }
 
-/// Provides a trait for accessing an index leaf.
+/// Accesses one leaf of an index. A leaf has no subreaders and supplies the stored
+/// fields, DocValues, terms and postings used by search.
 ///
-/// Search of an index is done entirely through this trait, so that
-/// any implementation is searchable. Index readers implemented by this trait do
-/// not consist of several sub-readers; they are atomic. They support retrieval
-/// of stored fields, doc values, terms, and postings.
+/// A nonnegative document ID identifies one document within this leaf. Add the
+/// leaf’s document base to obtain a top-level ID. IDs may change after updates or
+/// merges, so avoid persisting them across reader sessions.
 ///
-/// For efficiency, this API often refers to documents via document numbers:
-/// non-negative integers that each name a unique document in the index. These
-/// document numbers are ephemeral and may change as documents are added to and
-/// deleted from an index. Clients should not rely on a document having the same
-/// number between sessions.
-///
-/// Multiple threads can call shared methods concurrently when the concrete
-/// reader is `Sync`. If operations need additional coordination, use a
-/// separate application lock and keep it independent of reader internals.
+/// Multiple threads can call shared methods concurrently when the concrete reader
+/// is `Sync`. Use a separate application lock if operations need coordination.
 pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   type CacheHelper: CacheHelper;
 
-  /// Optional method: return a [`CacheHelper`] that can be used to cache based
-  /// on the content of this leaf regardless of deletions.
-  ///
-  /// Two readers that have the same data but different sets of deleted
-  /// documents or doc values updates may be considered equal. Consider using
-  /// [`IndexReader::get_reader_cache_helper`] if deletions or doc values updates
-  /// need to be taken into account.
-  ///
-  /// A return value of `None` indicates that this reader is not suited for
-  /// caching, which is typically the case for short-lived wrappers that alter
-  /// the content of the wrapped leaf reader.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Returns an optional cache helper for the underlying leaf data. Readers with
+  /// different deletions or DocValues updates may share this key. Use
+  /// [`IndexReader::get_reader_cache_helper`] when those changes affect the cached result.
+  /// Short-lived wrappers that alter the data may return `None` to disable core caching.
+  /// This API is experimental.
   fn get_core_cache_helper(&self) -> Result<Option<Self::CacheHelper>>;
 
+  /// Counts documents containing `term`, including deleted documents whose postings
+  /// have not been merged away. Returns zero when the field or term is absent.
   fn doc_freq(&self, term: &Term) -> Result<i32>
   where
     Self: Sized,
@@ -103,10 +90,9 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
       Ok(0)
     }
   }
-  /// Returns the number of documents containing the term `t`.
-  /// This method returns `0` if the term or field does not exist.
-  /// This method does not take into account deleted documents
-  /// that have not yet been merged away.
+  /// Returns the total number of occurrences of `term` across documents, including
+  /// postings for deletions that have not been merged away. Returns zero when the
+  /// field or term is absent.
   fn get_total_term_freq(&self, term: &Term) -> Result<i64>
   where
     Self: Sized,
@@ -120,6 +106,8 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
       Ok(0)
     }
   }
+  /// Returns the sum of document frequencies over all terms in the field.
+  /// The default returns zero when the field is absent.
   fn get_sum_doc_freq(&self, field: &str) -> Result<i64>
   where
     Self: Sized,
@@ -131,6 +119,8 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
     }
   }
 
+  /// Returns the number of documents containing at least one term in this field.
+  /// The default returns zero when the field is absent.
   fn get_doc_count(&self, field: &str) -> Result<i32>
   where
     Self: Sized,
@@ -142,6 +132,8 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
     }
   }
 
+  /// Returns the sum of total term frequencies for this field.
+  /// The default returns zero when the field is absent.
   fn get_sum_total_term_freq(&self, field: &str) -> Result<i64>
   where
     Self: Sized,
@@ -196,15 +188,9 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
       Ok(None)
     }
   }
-  /// Returns [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum) for the specified term with [`FREQS`].
-  ///
-  /// Use this method if you only require documents and frequencies,
-  /// and do not need any proximity data.
-  /// This method is equivalent to [`Self::postings_with_flag`].
-  ///
-  /// **NOTE:** The returned [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum) may contain deleted docs.
-  ///
-  /// See [`Self::postings_with_flag`].
+  /// Calls [`Self::postings_with_flag`] with [`FREQS`] to request document IDs and
+  /// frequencies without proximity data. Returns `None` for a missing field or term.
+  /// The postings can include deleted documents.
   fn postings(&self, term: &Term) -> Result<Option<LeafPostingsEnum<Self::Terms>>>
   where
     Self: Sized,
@@ -251,10 +237,8 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   fn get_sorted_set_doc_values(&self, field: &str) -> Result<Option<Self::SortedSetDocValues>>;
 
   type NormNumericDocValues: NumericDocValues;
-  /// Returns [`NumericDocValues`] representing norms for this field, or `None`
-  /// if no [`NumericDocValues`] were indexed.
-  ///
-  /// The returned instance should only be used by a single thread.
+  /// Returns the norms for this field as [`NumericDocValues`], or `None` if norms
+  /// were omitted or the field is absent. Use the returned cursor on one thread.
   fn get_norm_values(&self, field: &str) -> Result<Option<Self::NormNumericDocValues>>;
 
   type DocValuesSkipper: DocValuesSkipper;
@@ -265,47 +249,27 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   fn get_doc_values_skipper(&self, field: &str) -> Result<Option<Self::DocValuesSkipper>>;
 
   type FloatVectorValues: FloatVectorValues;
-  /// Returns [`FloatVectorValues`] for this field, or `None` if no
-  /// [`FloatVectorValues`] were indexed.
-  ///
-  /// The returned instance should only be used by a single thread.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Returns [`FloatVectorValues`] for this field or `None` if it has no vectors of this type.
+  /// Use each returned view on one thread. This API is experimental.
   fn get_float_vector_values(&self, field: &str) -> Result<Option<Self::FloatVectorValues>>;
 
   type ByteVectorValues: ByteVectorValues;
-  /// Returns [`ByteVectorValues`] for this field, or `None` if no
-  /// [`ByteVectorValues`] were indexed.
-  ///
-  /// The returned instance should only be used by a single thread.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Returns [`ByteVectorValues`] for this field or `None` if it has no vectors of this type.
+  /// Use each returned view on one thread. This API is experimental.
   fn get_byte_vector_values(&self, field: &str) -> Result<Option<Self::ByteVectorValues>>;
 
-  /// Returns the k nearest neighbor documents as determined by comparison of
-  /// their vector values for this field to the given vector, by the field's
-  /// similarity function.
+  /// Finds up to `k` neighbors of the floating-point vector `target` using the field's
+  /// similarity function. Larger scores rank first. An approximate search may
+  /// miss some of the true nearest neighbors or return fewer than `k` hits.
   ///
-  /// The score of each document is derived from the vector similarity in a way
-  /// that ensures scores are positive and that a larger score corresponds to a
-  /// higher ranking.
+  /// The limit is capped at the number of float vectors. An absent field,
+  /// a field without vectors, missing float values or a zero limit produces
+  /// an empty result.
   ///
-  /// The search is allowed to be approximate, meaning the results are not
-  /// guaranteed to be the true k closest neighbors. For large values of k, for
-  /// example when k is close to the total number of documents, the search may
-  /// also retrieve fewer than k documents.
-  ///
-  /// The returned [`TopDocs`] will contain a [`ScoreDoc`] for each nearest
-  /// neighbor, sorted in order of similarity to the query vector with decreasing
-  /// scores. The total hits contain the number of documents visited during the
-  /// search. If the search stopped early because it hit `visited_limit`, that is
-  /// indicated through the total hits relation.
-  ///
-  /// `accept_docs` represents the allowed documents to match, or `None` if they
-  /// are all allowed to match. `visited_limit` is the maximum number of nodes
-  /// that the search is allowed to visit.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// `accept_docs` restricts the allowed documents. Pass `None` to allow all.
+  /// The [`TopDocs`] contains [`ScoreDoc`] entries in decreasing score order.
+  /// The total counts visits and is a lower bound if the search stops at
+  /// `visited_limit`. This API is experimental.
   fn search_nearest_vectors_f32_with_limit<T, TV>(
     &self,
     field: &str,
@@ -344,30 +308,18 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
     collector.top_docs()
   }
 
-  /// Returns the k nearest neighbor documents as determined by comparison of
-  /// their vector values for this field to the given vector, by the field's
-  /// similarity function.
+  /// Finds up to `k` neighbors of the byte vector `target` using the field's
+  /// similarity function. Larger scores rank first. An approximate search may
+  /// miss some of the true nearest neighbors or return fewer than `k` hits.
   ///
-  /// The score of each document is derived from the vector similarity in a way
-  /// that ensures scores are positive and that a larger score corresponds to a
-  /// higher ranking.
+  /// The current implementation checks the float vector values to cap `k`
+  /// before dispatching the byte search. If the reader supplies only byte
+  /// values for this field, that check returns an empty result.
   ///
-  /// The search is allowed to be approximate, meaning the results are not
-  /// guaranteed to be the true k closest neighbors. For large values of k, for
-  /// example when k is close to the total number of documents, the search may
-  /// also retrieve fewer than k documents.
-  ///
-  /// The returned [`TopDocs`] will contain a [`ScoreDoc`] for each nearest
-  /// neighbor, sorted in order of similarity to the query vector with decreasing
-  /// scores. The total hits contain the number of documents visited during the
-  /// search. If the search stopped early because it hit `visited_limit`, that is
-  /// indicated through the total hits relation.
-  ///
-  /// `accept_docs` represents the allowed documents to match, or `None` if they
-  /// are all allowed to match. `visited_limit` is the maximum number of nodes
-  /// that the search is allowed to visit.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// `accept_docs` restricts the allowed documents. Pass `None` to allow all.
+  /// The [`TopDocs`] contains [`ScoreDoc`] entries in decreasing score order.
+  /// The total counts visits and is a lower bound if the search stops at
+  /// `visited_limit`. This API is experimental.
   fn search_nearest_vectors_u8_with_limit<T, TV>(
     &self,
     field: &str,
@@ -406,25 +358,11 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
     collector.top_docs()
   }
 
-  /// Finds nearest neighbor documents by comparing their vector values for this
-  /// field to the given vector, by the field's similarity function.
-  ///
-  /// The score of each document is derived from the vector similarity in a way
-  /// that ensures scores are positive and that a larger score corresponds to a
-  /// higher ranking.
-  ///
-  /// The search is allowed to be approximate, meaning the results are not
-  /// guaranteed to be the true k closest neighbors. For large values of k, for
-  /// example when k is close to the total number of documents, the search may
-  /// also retrieve fewer than k documents.
-  ///
-  /// Results are gathered by `knn_collector`. `accept_docs` represents the
-  /// allowed documents to match, or `None` if they are all allowed to match.
-  ///
-  /// The behavior is undefined if the given field does not have KNN vectors
-  /// enabled on its [`FieldInfo`].
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Searches the field’s floating-point vectors and passes matches to `knn_collector`.
+  /// The field must have vectors enabled. Its similarity function determines the score,
+  /// with larger scores ranking higher. Pass `None` for `accept_docs` to allow all documents.
+  /// Approximate search may miss true neighbors or collect fewer than `k` matches,
+  /// especially when `k` approaches the number of documents. This API is experimental.
   fn search_nearest_vectors_f32<B, K, TV>(
     &self,
     field: &str,
@@ -437,25 +375,11 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
     K: KnnCollector,
     TV: Into<Vec<f32>>;
 
-  /// Finds nearest neighbor documents by comparing their vector values for this
-  /// field to the given vector, by the field's similarity function.
-  ///
-  /// The score of each document is derived from the vector similarity in a way
-  /// that ensures scores are positive and that a larger score corresponds to a
-  /// higher ranking.
-  ///
-  /// The search is allowed to be approximate, meaning the results are not
-  /// guaranteed to be the true k closest neighbors. For large values of k, for
-  /// example when k is close to the total number of documents, the search may
-  /// also retrieve fewer than k documents.
-  ///
-  /// Results are gathered by `knn_collector`. `accept_docs` represents the
-  /// allowed documents to match, or `None` if they are all allowed to match.
-  ///
-  /// The behavior is undefined if the given field does not have KNN vectors
-  /// enabled on its [`FieldInfo`].
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Searches the field’s byte vectors and passes matches to `knn_collector`.
+  /// The field must have vectors enabled. Its similarity function determines the score,
+  /// with larger scores ranking higher. Pass `None` for `accept_docs` to allow all documents.
+  /// Approximate search may miss true neighbors or collect fewer than `k` matches,
+  /// especially when `k` approaches the number of documents. This API is experimental.
   fn search_nearest_vectors_u8<B, K, TV>(
     &self,
     field: &str,
@@ -477,26 +401,17 @@ pub trait LeafReader: IndexReader<ContextKind = LeafReaderContextKind> + Sized {
   fn get_field_infos(&self) -> Result<Arc<FieldInfos>>;
 
   type Bits: Bits;
-  /// Returns the [`Bits`] representing live, not deleted, docs.
-  ///
-  /// A set bit indicates that the doc ID has not been deleted. If this method
-  /// returns `None`, there are no deleted documents and all documents are live.
-  ///
-  /// The returned instance has been safely published for use by multiple
-  /// threads without additional synchronization.
+  /// Returns a mask with a set bit for each live document. `None` means all documents
+  /// are live. Sharing a borrowed mask across threads requires a `Sync` mask type.
   fn get_live_docs(&self) -> Result<Option<Self::Bits>>;
 
   type PointValues: PointValues;
-  /// Returns the [`PointValues`] used for numeric or spatial searches for the
-  /// given field, or `None` if there are no point fields.
+  /// Returns the [`PointValues`] used for numeric or spatial searches, or `None`
+  /// if this field has no indexed points.
   fn get_point_values(&self, field: &str) -> Result<Option<Self::PointValues>>;
 
-  /// Checks consistency of this reader.
-  ///
-  /// Note that this may be costly in terms of I/O, for example it may involve
-  /// computing a checksum value against large data files.
-  ///
-  /// Internal: this API follows the original Lucene internal status.
+  /// Checks this leaf for corruption. Implementations may read large files to verify
+  /// checksums. The default reports an unsupported operation. This is an internal API.
   fn check_integrity(&self) -> Result<()> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -533,7 +448,7 @@ pub type LRNormNumericDocValues<LR> = <LR as LeafReader>::NormNumericDocValues;
 pub type LRDocValuesSkipper<LR> = <LR as LeafReader>::DocValuesSkipper;
 // PointValues
 pub type LRPointValues<LR> = <LR as LeafReader>::PointValues;
-// CacherHelp
+// Cache helper for the underlying leaf data.
 pub type LRCacherHelper<LR> = <LR as LeafReader>::CacheHelper;
 // ByteVectorValues
 pub type LRByteVectorValues<LR> = <LR as LeafReader>::ByteVectorValues;

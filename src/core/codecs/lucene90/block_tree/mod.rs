@@ -16,8 +16,9 @@
  */
 //! BlockTree terms dictionary.
 //!
-//! Terms with a common prefix are grouped into blocks with enough terms per
-//! block. An in-memory finite state transducer (FST) indexes the prefix trie.
+//! Blocks group terms and child pointers by prefix. A per-field finite-state
+//! transducer (FST) maps prefixes to blocks. The reader accesses the FST
+//! bytes through the shared `.tip` input at the field's recorded offset.
 //! A custom [`PostingsWriterBase`](crate::core::codecs::postings_writer_base::PostingsWriterBase)
 //! implementation can supply the postings.
 //!

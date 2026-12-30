@@ -34,7 +34,7 @@ use crate::test_framework::core::util::lucene_test_case::{
 use rand_chacha::rand_core::Rng;
 use std::sync::{Arc, LazyLock};
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Flat vector scorer tests use free test functions.
 struct TestFlatVectorScorer;
 
 type TestIndexInput = <DirEnum as Directory>::IndexInput;

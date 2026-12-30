@@ -33,14 +33,16 @@ pub struct ImpactsDISI<M> {
   state: CompetitiveScoreState,
 }
 
-/// Keeps document iteration separate from the impacts source for phrase and synonym scorers.
+/// Keeps the document iterator separate from the impacts source for sloppy
+/// phrases and synonyms.
 #[doc(hidden)]
 pub struct SeparateIteratorMode<D, IS, SS> {
   iterator: D,
   max_score_cache: MaxScoreCache<IS, SS>,
 }
 
-/// Iterates the impacts source itself when Rust owns only one value for both roles.
+/// Uses a single owned value for iteration and impacts, as in term scoring
+/// and exact phrase matching.
 #[doc(hidden)]
 pub struct SourceIteratorMode<IS, SS> {
   max_score_cache: MaxScoreCache<IS, SS>,
@@ -233,9 +235,8 @@ impl CompetitiveScoreState {
     debug_assert!(min_competitive_score >= self.min_competitive_score);
     if min_competitive_score > self.min_competitive_score {
       self.min_competitive_score = min_competitive_score;
-      // force `upto` and `max_score` to be recomputed so that we will skip
-      // documents if the current block of documents is not competitive
-      // only if the min competitive score actually increased
+      // Invalidate the cached block only on a strict increase. The next advance
+      // must recheck its maximum against the new threshold.
       self.upto = -1;
     }
   }
@@ -250,8 +251,8 @@ impl CompetitiveScoreState {
     SS: SimScorer,
   {
     if target <= self.upto {
-      // we are still in the current block, which is considered competitive
-      // according to impacts, no skipping
+      // The last check accepted this block. A higher threshold would have
+      // invalidated its inclusive end.
       return Ok(target);
     }
     self.upto = max_score_cache.advance_shallow(target)?;
@@ -270,7 +271,7 @@ impl CompetitiveScoreState {
 
       let skip_up_to = max_score_cache.get_skip_up_to(self.min_competitive_score)?;
       if skip_up_to == -1 {
-        // no further skipping
+        // No wider range can be skipped. Resume just beyond the current block.
         target = self.upto + 1;
       } else if skip_up_to == NO_MORE_DOCS {
         return Ok(NO_MORE_DOCS);

@@ -363,7 +363,7 @@ impl RegExp {
   /// Constructs a new [`Automaton`] from this [`RegExp`].
   ///
   /// Parameters:
-  /// - `automaton_provider`: Provider of automata for named identifiers
+  /// - `provider` resolves named automata.
   ///
   /// Errors:
   /// - Returns an error if this regular expression uses a named identifier
@@ -910,6 +910,7 @@ impl RegExp {
     self.get_identifiers(&mut set);
     set
   }
+  /// Adds the names of referenced automata to `set`, visiting each operand recursively.
   pub(crate) fn get_identifiers(&self, set: &mut HashSet<String>) {
     use RegExpKind::*;
     match self.kind {

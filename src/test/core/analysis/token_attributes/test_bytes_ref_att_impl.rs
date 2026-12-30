@@ -28,15 +28,15 @@ fn test_copy_to() -> Result<()> {
   let mut t = BytesTermAttributeImpl::new();
   let mut copy = assert_copy_is_equal(&t)?;
 
-  // first do empty
+  // Copying an unset term preserves `None`.
   assert_eq!(t.get_bytes_ref()?, copy.get_bytes_ref()?);
   assert!(copy.get_bytes_ref()?.is_none());
 
-  // now after setting it
+  // Repeat with a binary term and compare its value after copying.
   t.set_bytes_ref(Some(BytesRef::from_string("hello")))?;
   copy = assert_copy_is_equal(&t)?;
   assert_eq!(t.get_bytes_ref()?, copy.get_bytes_ref()?);
-  // Comparing the payload bytes is sufficient.
+  // These assertions check the term bytes, not the identity of the backing storage.
 
   Ok(())
 }

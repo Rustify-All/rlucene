@@ -34,8 +34,9 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
 use std::sync::Arc;
 
-/// Compares `i64` field values and retains values for the requested number of hits.
-/// This comparator provides a skipping functionality – an iterator that can skip over non-competitive documents.
+/// Compares `i64` values and keeps one value per hit slot.
+/// Missing values default to zero. With pruning enabled, compatible indexed points can
+/// help skip documents that cannot improve the result.
 pub struct LongComparator {
   values: smallvec::SmallVec<i64, 2>,
   top_value: i64,
@@ -118,7 +119,8 @@ impl FieldComparator for LongComparator {
     self.base.set_single_sort();
   }
 }
-/// Compares `i64` values for one leaf and skips noncompetitive documents.
+/// Compares `i64` values on one leaf and exposes a competitive iterator when skipping
+/// is available.
 pub struct LongLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
 where
   LR: LeafReader,

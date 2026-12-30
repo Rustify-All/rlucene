@@ -31,7 +31,9 @@ use crate::core::search::similarities_impl::similarities::SimScorer;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 pub type ImpactsApproximationType<IE, SS> = SourceImpactsDISI<ImpactsSourceImpl<IE>, SS>;
-/// Expert: Find exact phrases
+/// Intersects term postings to find candidate documents, then looks for positions
+/// that agree after subtracting each term’s offset in the phrase. Only `TOP_SCORES`
+/// uses the impacts wrapper to skip uncompetitive blocks during iteration.
 pub struct ExactPhraseMatcher<IE, SS, const TOP_SCORES: bool = false> {
   pub(crate) impacts_approximation: ImpactsApproximationType<IE, SS>,
   match_cost: f32,
@@ -151,8 +153,8 @@ where
       postings: postings_and_positions.into_boxed_slice(),
     })
   }
-  /// Advances the position iterator to the first position on or after `target`.
-  /// Returns `false` if it is exhausted before reaching `target`.
+  /// Keeps the current position if it is at least `target`. Otherwise reads positions
+  /// until one reaches the target or this term runs out of positions in the document.
   #[inline(always)]
   fn advance_position(&mut self, idx: usize, target: i32) -> Result<bool> {
     let posting = &mut self.postings[idx];
@@ -251,7 +253,8 @@ where
         }
 
         if self.postings[j].pos != expected_pos {
-          // we advanced too far
+          // This term overshot its expected position. Translate its new position
+          // back to the lead’s offset and retry alignment from there.
           let target = self.postings[j].pos - self.postings[j].offset + self.postings[0].offset;
 
           if self.advance_position(0, target)? {
@@ -312,8 +315,8 @@ pub(crate) fn merge_impacts<IE>(
 where
   IE: ImpactsEnum,
 {
-  // Iteration of block boundaries uses the impacts enum with the lower cost.
-  // This is consistent with BlockMaxConjunctionScorer.
+  // Use the first lowest-cost iterator to define the block boundaries, as in
+  // BlockMaxConjunctionScorer. Other terms may cover wider blocks.
   let impacts_enums = &wrapped_impacts_enums;
   let mut tmp_lead_index: Option<usize> = None;
   for i in 0..impacts_enums.len() {
@@ -455,7 +458,8 @@ where
 
     for i in 0..impact_len {
       let Some(impacts_level) = get_level(&self.impacts[i], doc_id_up_to) else {
-        // This instance doesn't have useful impacts, ignore it: this is safe.
+        // No level covers the entire lead block. Omitting this term only loosens
+        // our upper bound on the phrase frequency.
         continue;
       };
 
@@ -465,14 +469,15 @@ where
         .ok_or_else(|| LuceneError::illegal_state("impact is None"))?;
 
       if first.freq == i32::MAX && first.norm == 1 {
-        // Dummy impacts, ignore it too.
+        // The dummy pair (maximum frequency, best norm) imposes no constraint.
         continue;
       }
 
       let sub = SubIterator::new(impact_list);
       if sub_iterators.is_empty() {
         if let Some(first) = first_sub.take() {
-          // Keep a single useful list on the stack until a merge is needed.
+          // The second useful list makes a merge necessary. Until now we could
+          // have returned the first list directly.
           sub_iterators.reserve_exact(impact_len);
           sub_iterators.push(first);
           sub_iterators.push(sub);
@@ -490,16 +495,15 @@ where
     if sub_iterators.is_empty() {
       return Ok(vec![Impact::new(i32::MAX, 1)]);
     }
-    // Idea: merge impacts by freq. The tricky thing is that we need to
-    // consider freq values that are not in the impacts too. For
-    // instance if the list of impacts is [{freq=2,norm=10}, {freq=4,norm=12}],
-    // there might well be a document that has a freq of 2 and a length of 11,
-    // which was just not added to the list of impacts because {freq=2,norm=10}
-    // is more competitive.
-    // We walk impacts in parallel through a PQ ordered by freq. At any time,
-    // the competitive impact consists of the lowest freq among all entries of
-    // the PQ (the top) and the highest norm (tracked separately).
-    // The empty and single-list cases above do not need a merge queue.
+    // Merge the competitive pairs by increasing frequency. A list can omit
+    // dominated pairs. For example, (2, 10) can represent a document with
+    // frequency 2 and norm 11 because the smaller norm gives a better bound.
+    //
+    // A phrase cannot occur more often than its least frequent term. The heap
+    // top gives that frequency limit. Track the largest current norm using
+    // unsigned comparisons, since a matching document must satisfy every term’s
+    // constraint. Keep only the highest frequency for each norm and advance
+    // all lists tied at the current minimum frequency before emitting another pair.
     let queue_size = if impact_len < i32::MAX as usize {
       sub_iterators.len()
     } else {
@@ -541,9 +545,8 @@ where
 
       loop {
         if !top.next() {
-          // At least one clause doesn't have any more documents below the current norm,
-          // so we can safely ignore further clauses. The only reason why they have more
-          // impacts is because they cover more documents that we are not interested in.
+          // An exhausted term caps the phrase frequency. Larger frequencies
+          // in other lists cannot raise that cap, even for wider blocks.
           break 'outer;
         }
 

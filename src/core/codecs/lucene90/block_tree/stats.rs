@@ -27,7 +27,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// `FieldReader::get_stats_object` collects these statistics and
 /// `get_stats` formats them for diagnostics.
 pub struct Stats {
-  /// Byte size of the index.
+  /// RAM usage reported by the field's FST store. The off-heap store
+  /// reports zero even when the index occupies bytes in `.tip`.
   pub index_num_bytes: i64,
 
   /// Total number of terms in the field.
@@ -40,11 +41,10 @@ pub struct Stats {
   /// The number of normal (non-floor) blocks in the terms file.
   pub non_floor_block_count: i32,
 
-  /// The number of floor blocks (meta-blocks larger than the allowed
-  /// `maxItemsPerBlock`) in the terms file.
+  /// Number of floor groups, counted when visiting each group’s first block.
   pub floor_block_count: i32,
 
-  /// The number of sub-blocks within the floor blocks.
+  /// Number of physical blocks in floor groups, including each first block.
   pub floor_sub_block_count: i32,
 
   /// The number of "internal" blocks (that have both terms and sub-blocks).
@@ -66,23 +66,21 @@ pub struct Stats {
   start_block_count: i32,
   end_block_count: i32,
 
-  /// Total number of bytes used to store term suffixes.
+  /// Bytes occupied by the encoded suffix and suffix-length sections.
   pub total_block_suffix_bytes: i64,
 
   /// Number of times each compression method has been used.
   /// 0 = uncompressed, 1 = lowercase_ascii, 2 = LZ4
   pub compression_algorithms: [i64; 3],
 
-  /// Total number of suffix bytes before compression.
+  /// Combined length of the decoded suffix and suffix-length buffers.
   pub total_uncompressed_block_suffix_bytes: i64,
 
-  /// Total number of bytes used to store term stats (not including
-  /// [`PostingsReaderBase`](crate::core::codecs::postings_reader_base::PostingsReaderBase)).
+  /// Bytes in the term statistics streams, excluding their length prefixes.
   pub total_block_stats_bytes: i64,
 
-  /// Total bytes stored by
-  /// [`PostingsReaderBase`](crate::core::codecs::postings_reader_base::PostingsReaderBase)
-  /// and frame metadata.
+  /// Remaining block bytes after subtracting the stored suffix sections
+  /// and statistics streams, including headers and postings metadata.
   pub total_block_other_bytes: i64,
 
   /// Segment name.

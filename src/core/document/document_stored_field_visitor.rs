@@ -43,7 +43,7 @@ impl Default for DocumentStoredFieldVisitor<'_> {
 }
 
 impl<'a> DocumentStoredFieldVisitor<'a> {
-  /// Load all fields
+  /// Loads every stored field visited.
   pub fn new() -> Self {
     Self {
       doc: Document::default(),
@@ -51,7 +51,7 @@ impl<'a> DocumentStoredFieldVisitor<'a> {
     }
   }
 
-  /// Load only selected fields
+  /// Loads only stored fields whose names occur in `fields`.
   pub fn with_fields(fields: &'a HashSet<String>) -> Self {
     Self {
       doc: Document::default(),
@@ -62,11 +62,11 @@ impl<'a> DocumentStoredFieldVisitor<'a> {
   pub fn get_document_ref(&self) -> &Document {
     &self.doc
   }
-  /// Consume this visitor and retrieve the visited document.
-  ///
-  /// Returns a [`Document`] populated with stored fields.
-  /// Note that only the stored information in the field instances is valid;
-  /// data such as indexing options, term vector options, etc. is not set.
+  /// Consumes the visitor and returns the collected stored values.
+  /// For strings the visitor also copies the field's index options,
+  /// omit-norms flag and term-vector flag. Numeric and binary values use
+  /// stored-only types. The resulting document does not reconstruct all
+  /// of the field settings used at indexing time.
   pub fn get_document_owner(self) -> Document {
     self.doc
   }

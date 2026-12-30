@@ -33,7 +33,8 @@ impl<'a, T, C: Comparator<T>> ArrayTimSorter<'a, T, C>
 where
   T: Copy,
 {
-  /// Creates a TimSort adapter for the given slice and comparator.
+  /// Creates a TimSort adapter for the slice and comparator. The first save
+  /// normally reserves `max_temp_slots` for temporary copies.
   pub fn new(
     arr: &'a mut [T],
     comparator: C,

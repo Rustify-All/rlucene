@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 use crate::core::search::knn_collector::KnnCollector;
-/// Shares the default behavior for collecting kNN results and returning the top hits.
+/// Shares the requested `k`, visit limit and visited count across kNN collector implementations.
+/// The default early-termination check triggers at the limit. Each collector decides how to
+/// retain matches and return its hits.
 pub trait AbstractKnnCollector: KnnCollector {
   fn num_collected(&self) -> usize;
   fn base(&self) -> &AbstractKnnCollectorBase;

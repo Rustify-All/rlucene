@@ -15,14 +15,19 @@
  * limitations under the License.
  */
 use crate::core::util::error::lucene_error::Result;
+/// A fallible cursor. A successful `next` yields an item or `None` at the end.
 pub trait IteratorExt {
   type Item;
   fn next(&mut self) -> Result<Option<Self::Item>>;
+  /// The default allows another attempt without looking ahead. Use the
+  /// result of [`Self::next`] to detect exhaustion in that case.
   fn has_next(&self) -> Result<bool> {
     Ok(true)
   }
 }
 
+/// Borrows items in vector order. Its lookahead checks the current position
+/// against the length without consuming an element.
 pub struct VecIter<'a, T> {
   data: &'a Vec<T>,
   pos: usize,

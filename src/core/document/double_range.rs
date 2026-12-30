@@ -79,7 +79,10 @@ impl DoubleRange {
     Ok(ft)
   }
 
-  /// Updates the range using independently supplied arrays, vectors, or slices.
+  /// Replaces the lower and upper bounds using arrays, vectors or slices.
+  /// Each must supply one coordinate per original dimension. The number of
+  /// dimensions cannot change and each minimum must be at most its maximum. A
+  /// NaN endpoint is rejected.
   pub fn set_range_values<L, U>(&mut self, min: L, max: U) -> Result<()>
   where
     L: AsRef<[f64]>,
@@ -149,18 +152,11 @@ impl DoubleRange {
     }
   }
 
-  /// Create a query for matching indexed ranges that intersect the defined range.
+  /// Matches indexed ranges that overlap the query in every dimension.
+  /// Touching endpoints count as an intersection.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `f64::NEG_INFINITY`.
-  /// - `max`: array of max values. Accepts `f64::INFINITY`.
-  ///
-  /// # Returns
-  /// Query for matching intersecting ranges (overlap, within, or contains).
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `f64::NEG_INFINITY`
+  /// or `f64::INFINITY` for an unbounded side. NaN bounds are rejected.
   pub fn new_intersects_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -170,18 +166,11 @@ impl DoubleRange {
     Self::new_relation_query(field, min, max, QueryType::Intersects)
   }
 
-  /// Create a query for matching indexed ranges that contain the defined range.
+  /// Matches indexed ranges that contain the entire query, including
+  /// ranges with equal bounds.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `BitUtil::F64_MIN_VALUE`.
-  /// - `max`: array of max values. Accepts `f64::MAX`.
-  ///
-  /// # Returns
-  /// Query for matching ranges that contain the defined range.
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `f64::NEG_INFINITY`
+  /// or `f64::INFINITY` for an unbounded side. NaN bounds are rejected.
   pub fn new_contains_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -191,18 +180,11 @@ impl DoubleRange {
     Self::new_relation_query(field, min, max, QueryType::Contains)
   }
 
-  /// Create a query for matching indexed ranges that are within the defined range.
+  /// Matches indexed ranges that lie entirely within the query. Equal
+  /// bounds are allowed.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `BitUtil::F64_MIN_VALUE`.
-  /// - `max`: array of max values. Accepts `f64::MAX`.
-  ///
-  /// # Returns
-  /// Query for matching ranges within the defined range.
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `f64::NEG_INFINITY`
+  /// or `f64::INFINITY` for an unbounded side. NaN bounds are rejected.
   pub fn new_within_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -212,20 +194,12 @@ impl DoubleRange {
     Self::new_relation_query(field, min, max, QueryType::Within)
   }
 
-  /// Create a query for matching indexed ranges that cross the defined range. A cross relation is
-  /// any set of ranges that are not disjoint and not wholly contained by the query. Effectively,
-  /// it is the complement of union(WITHIN, DISJOINT).
+  /// Matches indexed ranges that intersect the query in every dimension
+  /// and extend beyond it in at least one dimension. This includes a range
+  /// that strictly contains the query.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `BitUtil::F64_MIN_VALUE`.
-  /// - `max`: array of max values. Accepts `f64::MAX`.
-  ///
-  /// # Returns
-  /// Query for matching ranges that cross the defined range.
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `f64::NEG_INFINITY`
+  /// or `f64::INFINITY` for an unbounded side. NaN bounds are rejected.
   pub fn new_crosses_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -353,7 +327,7 @@ impl fmt::Display for DoubleRange {
   }
 }
 
-/// Validates the arguments.
+/// Checks that the two bound arrays describe the same one to four dimensions.
 fn check_args(min: &[f64], max: &[f64]) -> Result<()> {
   if min.is_empty() || max.is_empty() {
     return Err(LuceneError::illegal_argument(
@@ -379,10 +353,11 @@ pub(crate) fn encode_range(min: &[f64], max: &[f64]) -> Result<Vec<u8>> {
   Ok(bytes)
 }
 
-/// Encodes the ranges into a sortable byte array (`f64::NAN` not allowed).
-///
-/// Example for 4 dimensions (8 bytes per dimension value):
-/// minD1 ... minD4 | maxD1 ... maxD4
+/// Encodes each lower bound followed in the second half by its matching
+/// upper bound. For four dimensions the layout is
+/// `min1 min2 min3 min4 max1 max2 max3 max4`, with 8 bytes per bound.
+/// Each lower bound must be at most its corresponding upper bound.
+/// NaN endpoints are rejected.
 pub fn verify_and_encode(min: &[f64], max: &[f64], bytes: &mut [u8]) -> Result<()> {
   for d in 0..min.len() {
     let i = d * BYTES;
@@ -438,6 +413,7 @@ impl RangeFieldQueryBase for DoubleRangeFieldQuery {
   }
 }
 
+/// Decodes the minimum and maximum of one dimension and formats them as `[min:max]`.
 fn to_string(ranges: &[u8], dimension: usize) -> String {
   format!(
     "[{} : {}]",

@@ -40,11 +40,9 @@ use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Utility type to help extract the set of sub queries that have matched from a larger query.
-///
-/// Individual subqueries may be wrapped using [`NamedMatches::wrap_query`], and the matching
-/// queries for a particular document can then be pulled from the parent query's [`Matches`]
-/// value by calling [`NamedMatches::find_named_matches`].
+/// Identifies matching subqueries by name. Use [`NamedMatches::wrap_query`] to
+/// name subqueries, then call [`NamedMatches::find_named_matches`] on the parent
+/// query’s [`Matches`] for a document.
 pub struct NamedMatches<
   'a,
   IRC: IndexReaderContext + 'static = LeafReaderContext<
@@ -116,7 +114,8 @@ impl<IRC: IndexReaderContext + 'static, SIM> NamedMatches<'_, IRC, SIM>
 where
   SIM: Similarity,
 {
-  /// Finds all [`NamedMatches`] in a [`Matches`] tree.
+  /// Visits the root and descendants in breadth-first order, borrowing every
+  /// named match encountered. Repeated names are preserved.
   pub fn find_named_matches<'a, 'b>(
     matches: &'b QueryWeightMatches<'a, IRC, SIM>,
   ) -> Vec<&'b NamedMatches<'a, IRC, SIM>>

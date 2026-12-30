@@ -27,39 +27,33 @@ pub trait RawTermVectors {
   fn raw_term_vectors_mut(&mut self) -> Result<&mut DefaultTermVectorsReader<Self::IndexInput>>;
   fn raw_term_vectors(&self) -> Result<&DefaultTermVectorsReader<Self::IndexInput>>;
 }
-/// API for reading term vectors.
-///
-/// **NOTE**: This struct is not thread-safe and should only be consumed in the thread where it
-/// was acquired.
+/// Reads term vectors. Use each reader on the thread that acquired it.
 pub trait TermVectors: RawTermVectors {
-  /// Optional method: Give a hint to this [`TermVectors`] instance that the given document will
-  /// be read in the near future. This typically delegates to [`IndexInput::prefetch`] and is
-  /// useful to parallelize I/O across multiple documents.
+  /// Hints that the given document will be read soon. The default does nothing. Codecs
+  /// can use [`IndexInput::prefetch`] to overlap I/O for several documents.
   ///
-  /// NOTE: This API is expected to be called on a small enough set of doc IDs that they could all
-  /// fit in the page cache. If you plan on retrieving a very large number of documents, it may be a
-  /// good idea to perform calls to [`Self::prefetch`] and [`Self::get`] in batches instead of
-  /// prefetching all documents up-front.
+  /// Keep the prefetched data small enough to fit in the page cache. For large requests,
+  /// prefetch a batch and read it with [`Self::get`] before prefetching the next batch.
   fn prefetch(&mut self, _doc_id: i32) -> Result<()> {
     Ok(())
   }
   /// The associated [`Fields`] type.
   type Fields: Fields;
-  /// Returns term vectors for this document, or `None` if term vectors were not indexed.
-  ///
-  /// The returned [`Fields`] instance acts like a single-document inverted index (the `doc_id` will be
-  /// `0`). If offsets are available they are in an [`OffsetAttribute`](crate::core::analysis::token_attributes::offset_attribute::OffsetAttribute) available from the [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum).
+  /// Returns the term vectors for `doc`, or `None` if none were indexed.
+  /// The [`Fields`] view acts like a single-document inverted index with
+  /// document ID zero. When offsets were stored, read them with the postings
+  /// iterator's `start_offset` and `end_offset` methods after advancing a position.
   fn get(&mut self, doc: i32) -> Result<Option<Self::Fields>>;
-  /// Returns term vectors for this document, or `None` if term vectors were not indexed.
-  ///
-  /// The returned [`Fields`] instance acts like a single-document inverted index (the `doc_id` will be
-  /// `0`). If offsets are available they are in an [`OffsetAttribute`](crate::core::analysis::token_attributes::offset_attribute::OffsetAttribute) available from the [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum).
+  /// Term dictionary type used for term vectors.
   type Terms: Terms;
+  /// Returns the terms for `field` in the vector for `doc`. A missing vector
+  /// or a missing field yields `None`.
   fn get_field_terms(
     &mut self,
     doc: i32,
     field: &str,
   ) -> Result<Option<<Self::Fields as Fields>::Terms>>;
+  /// Looks up the field only when the document has a term vector.
   fn default_get_field_terms(
     &mut self,
     doc: i32,
@@ -71,7 +65,8 @@ pub trait TermVectors: RawTermVectors {
     }
   }
 }
-/// Instance that never returns term vectors
+/// An empty view that returns `None` for every document and field. There is no underlying
+/// raw term-vector reader.
 #[derive(Default)]
 pub struct EmptyTermVectors;
 
@@ -109,6 +104,7 @@ impl TermVectors for EmptyTermVectors {
 }
 
 pub enum OptionalTermVectors<T> {
+  /// Supplies no term vectors for any document.
   Empty,
   Reader(T),
 }

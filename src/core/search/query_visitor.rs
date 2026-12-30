@@ -31,25 +31,17 @@ pub trait QueryVisitor {
   where
     Self: 'a;
 
-  /// Called by leaf queries that match on specific terms.
-  ///
-  /// # Parameters
-  ///
-  /// - `query`: the leaf query
-  /// - `terms`: the terms the query will match on
+  /// Receives a leaf query and the specific terms it matches. The default
+  /// ignores both, so visitors can implement only the callbacks they need.
   fn consume_terms<T: Borrow<Term>>(&mut self, _query: QueryRef<'_>, _terms: &[T]) -> Result<()> {
     Ok(())
   }
 
-  /// Called by leaf queries that match a set of terms described by an automaton.
+  /// Receives a leaf query, a field and a supplier for the automaton that
+  /// describes the matching terms. The default forwards `query` to
+  /// [`Self::visit_leaf`] without invoking the supplier.
   ///
-  /// # Parameters
-  ///
-  /// - `query`: the leaf query
-  /// - `field`: the field queried against
-  /// - `automaton`: a supplier for an automaton defining which terms match
-  ///
-  /// Experimental.
+  /// This API is experimental.
   fn consume_terms_matching<A>(
     &mut self,
     query: QueryRef<'_>,
@@ -59,14 +51,12 @@ pub trait QueryVisitor {
   where
     A: Fn() -> Result<Option<ByteRunAutomaton>>,
   {
-    self.visit_leaf(query) // default impl for backward compatibility
+    self.visit_leaf(query) // Preserve leaf notifications without building the automaton.
   }
 
-  /// Called by leaf queries that do not match on terms.
-  ///
-  /// # Parameters
-  ///
-  /// - `query`: the query
+  /// Visits a leaf query without enumerating its terms. This includes
+  /// leaves that match without terms and the default handling of automaton
+  /// queries. The default does nothing.
   fn visit_leaf(&mut self, _query: QueryRef<'_>) -> Result<()> {
     Ok(())
   }
@@ -89,8 +79,8 @@ pub trait QueryVisitor {
 
   /// Pulls a visitor instance for visiting child clauses of a query.
   ///
-  /// The default implementation returns this visitor, unless `occur` is equal to
-  /// [`Occur::MustNot`] in which case it returns [`EMPTY_VISITOR`].
+  /// The [`default helper`](Self::default_get_sub_visitor) borrows this visitor for
+  /// positive clauses and returns [`DefaultQueryVisitor::Empty`] for [`Occur::MustNot`].
   ///
   /// # Parameters
   ///
@@ -98,7 +88,7 @@ pub trait QueryVisitor {
   /// - `parent`: the query visited
   fn get_sub_visitor<'a>(&'a mut self, occur: Occur, parent: QueryRef<'_>) -> Self::SubVisitor<'a>;
 
-  /// Default implementation of [`QueryVisitor::get_sub_visitor`].
+  /// Helper for [`QueryVisitor::get_sub_visitor`] that skips prohibited clauses.
   fn default_get_sub_visitor<'a>(
     &'a mut self,
     occur: Occur,
@@ -112,7 +102,7 @@ pub trait QueryVisitor {
   }
 }
 
-/// The visitor returned by the default `get_sub_visitor` implementation.
+/// Visitor returned by [`QueryVisitor::default_get_sub_visitor`].
 pub enum DefaultQueryVisitor<'a, V>
 where
   V: ?Sized,
@@ -229,11 +219,9 @@ where
   }
 }
 
-/// Builds a [`QueryVisitor`] instance that collects all terms that may match a query.
-///
-/// # Parameters
-///
-/// - `term_set`: a set to add collected terms to
+/// Collects explicitly reported terms from non-prohibited clauses into `term_set`.
+/// Duplicates are inserted only once. This visitor does not expand automata or
+/// consult the index to discover additional matching terms.
 pub fn term_collector(term_set: &mut HashSet<Term>) -> impl QueryVisitor + use<'_> {
   TermCollector::Collector(term_set)
 }

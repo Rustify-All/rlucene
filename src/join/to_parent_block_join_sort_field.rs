@@ -593,7 +593,7 @@ impl ParentComparator<TermOrdValComparator> {
   }
 }
 
-// Each numeric comparator overrides getLeafComparator to open the parent values.
+// Each numeric leaf comparator reads the selected child values through the parent view.
 // Pruning is disabled, so the leaf does not need a second cursor.
 macro_rules! numeric_comparator {
   ($parent:ident, $leaf:ident::$new:ident, $min:ident, $max:ident, $empty:ident $(, $filter:ident)?) => {
@@ -639,7 +639,8 @@ numeric_comparator!(
   LongMax,
   LongEmpty
 );
-// Undo the NumericUtils sortability after selecting the parent's value.
+// Select the minimum or maximum in sortable integer order, then convert
+// the chosen float or double back to its raw bits for the leaf comparator.
 numeric_comparator!(
   FloatComparator,
   FloatLeafComparator::with_doc_values,

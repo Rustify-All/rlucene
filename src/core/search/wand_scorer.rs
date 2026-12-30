@@ -35,45 +35,31 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::math_util::MathUtil;
 use smallvec::SmallVec;
 
-/// Implements the WAND (Weak AND) algorithm for dynamic pruning as described in
-/// “Efficient Query Evaluation using a Two-Level Retrieval Process”
-/// by Broder, Carmel, Herscovici, Soffer and Zien.
-///
-/// It is enhanced with techniques from
+/// Implements WAND (Weak AND) for dynamic pruning, as described in
+/// “Efficient Query Evaluation using a Two-Level Retrieval Process” by
+/// Broder, Carmel, Herscovici, Soffer and Zien. Block-level bounds follow
 /// “Faster Top-k Document Retrieval Using Block-Max Indexes” by Ding and Suel.
 ///
-/// For [`ScoreMode::TopScores`], this scorer maintains a feedback loop with the
-/// collector in order to know, at any time, the minimum score that is required
-/// for a hit to be competitive.
+/// The score mode selects `TOP_SCORES` before iteration. In
+/// [`ScoreMode::TopScores`] the collector can raise the minimum competitive
+/// score. Bounds from [`Scorer::get_max_score`] allow the approximation to
+/// skip blocks that cannot reach that threshold. Other modes skip block-max
+/// pruning but still enforce the minimum number of matching clauses.
 ///
+/// Three collections refer to the same array of sub-scorers.
 ///
-/// The implementation supports both:
-/// - `min_competitive_score` by enforcing `∑ max_score >= min_competitive_score`
-/// - `min_should_match` by enforcing `freq >= min_should_match`
+/// - `head` is a min-heap by document ID. Its earliest document becomes
+///   the next candidate.
+/// - `lead` links the scorers moved from the head onto that candidate,
+///   plus any tail scorers subsequently found to match.
+/// - `tail` holds lagging scorers. Its heap puts the largest scaled maximum
+///   score first, breaking ties in favor of lower cost.
 ///
-/// It keeps sub-scorers in three different places:
-/// - **tail**: a heap that contains scorers that are *behind* the desired doc ID,
-///   ordered by cost so that the least costly ones can be advanced first.
-/// - **lead**: a linked list of scorers that are positioned on the desired doc ID
-/// - **head**: a heap that contains scorers which are *beyond* the desired doc ID,
-///   ordered by doc ID in order to move quickly to the next candidate.
-///
-///
-/// When `score_mode == ScoreMode::TopScores`, it leverages
-/// [`Scorer::get_max_score`] from each scorer in order to know when it may call
-/// [`DocIdSetIterator::advance`] rather than [`DocIdSetIterator::next_doc`] to move
-/// to the next competitive hit.
-///
-/// When `score_mode != ScoreMode::TopScores`, block-max scoring related logic is skipped.
-///
-/// Finding the next match consists of:
-/// 1. Setting the desired doc ID to the least entry in `head`.
-/// 2. Advancing `tail` until there is a match, by meeting the configured
-///    constraints:
-///    - `freq >= min_should_match`
-///    - and/or `∑ max_score >= min_competitive_score`.
-///
-/// `TOP_SCORES` is selected from the score mode before document iteration starts.
+/// Confirmation advances the tail one scorer at a time until both the clause
+/// count and the score bound suffice. It rejects the candidate as soon as
+/// even the entire remaining tail cannot make up either shortfall. A confirmed
+/// candidate may still have matching clauses in the tail. Scoring or requesting
+/// children advances them all to account for every contribution.
 pub struct WANDScorer<S, const TOP_SCORES: bool> {
   disi: TwoPhaseIteratorAsDocIdSetIterator<TwoPhaseIteratorImpl<S, TOP_SCORES>>,
 }
@@ -107,12 +93,13 @@ where
 
   fn score(&mut self) -> Result<f32> {
     let disi = &mut self.disi.two_phase_iterator.approximation;
-    // we need to know about all matches
+    // Include clauses left in the tail after confirmation.
     disi.advance_all_tail()?;
     let mut lead_score = disi.lead_score;
 
     if !TOP_SCORES {
-      // Sum the leads here. TOP_SCORES already accumulated them during matching.
+      // In top-score mode add_lead already accumulated each contribution.
+      // In other modes sum the complete lead list now.
       let mut cur = disi.lead;
       while let Some(idx) = cur {
         lead_score += disi.all_scorers[idx].scorer.score()? as f64;
@@ -124,8 +111,7 @@ where
   }
 
   fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
-    // Let this disjunction know about the new min score so that it can skip
-    // over clauses that produce low scores.
+    // Raise the scaled threshold used to skip blocks and reject candidates.
     let disi = &mut self.disi.two_phase_iterator.approximation;
     debug_assert_eq!(
       disi.score_mode,
@@ -300,32 +286,31 @@ where
 
 pub struct DocIdSetIteratorImpl<S, const TOP_SCORES: bool> {
   all_scorers: Box<[DisiWrapper<S>]>,
-  // Current document of the lead scorers.
+  // Candidate document ID selected by the approximation.
   doc: i32,
   score_mode: ScoreMode,
   // Last document covered by the current maximum score bounds.
   upto: i32,
-  /// priority queue of scorers that are too advanced compared to the current
-  /// doc. Ordered by doc ID.
+  /// Heap ordered by document ID. Entries on the candidate leave this heap
+  /// when confirmation starts.
   pub(crate) head: DisiPriorityQueue,
-  /// list of scorers which 'lead' the iteration and are currently
-  /// positioned on 'doc'. This is sometimes called the 'pivot' in
-  /// some descriptions of WAND (Weak AND).
+  /// First index in the linked list of scorers on the candidate (the pivot).
+  /// Before iteration all scorers are linked here at document ID `-1`.
   pub(crate) lead: Option<usize>,
   pub(crate) freq: usize,
   pub(crate) lead_cost: i64,
-  /// score of the leads
+  /// Sum accumulated as scorers join the lead list in top-score mode.
   pub(crate) lead_score: f64,
-  /// priority queue of scorers which are behind the current doc.
-  /// Ordered by maximum score.
+  /// Heap of lagging scorer indices. Only the first `tail_size` entries are
+  /// active. The largest scaled score bound wins, then the lowest cost.
   pub(crate) tail: Vec<usize>,
-  /// sum of max scores of scorers in tail
+  /// Sum of the scaled maximum scores in the active tail.
   pub(crate) tail_max_score: i64,
   pub(crate) tail_size: usize,
-  /// scaled min competitive score
+  /// Minimum competitive score scaled down to an integer threshold.
   min_competitive_score: i64,
   pub(crate) min_should_match: usize,
-  /// cost from Lucene
+  /// Estimated iteration cost from clause costs and the minimum match count.
   pub(crate) cost: i64,
   /// The scaling factor used to encode scores.
   scaling_factor: i32,
@@ -379,7 +364,8 @@ where
       all_scorers.push(DisiWrapper::new(scorer)?);
     }
 
-    // Once a scorer leads, at most the other scorers can be ahead of the current document.
+    // Before confirmation the head can hold every scorer, including those
+    // on the current candidate.
     let head = DisiPriorityQueue::new(num_scorers);
     let tail = vec![0usize; num_scorers];
 
@@ -388,7 +374,7 @@ where
       all_scorers: all_scorers.into_boxed_slice(),
       doc: -1,
       score_mode,
-      // The first advance or next_doc computes the block boundary.
+      // The first advance computes the initial block boundary in top-score mode.
       upto: -1,
       head,
       lead: None,
@@ -405,11 +391,8 @@ where
     };
 
     for idx in 0..num_scorers {
-      // Ideally we would pass `true` for `ScoreMode::TopScores` and `false` otherwise, but this would
-      // break the optimization as there could then be 3 different impls of DocIdSetIterator
-      // (ImpactsEnum, PostingsEnum and <Else>). So we pass true to favor disjunctions sorted by
-      // descending score, as opposed to non-scoring disjunctions whose `min_should_match` is greater
-      // than 1.
+      // Start every scorer on the lead list at document ID -1. The first
+      // advance partitions them without trying to score an unpositioned hit.
       this.add_unpositioned_lead(idx);
     }
 
@@ -417,7 +400,8 @@ where
 
     Ok(this)
   }
-  /// Add a disi to the linked list of leads.
+  /// Prepend a matching scorer, increment the count and, for top scores,
+  /// add its score to the running sum.
   fn add_lead(&mut self, lead_idx: usize) -> Result<()> {
     self.all_scorers[lead_idx].next = self.lead;
     self.lead = Some(lead_idx);
@@ -428,14 +412,15 @@ where
     }
     Ok(())
   }
-  /// Add a disi to the linked list of leads.
+  /// Link a scorer before iteration without calling its scoring method.
   fn add_unpositioned_lead(&mut self, lead_idx: usize) {
     debug_assert!(self.all_scorers[lead_idx].doc == -1);
     self.all_scorers[lead_idx].next = self.lead;
     self.lead = Some(lead_idx);
     self.freq += 1;
   }
-  /// Make sure all disis in 'head' are on or after 'target'.
+  /// Offer the previous leads to the tail. Advance each scorer that cannot
+  /// stay there to at least `target` and put it in the head.
   fn push_back_leads(&mut self, target: i32) -> Result<()> {
     let mut cur = self.lead;
     while let Some(idx) = cur {
@@ -452,7 +437,8 @@ where
     Ok(())
   }
 
-  /// Make sure all disis in 'head' are on or after 'target'.
+  /// Move head entries below `target` through the tail and advance any evicted
+  /// entries. Return the earliest remaining head index, if any.
   fn advance_head(&mut self, target: i32) -> Result<Option<usize>> {
     let mut head_top = self.head.top();
 
@@ -476,6 +462,8 @@ where
     Ok(head_top)
   }
 
+  /// Advances the selected tail scorer to the candidate document. A match joins
+  /// the lead list, while a later document goes back into the head heap.
   fn advance_tail(&mut self, idx: usize) -> Result<()> {
     let new_doc = self.all_scorers[idx].scorer.advance(self.doc)?;
     self.all_scorers[idx].doc = new_doc;
@@ -488,22 +476,19 @@ where
 
     Ok(())
   }
-  /// Pop the entry from the 'tail' that has the greatest score contribution,
-  /// advance it to the current doc and then add it to 'lead' or 'head' depending on whether it matches.
+  /// Advance the highest-priority tail scorer. Matches join the leads and
+  /// scorers that overshoot the candidate go to the head.
   fn advance_tail_top(&mut self) -> Result<()> {
     let top = self.pop_tail();
     self.advance_tail(top)
   }
   fn update_max_scores(&mut self, target: i32) -> Result<()> {
     let mut new_upto = NO_MORE_DOCS;
-    // If we have entries in 'head', we treat them all as leads and take the minimum of their next
-    // block boundaries as a next boundary.
-    // We don't take entries in 'tail' into account on purpose: 'tail' is supposed to contain the
-    // least score contributors, and taking them into account might not move the boundary fast
-    // enough, so we'll waste CPU re-computing the next boundary all the time.
-    // Likewise, we ignore clauses whose cost is greater than the lead cost to avoid recomputing
-    // per-window max scores over and over again. In the event when this makes us compute `upto` as
-    // NO_MORE_DOCS, this scorer will effectively implement WAND rather than block-max WAND.
+    // Use the earliest block end among head scorers costing at most lead_cost.
+    // A scorer already beyond that boundary cannot shorten the window. Avoid
+    // letting costly clauses or small tail contributions force frequent bound
+    // recomputation. If no finite boundary emerges even after the tail fallback,
+    // the remaining documents use ordinary WAND bounds.
     {
       let iter = self.head.iter();
       for idx in iter {
@@ -515,8 +500,8 @@ where
         }
       }
     }
-    // Only look at the tail if none of the `head` clauses had a block we could reuse and if its
-    // cost is less than or equal to the lead cost.
+    // If the head yielded no finite boundary, consider just the top tail
+    // scorer, subject to the same cost limit.
     if new_upto == NO_MORE_DOCS
       && self.tail_size > 0
       && self.all_scorers[self.tail[0]].cost <= self.lead_cost
@@ -533,7 +518,7 @@ where
     self.upto = new_upto;
 
     {
-      // Now update the max scores of clauses that are before `upto`.
+      // Refresh bounds for head clauses on or before the inclusive block end.
       let iter = self.head.iter();
       for idx in iter {
         let w = &mut self.all_scorers[idx];
@@ -558,8 +543,8 @@ where
 
       self.tail_max_score += self.all_scorers[idx].scaled_max_score;
     }
-    // We need to make sure that entries in 'tail' alone cannot match
-    // a competitive hit.
+    // Advance the strongest tail entries into the head until the remaining
+    // tail alone falls below the competitive score or is empty.
     while self.tail_size > 0 && self.tail_max_score >= self.min_competitive_score {
       let idx = self.pop_tail();
 
@@ -571,8 +556,8 @@ where
     Ok(())
   }
 
-  /// Updates `upto` and the maximum scores of sub-scorers so that `upto` is at least the next candidate after `target`,
-  /// i.e. the top of `head`.
+  /// Refresh score bounds until the head’s earliest candidate lies in the
+  /// current block or the last possible block has been reached.
   fn move_to_next_block(&mut self, mut target: i32) -> Result<()> {
     debug_assert!(self.lead.is_none());
 
@@ -613,10 +598,10 @@ where
 
     Ok(())
   }
-  /// Set 'doc' to the next potential match, and move all disis of 'head' that are on this doc into 'lead'.
+  /// Move the head entries on the already selected document into the lead list.
   fn move_to_next_candidate(&mut self) -> Result<()> {
-    // The top of `head` defines the next potential match
-    // pop all documents which are on this doc
+    // Initialize the lead count and score from the first entry. Fold in
+    // all other head entries with the same document ID below.
     let lead_idx = self.head.pop(&self.all_scorers);
     self.lead = Some(lead_idx);
     debug_assert!(self.doc == self.all_scorers[lead_idx].doc);
@@ -645,11 +630,9 @@ where
 
   /// Advance all entries from the tail to know about all matches on the current doc.
   fn advance_all_tail(&mut self) -> Result<()> {
-    // we return the next doc when the sum of the scores of the potential
-    // matching clauses is high enough but some of the clauses in 'tail' might
-    // match as well
-    // since we are advancing all clauses in tail, we just iterate the array
-    // without reorganizing the PQ
+    // Confirmation may stop once enough clauses match. For a complete score
+    // or child list, advance every remaining entry. Walking the active array
+    // directly saves repairing a heap that is about to be emptied.
     for i in (0..self.tail_size).rev() {
       self.advance_tail(self.tail[i])?;
     }
@@ -659,14 +642,16 @@ where
     Ok(())
   }
 
-  /// Insert an entry in 'tail' and evict the least-costly scorer if full.
+  /// Keep the enlarged tail if it still fails either the score or clause-count
+  /// requirement. Otherwise return the highest-priority scorer among the new
+  /// entry and the current root for advancement.
   fn insert_tail_with_overflow(&mut self, s: usize) -> Option<usize> {
     let s_score = self.all_scorers[s].scaled_max_score;
 
     if self.tail_max_score + s_score < self.min_competitive_score
       || self.tail_size + 1 < self.min_should_match
     {
-      // we have free room for this new entry
+      // Even together these clauses cannot satisfy both requirements.
       self.add_tail(s);
       self.tail_max_score += s_score;
       None
@@ -677,7 +662,7 @@ where
       if !Self::greater_max_score(&self.all_scorers[top], &self.all_scorers[s]) {
         Some(s)
       } else {
-        // swap top and s
+        // Keep the new entry in the tail and advance the old root.
         self.tail[0] = s;
         Self::down_heap_max_score(&mut self.tail, self.tail_size, &self.all_scorers);
         self.tail_max_score =
@@ -687,14 +672,16 @@ where
     }
   }
 
-  /// Add an entry to 'tail'. Fails if over capacity.
+  /// Append a scorer index to the preallocated tail and restore heap order.
+  /// The caller accounts for its scaled maximum score.
   fn add_tail(&mut self, idx: usize) {
     self.tail[self.tail_size] = idx;
     Self::up_heap_max_score(&mut self.tail, self.tail_size, &self.all_scorers);
     self.tail_size += 1;
   }
 
-  /// Pop the least-costly scorer from 'tail'.
+  /// Remove the largest scaled score bound, preferring lower cost on ties,
+  /// and subtract its contribution from the tail sum.
   fn pop_tail(&mut self) -> usize {
     debug_assert!(self.tail_size > 0);
     let result = self.tail[0];
@@ -764,8 +751,8 @@ where
       w1.cost < w2.cost
     }
   }
-  // Returns a `bool` so it can be called from an assertion.
-  // the return value is useless: it always returns true
+  // Check the heap and lead invariants in debug assertions. Return Ok(true)
+  // for the enclosing assertion and propagate scoring or arithmetic errors.
   fn ensure_consistent(&mut self) -> Result<bool> {
     if TOP_SCORES {
       let mut max_score_sum: i64 = 0;
@@ -795,8 +782,8 @@ where
         lead_scores.push(w.scorer.score()?);
         cur = w.next;
       }
-      // Make sure to recompute the sum in the same order to get the same floating point rounding
-      // errors.
+      // Reverse the prepended list to reproduce the original addition order
+      // and hence the same floating-point rounding.
       lead_scores.reverse();
 
       let mut recomputed_lead_score = 0f64;
@@ -860,7 +847,7 @@ where
   }
 
   fn advance(&mut self, target: i32) -> Result<i32> {
-    // Move 'lead' iterators back to the tail
+    // Offer previous leads to the tail and advance any displaced entries.
     self.push_back_leads(target)?;
     // Make sure `head` is also on or beyond `target`
     let mut head_top = self.advance_head(target)?;
@@ -968,8 +955,7 @@ where
       {
         return Ok(false);
       } else {
-        // a match on doc is still possible, try to
-        // advance scorers from the tail
+        // The tail can still make up both shortfalls. Try its strongest scorer.
         let prev_lead = approx.lead;
         approx.advance_tail_top()?;
 
@@ -1025,11 +1011,9 @@ pub(crate) fn scaling_factor(f: f32) -> Result<i32> {
     Ok(FLOAT_MANTISSA_BITS - 1 - exp)
   }
 }
-/// Scale maximum scores into an unsigned integer in order to avoid overflows
-/// (only the lower 32 bits of the `u64` are used) and to prevent
-/// floating-point arithmetic errors.
-///
-/// Values are rounded **up** to ensure that no competitive matches are missed.
+/// Scale a nonnegative maximum score by a power of two. Round **up** and
+/// cap at `2^24 - 1`. Store the result in `i64` so that a sum of these bounds
+/// can be updated without accumulating floating-point rounding errors.
 pub(crate) fn scale_max_score(max_score: f32, scaling_factor: i32) -> i64 {
   debug_assert!(!max_score.is_nan());
   debug_assert!(max_score >= 0.0);
@@ -1037,8 +1021,8 @@ pub(crate) fn scale_max_score(max_score: f32, scaling_factor: i32) -> i64 {
   let scaled = (max_score as f64) * (2f64.powi(scaling_factor));
 
   if scaled > MAX_SCALED_SCORE as f64 {
-    // This happens if one scorer returns +Infty as a max score, or if the scorer returns greater
-    // max scores locally than globally - which shouldn't happen with well-behaved scorers
+    // Saturate infinite bounds and local maxima that exceed the range
+    // selected from the aggregate global bound.
     return MAX_SCALED_SCORE;
   }
   // Round up to preserve the upper bound. The capped result fits exactly in i64.

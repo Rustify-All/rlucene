@@ -49,7 +49,9 @@ impl Rectangle {
   /// when comparing the returned latitude to a boundary.
   pub const AXISLAT_ERROR: f64 =
     (0.1f64 / GeoUtils::EARTH_MEAN_RADIUS_METERS) * 180.0 / std::f64::consts::PI;
-  /// Constructs a bounding box by first validating the provided latitude and longitude coordinates
+  /// Validates all coordinates in decimal degrees. The caller must supply
+  /// `min_lat <= max_lat`, checked by a debug assertion. Reversed longitudes
+  /// represent a box that crosses the dateline.
   pub fn new(min_lat: f64, max_lat: f64, min_lon: f64, max_lon: f64) -> Result<Self> {
     GeoUtils::check_latitude(min_lat)?;
     GeoUtils::check_latitude(max_lat)?;
@@ -70,7 +72,8 @@ impl Rectangle {
   pub fn crosses_dateline(&self) -> bool {
     self.max_lon < self.min_lon
   }
-  /// Returns `true` if the point (`lat`, `lon`) lies within the given bounds.
+  /// Tests inclusive bounds for a single nonwrapping box. Split a longitude
+  /// range crossing the dateline before calling this helper.
   pub fn contains_point(
     lat: f64,
     lon: f64,
@@ -81,7 +84,9 @@ impl Rectangle {
   ) -> bool {
     lat >= min_lat && lat <= max_lat && lon >= min_lon && lon <= max_lon
   }
-  /// Compute Bounding Box for a circle using WGS-84 parameters
+  /// Computes a spherical bounding box using the mean Earth radius. The
+  /// center is in degrees and the radius in meters. A circle reaching a
+  /// pole spans all longitudes.
   pub fn from_point_distance(center_lat: f64, center_lon: f64, radius_meters: f64) -> Result<Self> {
     GeoUtils::check_latitude(center_lat)?;
     GeoUtils::check_longitude(center_lon)?;
@@ -127,18 +132,10 @@ impl Rectangle {
       max_lon.to_degrees(),
     )
   }
-  /// Calculate the latitude of a circle's intersections with its bbox meridians.
-  ///
-  /// **NOTE:** the returned value will be +/- `AXISLAT_ERROR` of the actual value.
-  ///
-  /// # Arguments
-  ///
-  /// * `center_lat` - The latitude of the circle center
-  /// * `radius_meters` - The radius of the circle in meters
-  ///
-  /// # Returns
-  ///
-  /// A latitude
+  /// Returns the latitude in degrees where the padded circle touches its
+  /// bounding meridians, or the nearer pole's latitude if it reaches that
+  /// pole. Pass the center latitude in degrees and radius in meters. Allow
+  /// for [`Self::AXISLAT_ERROR`] when comparing the result with a boundary.
   pub fn axis_lat(center_lat: f64, radius_meters: f64) -> f64 {
     // Consider the spherical triangle formed by the nearer pole, the circle center and the point
     // where the circle touches a bounding meridian. The angular radius r meets that meridian at a
@@ -180,7 +177,8 @@ impl Rectangle {
 
     l2.to_degrees()
   }
-  /// Returns the bounding box over an array of polygons
+  /// Takes the coordinate extrema of all polygon shells. An empty slice
+  /// leaves the extrema infinite and returns a coordinate validation error.
   pub fn from_polygon(polygons: &[Polygon]) -> Result<Rectangle> {
     let mut min_lat = f64::INFINITY;
     let mut max_lat = f64::NEG_INFINITY;

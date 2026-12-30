@@ -23,8 +23,8 @@ use crate::test_framework::core::util::lucene_test_case::random;
 use rand::Rng;
 use rand::prelude::StdRng;
 
-/// Test `AssertingStoredFieldsFormat` directly.
-#[allow(dead_code)] // for quick search
+/// Runs the shared stored fields format tests through `AssertingCodec`.
+#[allow(dead_code)] // Retain the Lucene test name on the Rust fixture.
 struct TestAssertingStoredFieldsFormat {
   codec: AssertingCodec,
 }

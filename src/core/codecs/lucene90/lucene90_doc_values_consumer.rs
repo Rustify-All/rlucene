@@ -97,7 +97,7 @@ fn open_numeric_write_cursor<'a, T: DocValuesProducer>(
   Ok(Box::new(producer.get_sorted_numeric(field)?))
 }
 
-/// writer for [`Lucene90DocValuesFormat`].
+/// Writes per-field metadata and data for [`Lucene90DocValuesFormat`].
 pub struct Lucene90DocValuesConsumer<O>
 where
   O: IndexOutput,
@@ -117,7 +117,8 @@ where
   terms_dict_hash_table: HashTableEnum,
 }
 impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
-  /// expert: Creates a new writer
+  /// Creates the segment's data and metadata outputs and writes their index
+  /// headers. The interval size applies to fields with a skip index.
   pub fn new<D1, D2>(
     state: &SegmentWriteState<D1>,
     skip_index_interval_size: i32,
@@ -311,13 +312,13 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
 
     let total = accumulators_levels[0].len();
     for index in 0..total {
-      // compute how many levels we need to write for the current
-      // accumulator
+      // Emit a higher level only where a complete group starts at
+      // this base interval and fits within the buffered intervals.
       let levels = Self::get_levels(index, total);
-      // write the number of levels
+      // All summaries starting here share one level-count byte.
       data.write_byte(levels as u8)?;
-      // Write the highest level first so a skip can bypass the lower levels.
-      // need to read all of them in case of slipping
+      // Write the highest level first. Once a maximum document ID is
+      // below the target, the reader can skip the entire covered range.
       for level in (0..levels).rev() {
         let idx = index >> (Lucene90DocValuesFormat::SKIP_INDEX_LEVEL_SHIFT * level);
         let acc = &accumulators_levels[level][idx];
@@ -471,7 +472,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     debug_assert!(block_min_max.space_in_bits <= min_max.space_in_bits);
 
     if num_docs_with_value == 0 {
-      // meta[-2, 0]: No documents with values
+      // No document has a value. The -2 offset marks the empty set.
       self.meta.write_long(-2)?; // docsWithFieldOffset
       self.meta.write_long(0)?; // docsWithFieldLength
       self.meta.write_short(-1)?; // jumpTableEntryCount
@@ -505,7 +506,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     let mut encode: Option<HashMap<i64, u8>> = None;
 
     if min >= max {
-      // meta[-1]: All values are 0
+      // Empty and constant streams need no packed values. A constant
+      // is recovered from the minimum stored in the metadata.
       num_bits_per_value = 0;
       // A constant value needs no lookup table. Store -1 in the table-size slot.
       self.meta.write_int(-1)?;
@@ -551,7 +553,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         min = 0;
         gcd = 1;
       } else {
-        // we do blocks if that appears to save 10+% storage
+        // Require at least a 10% reduction in the estimated packed bits.
+        // This comparison excludes the block headers and jump table.
         do_blocks = min_max.space_in_bits > 0
           && (block_min_max.space_in_bits as f64 / min_max.space_in_bits as f64) <= 0.9;
         if do_blocks {
@@ -865,9 +868,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
           }
 
           writer.add((data.get_file_pointer()? - start) as i64)?;
-          // Write the first term both to the index output, and to the
-          // buffer where we'll use it as a
-          // dictionary for compression
+          // Store the first term verbatim in .dvd for fast block lookups.
+          // It also seeds the LZ4 dictionary for the remaining terms.
           data.write_vint(length as i32)?;
           data.write_bytes_range(term.bytes, offset, length)?;
           Self::maybe_grow_buffer(buffered_output, length)?;
@@ -876,8 +878,9 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         } else {
           prefix_length = StringHelper::bytes_difference(previous.get_bytes_mut_ref(), &term)?;
           let suffix_length = length - prefix_length;
-          // Will write (suffix_length + 1 byte + 2 vint) bytes. Grow
-          // the buffer in need.
+          // Reserve the suffix, a length token and up to two five-byte
+          // VInts. The low nibble holds the prefix length and the high
+          // nibble holds the suffix length minus one, both capped at 15.
           Self::maybe_grow_buffer(buffered_output, suffix_length + 11)?;
           buffered_output
             .write_byte(((prefix_length.min(15)) | ((suffix_length - 1).min(15) << 4)) as u8)?;
@@ -899,7 +902,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
         }
         ord += 1;
       }
-      // Compress and write out the last block
+      // A final block containing only its first term has no compressed tail.
       if buffered_output.get_position() > dict_length {
         let uncompressed_length =
           Self::compress_and_get_terms_dict_block_length(buffered_output, dict_length, ht, data)?;
@@ -910,7 +913,7 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     writer.finish()?;
     drop(writer);
     meta.write_int(max_length as i32)?;
-    // Write one more int for storing max block length.
+    // The maximum decoded tail length excludes the first term used as a dictionary.
     meta.write_int(max_block_length)?;
     meta.write_long(start as i64)?;
     meta.write_long((data.get_file_pointer()? - start) as i64)?;
@@ -919,7 +922,8 @@ impl<O: IndexOutput> Lucene90DocValuesConsumer<O> {
     meta.write_long(start as i64)?;
     meta.write_long((data.get_file_pointer()? - start) as i64)?;
     address_output.delegate_mut()?.reset();
-    // Write the reverse index that maps term prefixes back to dictionary blocks.
+    // Write a distinguishing prefix every 1,024 terms. The reader
+    // narrows its block search to the range between adjacent samples.
     Self::write_terms_index(data, meta, values, address_output, previous)?;
     Ok(())
   }
@@ -1407,7 +1411,8 @@ impl MinMaxTracker {
     self.num_values += other.num_values;
   }
 
-  /// Update the required space
+  /// Adds this range's estimated packed size in bits to the running total.
+  /// Constant and empty ranges contribute zero.
   pub fn finish(&mut self) {
     if self.max > self.min {
       let bits = unsigned_bits_required(self.max.wrapping_sub(self.min));
@@ -1417,7 +1422,8 @@ impl MinMaxTracker {
     }
   }
 
-  /// Update space usage and get ready for next block
+  /// Accounts for this block, then clears its bounds and count while
+  /// retaining the cumulative bit estimate.
   pub fn next_block(&mut self) {
     self.finish();
     self.reset();

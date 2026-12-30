@@ -64,7 +64,7 @@ impl StoredField {
   /// # Parameters
   /// - `name`: Field name.
   /// - `bytes`: Binary content convertible to `BytesRef<Vec<u8>>`.
-  /// - `field_type`: Custom [`FieldType`] for this field.
+  /// - `file_type` supplies the custom [`FieldType`] for this field.
   pub fn from_bytes_ref_and_type<T, B>(name: T, bytes: B, file_type: FieldType) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -94,17 +94,9 @@ impl StoredField {
     let parent_field = Field::from_bytes_ref(name, bytes_ref, stored_field_type::TYPE.clone())?;
     Ok(Self { parent_field })
   }
-  /// Creates a stored-only field with the given binary value.
-  ///
-  /// # Note
-  /// An owned `Vec<u8>` is moved into the field without copying its contents.
-  /// Borrowed slices are copied; arrays are moved into a new vector.
-  ///
-  /// # Parameters
-  /// - `name`: Field name.
-  /// - `value`: Byte array pointing to binary content .
-  /// - `offset`: Starting position in the byte array.
-  /// - `length`: Valid length of the byte array.
+  /// Stores `length` bytes starting at `offset` in `value`. The field keeps
+  /// the underlying buffer and uses the specified range. An owned `Vec<u8>`
+  /// moves into the field. A borrowed slice is copied into an owned buffer.
   pub fn from_binary_with_range<T, V>(
     name: T,
     value: V,
@@ -155,7 +147,7 @@ impl StoredField {
   /// # Parameters
   /// - `name`: Field name.
   /// - `value`: String value.
-  /// - `field_type`: Custom [`FieldType`] for this field.
+  /// - `file_type` supplies the custom [`FieldType`] for this field.
   pub fn from_string_and_type<'a, T1, T2>(name: T1, value: T2, file_type: FieldType) -> Result<Self>
   where
     T1: Into<Cow<'static, str>>,
@@ -180,7 +172,7 @@ impl StoredField {
   ///
   /// # Parameters
   /// - `name`: Field name.
-  /// - `value`: Long value.
+  /// - `value`: Signed 64-bit integer.
   pub fn from_i64<T>(name: T, value: i64) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,

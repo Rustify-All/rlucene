@@ -17,27 +17,20 @@
 use crate::core::index::merge_policy::MergeStat;
 use std::fmt::{Display, Formatter};
 
-/// A callback event listener for recording key events happened inside
+/// Experimental observer of full-flush merges during commit preparation in
 /// [`IndexWriter`](crate::core::index::index_writer::IndexWriter).
-///
-/// # Experimental
-///
-/// This API follows the original Lucene experimental status.
 pub trait IndexWriterEventListener: Display {
-  /// Invoked at the start of merge on commit.
-  ///
-  /// * `merge_states` - merge states to be tracked
+  /// Called before scheduling the selected commit merges. The slice includes
+  /// states for rejected proposals when present.
   fn begin_merge_on_full_flush(&self, merge_states: &[MergeStat]);
 
-  /// Invoked at the end of merge on commit, due to either merge completed, or
-  /// merge timed out according to
+  /// Called after the commit merge wait returns, including on timeout. The
+  /// states need not all represent completed merges. The wait is configured with
   /// [`IndexWriterConfig::set_max_full_flush_merge_wait_millis`](crate::core::index::index_writer_config::IndexWriterConfig::set_max_full_flush_merge_wait_millis).
-  ///
-  /// * `merge_states` - merge states to be tracked
   fn end_merge_on_full_flush(&self, merge_states: &[MergeStat]);
 }
 
-/// A no-op listener that helps to save `None` checks.
+/// Default listener that accepts both callbacks without recording events.
 #[derive(Default)]
 pub struct NoOpIndexWriterEventListener;
 

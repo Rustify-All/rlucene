@@ -113,7 +113,8 @@ impl IntPoint {
     }))
   }
 
-  /// Change the values of this field
+  /// Replaces all coordinates. The number of dimensions must match the
+  /// original point, even when its previous bytes have been taken.
   pub fn set_int_values<P>(&mut self, point: P) -> Result<()>
   where
     P: AsRef<[i32]>,
@@ -195,21 +196,11 @@ impl IntPoint {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a range query for integer values.
-  ///
-  /// This is for simple one-dimension ranges. For multidimensional ranges, use
-  /// [`new_range_query_n`](Self::new_range_query_n) instead.
-  ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value = i32::MIN` or `upper_value = i32::MAX`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass `lower_value + 1` or `upper_value - 1`.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
+  /// Matches the inclusive range `lower_value..=upper_value` in one
+  /// dimension. Use `i32::MIN` or `i32::MAX` for an unbounded end. To exclude
+  /// a lower or upper bound use `checked_add(1)` or `checked_sub(1)`
+  /// respectively. Overflow means the interval is empty. For multiple
+  /// dimensions use [`Self::new_range_query_n`].
   pub fn new_range_query<T>(field: T, lower_value: i32, upper_value: i32) -> Result<PointRangeQuery>
   where
     T: Into<String>,
@@ -243,21 +234,12 @@ impl IntPoint {
     )
   }
 
-  /// Create a range query for n-dimensional integer values.
-  ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value[i] = i32::MIN` or `upper_value[i] = i32::MAX`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass `lower_value[i] + 1` or
-  /// `upper_value[i] - 1`.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
-  ///
-  /// Lower and upper bounds may independently use arrays, vectors, or slices.
+  /// Matches points within the inclusive box defined by matching pairs of
+  /// lower and upper coordinates. Supply equally many coordinates on each
+  /// side, as arrays, vectors or slices. Use `i32::MIN` or `i32::MAX` to
+  /// leave a side unbounded. Apply the checked adjustments described by
+  /// [`Self::new_range_query`] separately in each dimension for exclusive
+  /// bounds.
   pub fn new_range_query_n<T, L, U>(
     field: T,
     lower_value: L,

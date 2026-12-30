@@ -632,6 +632,7 @@ pub trait BasePointsFormatTestCase:
       num_bytes_per_dim,
     )
   }
+  /// Verifies the indexed points with optional document IDs and separate data and index dimensions.
   fn verify<R>(
     &self,
     random: &mut R,

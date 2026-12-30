@@ -159,7 +159,7 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
   type ScorerSupplier =
     DefaultScorerSupplier<ToChildBlockJoinScorer<QueryWeightSsScorer<IRC, SIM>>>;
 
-  // NOTE: acceptDocs applies (and is checked) only in the child document space.
+  // The join scorer exposes child document IDs to the caller.
   fn scorer_supplier(
     &self,
     reader_context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -173,8 +173,8 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
       return Ok(None);
     };
 
-    // NOTE: this doesn't take acceptDocs into account. The responsibility
-    // to not match deleted docs is on the scorer.
+    // The parent bit set marks block boundaries, including deleted parents.
+    // Live-document filtering is separate from this lookup.
     let Some(parents) = self
       .query
       .parents_filter

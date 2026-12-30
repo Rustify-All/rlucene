@@ -22,7 +22,7 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::info_stream::InfoStreamMT;
 use std::sync::Arc;
 
-/// Holder struct for common parameters used during write.
+/// Parameters and deletion state shared by the codecs writing a segment.
 pub struct SegmentWriteState<'a, D> {
   /// InfoStream used for debugging messages.
   pub info_stream: InfoStreamMT,
@@ -30,32 +30,27 @@ pub struct SegmentWriteState<'a, D> {
   /// Directory where this segment will be written to.
   pub directory: &'a D,
 
-  /// FieldInfos describing all fields in this segment.
+  /// Metadata for the fields being written. A DocValues update can supply a subset.
   pub field_infos: Arc<FieldInfos>,
 
-  /// Number of deleted documents set while flushing the segment.
+  /// Hard deletions recorded during the flush.
   pub del_count_on_flush: i32,
 
-  /// Number of only soft deleted documents set while flushing the segment.
+  /// Soft-deleted documents that were not also hard-deleted during the flush.
   pub soft_del_count_on_flush: i32,
 
-  /// FixedBitSet recording live documents; this is only set if there
-  /// is one or more deleted documents.
+  /// Optional hard live-document mask. Soft deletes alone do not require this mask.
   pub live_docs: Option<Arc<FixedBitSet>>,
 
-  /// Unique suffix for any postings files written for this segment.
-  /// PerFieldPostingsFormat sets this for each of the postings formats it
-  /// wraps. If you create a new PostingsFormat, then any files you
-  /// write/read must be derived using this suffix (use
-  /// IndexFileNames::segment_file_name).
+  /// Suffix used to derive codec file names. Per-field formats use it to keep files
+  /// separate, and updates use a base-36 generation. Preserve the suffix when
+  /// constructing file names with `IndexFileNames::segment_file_name`.
   ///
-  /// Note: the suffix must be either empty, or be a textual suffix
-  /// containing exactly two parts (separated by underscore), or be a
-  /// base36 generation.
+  /// The debug check in `with_suffix` accepts an empty string, two underscore-separated
+  /// parts or a generation that parses as a base-36 `i64`.
   pub segment_suffix: String,
 
-  /// IOContext for all writes; you should pass this to
-  /// [`Directory::create_output`].
+  /// I/O context to pass to [`Directory::create_output`].
   pub context: &'a IOContext,
 }
 
@@ -110,7 +105,8 @@ impl<'a, D> SegmentWriteState<'a, D> {
     )
   }
 
-  /// Create a shallow copy of SegmentWriteState with a new segment suffix.
+  /// Copies the deletion counts and shares the directory, field metadata, live mask
+  /// and I/O context. The supplied suffix replaces the original one.
   pub fn copy_with_suffix<S>(state: &SegmentWriteState<'a, D>, segment_suffix: S) -> Self
   where
     S: Into<String>,
@@ -127,8 +123,8 @@ impl<'a, D> SegmentWriteState<'a, D> {
       live_docs: state.live_docs.clone(),
     }
   }
-  // currently only used by assert? clean up and make real check?
-  // either it's a segment suffix (_X_Y) or it's a parsable generation
+  // Used by the debug assertion in with_suffix. A two-part suffix needs exactly
+  // one underscore. A single nonempty part must parse as a base-36 generation.
   fn assert_segment_suffix(suffix: &str) -> bool {
     if suffix.is_empty() {
       return true;

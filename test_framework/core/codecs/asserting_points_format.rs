@@ -35,13 +35,14 @@ use crate::test_framework::core::util::test_util::{DefaultPointsFormat, TestUtil
 use std::sync::Arc;
 use std::thread::ThreadId;
 
-/// Just like the default point format but with additional asserts.
+/// Wraps a points format to check field metadata, point values and reader
+/// use during merges. The default constructor uses the default codec's format.
 pub struct AssertingPointsFormat<PF = DefaultPointsFormat> {
   in_: PF,
 }
 
 impl AssertingPointsFormat<DefaultPointsFormat> {
-  /// Creates a new `AssertingPointsFormat`.
+  /// Wraps the points format from the default test codec.
   pub fn new() -> Self {
     Self {
       in_: TestUtil::get_default_codec().points_format(),
@@ -53,9 +54,7 @@ impl<PF> AssertingPointsFormat<PF>
 where
   PF: PointsFormat,
 {
-  /// Expert: Creates an `AssertingPointsFormat` with the provided format.
-  ///
-  /// This is only intended to pass special parameters for testing.
+  /// Wraps a supplied format so tests can control its implementation and parameters.
   pub fn new_with_format(in_: PF) -> Self {
     // TODO: Consider moving parameter randomization to a dedicated test codec, as for
     // stored fields and term vectors.

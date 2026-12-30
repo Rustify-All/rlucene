@@ -72,9 +72,14 @@ impl ForDeltaUtil {
       }
     }
   }
+  // Each packed word contains one delta from each quarter of the block.
+  // For at most three bits per delta, each quarter sums to at most
+  // 32 × 7 = 224. Adding packed words cannot carry between bytes.
   fn prefix_sum8(arr: &mut [i32], base: i32) {
     if arr.len() >= Self::BLOCK_SIZE {
       Self::inner_prefix_sum8(arr);
+      // The final packed word holds all four subtotals. Add each
+      // preceding subtotal to the next quarter's base before unpacking.
       let last = arr[31] as u32;
       let l0 = base;
       let l1 = l0.wrapping_add(((last >> 24) & 255) as i32);
@@ -88,10 +93,7 @@ impl ForDeltaUtil {
         arr[96 + i] = ((value & 255) as i32).wrapping_add(l3);
       }
     } else {
-      // When the number of bits per value is 3 or less, we can sum up all
-      // values in a block without risking overflowing an 8-bit
-      // integer. This allows computing the prefix sum by summing up 4
-      // values at once.
+      // Expand the four independent byte sums before rebasing each quarter.
       Self::inner_prefix_sum8(arr);
       ForUtil::expand8(arr);
 
@@ -112,6 +114,9 @@ impl ForDeltaUtil {
     }
   }
 
+  // The high and low halves of each word cover separate runs of 64
+  // deltas. At most ten bits per delta keeps each sum within 16 bits
+  // because 64 × 1023 = 65,472.
   fn prefix_sum16(arr: &mut [i32], base: i32) {
     if arr.len() >= Self::BLOCK_SIZE {
       Self::inner_prefix_sum16(arr);
@@ -124,10 +129,7 @@ impl ForDeltaUtil {
         arr[64 + i] = ((value & 65535) as i32).wrapping_add(l1);
       }
     } else {
-      // When the number of bits per value is 10 or less, we can sum up all
-      // values in a block without risking overflowing a 16-bits
-      // integer. This allows computing the prefix sum by summing up 2
-      // values at once.
+      // Expand both runs before adding the first run's sum to the second base.
       Self::inner_prefix_sum16(arr);
       ForUtil::expand16(arr);
 
@@ -141,6 +143,8 @@ impl ForDeltaUtil {
     }
   }
 
+  // For wider deltas, accumulate one full-width document ID at a time.
+  // Carry the last sum from each group of four into the next group.
   fn prefix_sum32(arr: &mut [i32], base: i32) {
     if arr.len() >= 128 {
       let mut carry: i32 = base;
@@ -161,7 +165,9 @@ impl ForDeltaUtil {
       }
     }
   }
-  // For some reason unrolling seems to help
+  // Scan 32 packed words four at a time. Shifting by two lanes and then
+  // one forms an inclusive prefix within each group. Add the previous
+  // group's last word to every lane to continue all four byte sums.
   fn inner_prefix_sum8(arr: &mut [i32]) {
     if arr.len() >= 32 {
       let mut carry = 0;
@@ -210,7 +216,9 @@ impl ForDeltaUtil {
       arr[31] = arr[31].wrapping_add(arr[30]);
     }
   }
-  // For some reason unrolling seems to help
+  // Scan 64 packed words. The same shifts by two lanes and one lane
+  // compute four prefixes at once, with two independent 16-bit sums
+  // in each word. Carry the fourth result into the next group.
   fn inner_prefix_sum16(arr: &mut [i32]) {
     if arr.len() >= 64 {
       let mut carry = 0;
@@ -291,9 +299,9 @@ impl ForDeltaUtil {
       arr[63] = arr[63].wrapping_add(arr[62]);
     }
   }
-  /// Encode deltas of a strictly monotonically increasing sequence of
-  /// integers. The provided ints are expected to be deltas between
-  /// consecutive values.
+  /// Encodes 128 consecutive deltas from a strictly increasing sequence.
+  /// The caller supplies the differences in `ints`, which may be packed in
+  /// place. A zero width byte represents a full block of unit deltas.
   pub fn encode_deltas<DO>(&mut self, ints: &mut [i32], out: &mut DO) -> Result<()>
   where
     DO: DataOutput,

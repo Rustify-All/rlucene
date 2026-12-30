@@ -27,8 +27,9 @@ use crate::core::store::{BufferedChecksum, Checksum, DataInput, HasherChecksum};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::group_vint_util::GroupVIntUtil;
 
-/// Simple implementation of [`ChecksumIndexInput`] that wraps another input and
-/// delegates calls.
+/// Wraps an input and computes a buffered CRC-32 over the bytes read, including
+/// bytes consumed by forward seeks. Cloning and random-access slices are
+/// unsupported.
 pub struct BufferedChecksumIndexInput<T> {
   main: T,
   digest: BufferedChecksum<HasherChecksum>,

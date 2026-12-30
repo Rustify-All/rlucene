@@ -39,22 +39,12 @@ pub trait FlatVectorsWriter: KnnVectorsWriter<Self::IndexOutput> {
   type FlatVectorsScorer: FlatVectorsScorer;
   /// Returns the flat vector scorer used by this writer.
   fn get_flat_vector_scorer(&self) -> &Self::FlatVectorsScorer;
-  /// Add a new field for indexing
-  ///
-  /// # Arguments
-  ///
-  /// * `field_info` - Metadata for the field to add.
-  ///
-  /// # Returns
-  ///
-  /// The index of the writer for this field.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if an I/O error occurs when adding the field.
+  /// Registers the field described by `field_info` and returns its writer
+  /// index. Propagates errors encountered while setting up the field.
   fn flat_add_field(&mut self, field_info: Arc<FieldInfo>) -> Result<usize>;
 
-  /// Flushes all buffered data on disk.
+  /// Writes buffered fields for a segment of `max_doc` documents. A supplied
+  /// `sort_map` maps original document IDs to their new positions.
   fn flat_flush<DM, FS>(
     &mut self,
     max_doc: i32,
@@ -79,6 +69,8 @@ pub trait FlatVectorsWriter: KnnVectorsWriter<Self::IndexOutput> {
     Self: 'a,
     D: 'a;
 
+  /// Merges a byte field and returns a scorer supplier for the
+  /// merged vectors. Close the supplier after building the additional index.
   fn merge_one_field_to_index_byte<'a, D1, D2, CR, Sim: VectorSimilarity>(
     &'a mut self,
     field_info: &FieldInfo,
@@ -90,6 +82,8 @@ pub trait FlatVectorsWriter: KnnVectorsWriter<Self::IndexOutput> {
     D2: Directory<IndexOutput = Self::IndexOutput>,
     CR: CodecReader;
 
+  /// Merges a floating-point field and returns a scorer supplier for the
+  /// merged vectors. Close the supplier after building the additional index.
   fn merge_one_field_to_index_float<'a, D1, D2, CR, Sim: VectorSimilarity>(
     &'a mut self,
     field_info: &FieldInfo,
@@ -101,7 +95,10 @@ pub trait FlatVectorsWriter: KnnVectorsWriter<Self::IndexOutput> {
     D2: Directory<IndexOutput = Self::IndexOutput>,
     CR: CodecReader;
 
-  /// Writes the flat vectors and selects the concrete supplier for graph construction.
+  /// Merges the flat vectors of one field and returns a supplier for scoring
+  /// the newly written vectors during graph construction. The field encoding
+  /// selects the byte or floating-point merge path. Close the supplier when
+  /// the additional indexing work is complete.
   fn merge_one_field_to_index<'a, D1, D2, CR, Sim: VectorSimilarity>(
     &'a mut self,
     field_info: &FieldInfo,

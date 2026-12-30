@@ -67,7 +67,8 @@ pub struct Lucene101PostingsWriter<O> {
 
   // Fixed contiguous position deltas and, when enabled, payload lengths.
   pub(crate) position_buffers: Vec<i32>,
-  // Both fixed offset blocks exist exactly when field metadata enables offsets.
+  // Allocate both offset blocks on the first field with offsets and
+  // keep them for reuse even when a later field omits offsets.
   pub(crate) offset_buffers: Option<Box<[[i32; Lucene101PostingsFormat::BLOCK_SIZE]; 2]>>,
   pos_buffer_upto: usize,
 
@@ -730,8 +731,9 @@ where
     // writer must agree.
     debug_assert_eq!(state.base.doc_freq, self.doc_count);
 
-    // Store a singleton document ID in the terms dictionary, saving a postings
-    // pointer. Its frequency is already known from the total term frequency.
+    // A singleton needs no .doc block. Undo the first gap's -1 base
+    // before storing the ID in the term dictionary. Its frequency is
+    // implicit in the total term frequency when frequencies are indexed.
     let singleton_doc_id = if state.base.doc_freq == 1 {
       self.doc_freq_buffers[0][0] - 1
     } else {
@@ -744,7 +746,8 @@ where
       // offsets) associated with current term.
       debug_assert!(state.base.total_term_freq != -1);
       let offset = if state.base.total_term_freq > Lucene101PostingsFormat::BLOCK_SIZE as i64 {
-        // record file offset for last pos in last block
+        // Record the boundary after all packed blocks, relative to the
+        // start of this term. Any VInt tail begins at this byte.
         self.pos_out()?.get_file_pointer()? as i64 - self.pos_start_fp
       } else {
         -1
@@ -929,11 +932,9 @@ where
       && state.singleton_doc_id != -1
       && state.doc_start_fp == self.last_state.doc_start_fp
     {
-      // With runs of rare values such as ID fields, the increment of
-      // pointers in the docs file is often 0.
-      // Furthermore some ID schemes like auto-increment IDs or Flake IDs
-      // are monotonic, so we encode the delta
-      // between consecutive doc IDs to save space.
+      // Consecutive singletons can share a .doc pointer. Ordered ID
+      // fields often have small document ID differences. Mark the low
+      // bit and zigzag the difference so either direction is cheap.
       let delta = (state.singleton_doc_id - self.last_state.singleton_doc_id) as i64;
       out.write_vlong((BitUtil::zig_zag_encode_i64(delta) << 1) | 1)?;
     } else {
@@ -960,10 +961,9 @@ where
 
 use crate::core::index::impact::Impact;
 
-/// Special vints that are encoded on 2 bytes if they require 15 bits or
-/// less. VInt becomes especially slow when the number of bytes is
-/// variable, so this special layout helps in the case when the number
-/// likely requires 15 bits or less.
+/// Writes a nonnegative value in two bytes when it fits in 15 bits.
+/// This avoids a variable-length loop for common block deltas. Larger
+/// values use the continuation scheme in [`write_vlong15`].
 pub(crate) fn write_vint15<DO>(out: &mut DO, v: i32) -> Result<()>
 where
   DO: DataOutput,
@@ -972,7 +972,8 @@ where
   write_vlong15(out, v as i64)
 }
 
-/// See also [`write_vint15`].
+/// Writes the low 15 bits in a 16-bit word. If more bits remain, set
+/// the high bit of that word and append the remaining bits as a VLong.
 pub(crate) fn write_vlong15<DO>(out: &mut DO, v: i64) -> Result<()>
 where
   DO: DataOutput,

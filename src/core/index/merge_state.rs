@@ -51,11 +51,11 @@ pub struct MergeState<'a, D, CR, DocMaps = Rc<Vec<MergeStateDocMap<CR>>>>
 where
   CR: CodecReader,
 {
-  /// [SegmentInfo] of the newly merged segment.
+  /// Metadata of the output segment. Its `max_doc` is the sum of input live counts.
   pub(crate) segment_info: &'a mut SegmentInfo<D>,
-  /// Maps document IDs from old segments to document IDs in the new segment
+  /// One mapping per input from local IDs to output IDs, with `-1` for deleted documents.
   pub(crate) doc_maps: DocMaps,
-  /// [FieldInfos] of the newly merged segment.
+  /// Output [`FieldInfos`], initially empty until the merged fields are known.
   pub(crate) merge_field_infos: Arc<FieldInfos>,
   /// Stored field producers being merged
   pub(crate) stored_fields_readers: Vec<Option<CRStoredFieldsReader<CR>>>,
@@ -73,11 +73,11 @@ where
   pub(crate) knn_vectors_readers: Vec<Option<CRKnnVectorReader<CR>>>,
   /// FieldInfos being merged
   pub(crate) field_infos: Rc<Vec<Arc<FieldInfos>>>,
-  /// Live docs for each reader
+  /// Live-document masks in reader order. `None` means all documents in that input are live.
   pub(crate) live_docs: Vec<Option<CRBits<CR>>>,
-  /// Indicates if the index needs to be sorted
+  /// True when the requested sort requires interleaving documents from different readers.
   pub(crate) needs_index_sort: bool,
-  /// Max docs per reader
+  /// Document counts per reader before removing deletions.
   pub(crate) max_docs: smallvec::SmallVec<i32, 4>,
   /// [InfoStream] for debugging messages.
   pub(crate) info_stream: Arc<InfoStreamEnum>,
@@ -175,7 +175,8 @@ impl<'a, D, CR> MergeState<'a, D, CR>
 where
   CR: CodecReader,
 {
-  /// Sole constructor.
+  /// Checks the input sort orders, gathers codec components in reader order and builds
+  /// the document maps for the output segment.
   pub(crate) fn new(
     readers: &'a [CR],
     segment_info: &'a mut SegmentInfo<D>,
@@ -207,6 +208,8 @@ where
       live_docs.push(reader.get_live_docs()?);
       field_infos.push(reader.get_field_infos()?);
 
+      // A missing component leaves its slot empty. When an existing component
+      // has no specialized merge instance, keep the original in that slot.
       let norms = if let Some(norms_reader) = reader.get_norms_reader()? {
         if let Some(n) = norms_reader.get_merge_instance()? {
           Some(NormsProducerEnum2::B(n))
@@ -290,9 +293,9 @@ where
 
     segment_info.set_max_doc(num_docs)?;
 
-    // The construction stage owns all resources in their usual declaration order.
+    // Assemble the state before building the maps so the sorter can update needs_index_sort.
     let doc_maps = ();
-    // let doc_maps = build_doc_maps(readers, segment_info.index_sort());
+    // Replace this temporary unit value with the completed map directory below.
 
     let mut merge_state = MergeState {
       segment_info,
@@ -339,11 +342,11 @@ where
     CR: CodecReader,
   {
     let v = if let Some(ref sort) = self.segment_info.index_sort {
-      // do a merge sort of the incoming leaves:
+      // Merge the individually sorted leaves into the requested document order.
       let t0 = Instant::now();
       match MultiSorter::sort(sort, readers)? {
         None => {
-          // already sorted, fall back to deletion-only mapping
+          // Concatenation already respects the sort. Only deletions and bases change IDs.
           build_deletion_doc_maps(readers)?
         },
         Some(result) => {
@@ -361,8 +364,8 @@ where
         },
       }
     } else {
-      // no index sort ... we only must map around deletions, and rebase to the merged segment's
-      // docID space
+      // Without index sorting, preserve segment order. Close gaps left by
+      // deletions and add the number of live documents in preceding segments.
       build_deletion_doc_maps(readers)?
     };
     Ok(Rc::new(v))
@@ -476,7 +479,7 @@ impl<B: Bits> DocMap for &MergeStateDocMapImpl<B> {
   }
 }
 
-// Remap docIDs around deletions
+// Build one document map per reader, skipping deleted documents.
 fn build_deletion_doc_maps<CR>(readers: &[CR]) -> Result<Vec<MergeStateDocMap<CR>>>
 where
   CR: CodecReader,
@@ -537,6 +540,9 @@ where
   Ok(())
 }
 
+// Record the number of live documents strictly before each input ID. Deleted IDs
+// also get an entry so the table stays monotonic. The map checks the live mask
+// separately and returns -1 for those IDs.
 pub(crate) fn remove_deletes<B>(max_doc: i32, live_docs: &B) -> Result<PackedLongValues>
 where
   B: Bits,
@@ -553,9 +559,9 @@ where
   builder.build()
 }
 
-/// A map of doc IDs.
+/// Maps an input document ID to the merged segment’s numbering.
 pub trait DocMap {
-  /// Return the mapped docID or -1 if the given doc is not mapped.
+  /// Returns the mapped document ID, or `-1` if this document has no mapping.
   fn get(&self, doc_id: i32) -> Result<i32>;
 }
 /// An independently owned view of one immutable map in a shared directory.
@@ -639,7 +645,7 @@ macro_rules! either_doc_map {
 }
 either_doc_map!(pub DocMapEnum2 { A: A, B: B});
 
-// for shared
+// Share the mapping directory and field metadata without retaining all codec readers.
 pub struct MergeStateMeta<DM> {
   pub(crate) fields_producers_len: usize,
   pub(crate) doc_maps: Rc<Vec<DM>>,

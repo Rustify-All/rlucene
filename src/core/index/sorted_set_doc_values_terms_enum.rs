@@ -27,7 +27,7 @@ use crate::core::util::attribute_source::EmptyAttributeSource;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Implements a [`TermsEnum `]wrapping a provided [`SortedSetDocValues`].
+/// Iterates over the shared dictionary of a [`SortedSetDocValues`] cursor in ordinal order.
 pub struct SortedSetDocValuesTermsEnum<S> {
   values: S,
   current_ord: i64,
@@ -117,7 +117,7 @@ where
       self.scratch.copy_bytes_from_ref(text)?;
       Ok(SeekStatus::Found)
     } else {
-      // not found
+      // Decode the insertion point. An insertion after the last entry ends the iteration.
       self.current_ord = -ord - 1;
       if self.current_ord == self.values.get_value_count()? {
         Ok(SeekStatus::End)

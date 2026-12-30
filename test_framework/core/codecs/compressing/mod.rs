@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Support for testing `Lucene90CompressingStoredFieldsFormat`.
+//! Test codecs for the Lucene90 compressed stored fields and term vector formats.
 
 pub mod compressing_codec;
 pub mod dummy;

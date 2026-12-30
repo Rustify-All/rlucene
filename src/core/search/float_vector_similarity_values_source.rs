@@ -33,8 +33,9 @@ use crate::core::util::number::format_java_float;
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 
-/// Computes the similarity between the query vector and each document's
-/// KnnFloatVectorField.
+/// Borrows a float query vector and field name. Computes similarity for documents with a
+/// vector in that field, independently of the search score. If a leaf has no vectors,
+/// check the field encoding before returning no scorer.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FloatVectorSimilarityValuesSource<'a> {
   field_name: &'a str,

@@ -37,13 +37,12 @@ use std::sync::{Arc, LazyLock, OnceLock};
 static EMPTY_TERM_STATE: LazyLock<Arc<TermStateEnum>> =
   LazyLock::new(|| Arc::new(EmptyTermState.into()));
 
-/// Experimental API. Tracks a single term's [`TermState`] in each leaf of an index reader.
-/// Callers must ensure that each state is valid for its reader and that
-/// all states refer to the same term.
+/// Experimental per-leaf state for a single term. Each state must describe that term in
+/// the corresponding leaf of the same top-level reader context.
 ///
-/// Share the state directory using `Arc<TermStates>`. Lazy leaf results are
-/// published independently. Failed lookups leave the slot uninitialized.
-/// Registration, statistics updates and clearing still require exclusive access.
+/// An `Arc<TermStates>` can share lazy lookups. Each leaf publishes its own result, including
+/// a confirmed miss. An I/O error does not publish a result, so a later lookup can retry.
+/// Explicit registration, statistics updates and clearing require exclusive access.
 #[derive(Default)]
 pub struct TermStates {
   identity: Identity,
@@ -76,6 +75,7 @@ impl TermStates {
       term,
     })
   }
+  /// Creates empty slots for explicit registration in a top-level reader context.
   pub fn new<IRC>(context: &IRC) -> Result<Self>
   where
     IRC: IndexReaderContext,
@@ -91,6 +91,7 @@ impl TermStates {
   pub fn was_built_for_id(&self, id: &Identity) -> bool {
     self.top_reader_context_identity.eq(id)
   }
+  /// Initializes the top-level context’s slots with one leaf state and its frequencies.
   pub fn with_state_and_stats<IRC>(
     context: &IRC,
     state: TermStateEnum,
@@ -106,7 +107,8 @@ impl TermStates {
     Ok(ts)
   }
 
-  /// Clears all registered leaf states and accumulated statistics.
+  /// Clears leaf states, cached misses and frequency totals. The reader identity and any
+  /// term retained for lazy lookups stay in place.
   pub fn clear(&mut self) {
     self.doc_freq = 0;
     self.total_term_freq = 0;
@@ -115,7 +117,8 @@ impl TermStates {
     }
   }
 
-  /// Prepare an already cleared rewrite term for the next reader context.
+  /// Rebinds a cleared state to a new top-level reader and resizes its leaf slots. Existing
+  /// slots are reused, so the caller must clear them first.
   pub(crate) fn rebind_cleared<IRC>(&mut self, context: &IRC) -> Result<()>
   where
     IRC: IndexReaderContext,
@@ -153,7 +156,8 @@ impl TermStates {
     );
     self.states[ord] = OnceLock::from(state.into());
   }
-  /// Expert: Accumulate term statistics.
+  /// Adds this leaf’s nonnegative frequencies to the totals using wrapping arithmetic.
+  /// The total term frequency must be at least the document frequency.
   pub fn accumulate_statistics(&mut self, doc_freq: i32, total_term_freq: i64) {
     debug_assert!(doc_freq >= 0);
     debug_assert!(total_term_freq >= 0);
@@ -422,7 +426,8 @@ where
 
   for (ord, pending) in pending_term_lookups.iter_mut().enumerate() {
     if let Some((terms_enum, seek)) = pending {
-      // Move only the supplier so it is released before the cursor.
+      // Take only the prepared seek. The cursor stays in its slot through the lookup
+      // and statistics collection, then the slot is cleared.
       if let Some(seek) = seek.take()
         && seek.get(terms_enum, term.bytes())?
       {

@@ -23,7 +23,7 @@ use crate::test_framework::core::util::lucene_test_case::{is_night_mode, random}
 use rand::Rng;
 use rand::prelude::StdRng;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Fixture for the shared stored fields format tests.
 pub struct TestCompressingStoredFieldsFormat {
   codec: Codecs,
 }
@@ -188,7 +188,7 @@ mod compression_numeric_encoding_tests {
       assert!(input.eof());
       assert_eq!(BitUtil::float_to_int_bits(f), BitUtil::float_to_int_bits(g));
 
-      // check that compression actually works
+      // Check the one-byte integer range exercised by this float test.
       if (-1..=123).contains(&i) {
         assert_eq!(1, out.get_position()); // single byte compression
       }
@@ -259,7 +259,7 @@ mod compression_numeric_encoding_tests {
         BitUtil::double_to_long_bits(y)
       );
 
-      // check that compression actually works
+      // Check the one-byte integer range exercised by this double test.
       if (-1..=124).contains(&i) {
         assert_eq!(1, out.get_position()); // single byte compression
       }
@@ -311,7 +311,7 @@ mod compression_numeric_encoding_tests {
       out.reset()?;
     }
 
-    // same with floats
+    // A widened f32 must round-trip through the double codec in at most five bytes.
     for _ in 0..100_000 {
       let x = (rng.random::<f32>() * (rng.random_range(0..100) as f32 - 50.0)) as f64;
       write_zdouble(&mut out, x)?;
@@ -345,7 +345,7 @@ mod compression_numeric_encoding_tests {
         assert!(input.eof());
         assert_eq!(l1, l2);
 
-        // check that compression actually works
+        // After removing the time unit, the signed count fits in five bits.
         if (-16..=15).contains(&i) {
           assert_eq!(1, out.get_position()); // single byte compression
         }
@@ -353,7 +353,8 @@ mod compression_numeric_encoding_tests {
       }
     }
 
-    // round-trip random values
+    // Exercise masked values both directly and after wrapping multiplication
+    // by the number of milliseconds in a second, hour or day.
     let mut rng = random();
     for _ in 0..100_000 {
       let num_bits = rng.random_range(0..=64);
@@ -375,7 +376,8 @@ mod compression_numeric_encoding_tests {
 
     Ok(())
   }
-  /// Merges tiny segments with incomplete compressed chunks and checks that the merge recompresses them.
+  /// Forces a series of single-document flushes and checks that two merges
+  /// leave at most two incomplete chunks in the final segment.
   #[test]
   fn test_chunk_cleanup() -> Result<()> {
     let mut random = random();

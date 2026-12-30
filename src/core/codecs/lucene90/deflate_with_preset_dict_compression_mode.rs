@@ -42,9 +42,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 pub struct DeflateWithPresetDictCompressionMode;
 
 impl DeflateWithPresetDictCompressionMode {
-  // Shoot for 10 sub blocks
+  // Divide the bytes after the dictionary into at most ten sub-blocks.
   const NUM_SUB_BLOCKS: i32 = 10;
-  // And a dictionary whose size is about 6x smaller than sub blocks
+  // Reserve one sixtieth of the input for the shared dictionary.
   const DICT_SIZE_FACTOR: i32 = 6;
 }
 
@@ -225,7 +225,8 @@ impl LuceneDecompressor for DeflateWithPresetDictDecompressor {
     let decompressor = &mut decoder.inner;
     decompressor.reset(false);
 
-    // Reuse a validated dictionary when repeated reads see the same compressed bytes.
+    // Reuse the decoded dictionary only when the compressed bytes,
+    // expected dictionary length and output buffer length all match.
     Self::do_decompress(
       input,
       decompressor,
@@ -241,7 +242,8 @@ impl LuceneDecompressor for DeflateWithPresetDictDecompressor {
     let mut offset_in_block = dict_length;
     let mut offset_in_bytes_ref = offset;
 
-    // Skip unneeded blocks
+    // Skip a block only if its end is strictly before the requested offset.
+    // A block ending exactly at that offset is still decoded.
     while offset_in_block + block_length < offset {
       let compressed_length = input.read_vint()?;
       input.skip_bytes(compressed_length as i64)?;
@@ -249,7 +251,7 @@ impl LuceneDecompressor for DeflateWithPresetDictDecompressor {
       offset_in_bytes_ref -= block_length;
     }
 
-    // Read blocks that intersect with the interval we need
+    // Decode through the requested end, then expose only the requested range.
     while offset_in_block < offset + length {
       ArrayUtil::grow_with(&mut bytes.bytes, bytes.length + block_length as usize, || 0)?;
       decompressor.reset(false);
@@ -349,7 +351,7 @@ impl Compressor for DeflateWithPresetDictCompressor {
     out.write_vint(dict_length)?;
     out.write_vint(block_length)?;
 
-    // Compress the dictionary first
+    // Encode the initial bytes without a preset dictionary.
     let compressor = self
       .compressor
       .as_mut()
@@ -364,7 +366,7 @@ impl Compressor for DeflateWithPresetDictCompressor {
     DataInput::read_bytes(buffers_input, &mut self.buffer, 0, dict_length_usize)?;
     self.do_compress(0, dict_length_usize, out)?;
 
-    // And then sub blocks
+    // Compress each remaining sub-block against the same uncompressed prefix.
     let mut start = dict_length;
     while start < len {
       let compressor = self

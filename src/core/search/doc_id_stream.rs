@@ -16,22 +16,22 @@
  */
 use crate::core::search::scorable::Scorable;
 use crate::core::util::error::lucene_error::Result;
-/// Consumer for [`DocIdStream`] items.
+/// Receives document IDs with or without an accompanying score.
 pub trait DocIdStreamConsumer {
   fn accept(&mut self, doc: i32) -> Result<()>;
   fn accept_with_score(&mut self, doc: i32, score: f32) -> Result<()>;
 }
 
-/// A stream of doc IDs. Most methods on [`DocIdStream`]s are terminal,
-/// meaning that the [`DocIdStream`] may not be further used.
+/// A stream of document IDs. Both iteration and counting consume the stream.
+/// Callers must not reuse it after a terminal operation.
 pub trait DocIdStream {
   /// Iterate over doc IDs contained in this stream in order,
   /// calling the given consumer on them.
   /// This is a terminal operation.
   fn for_each<DC: DocIdStreamConsumer + ?Sized>(&mut self, f: &mut DC) -> Result<()>;
 
-  /// Count the number of entries in this stream.
-  /// This is a terminal operation.
+  /// Counts entries and consumes the stream. The default counting helper also
+  /// forwards scores supplied with document IDs to `scorer`.
   fn count<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<i32>;
   fn default_count<SC: Scorable + ?Sized>(&mut self, scorer: &mut SC) -> Result<i32> {
     let mut counter = CountConsumer { cnt: 0, scorer };

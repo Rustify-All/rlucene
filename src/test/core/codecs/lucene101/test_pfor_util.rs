@@ -28,7 +28,7 @@ use crate::core::store::{ByteBuffersDirectory, IOContext, IndexInput, IndexOutpu
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::packed::PackedInts;
 use crate::test_framework::core::util::test_util::TestUtil;
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // PFor block round trips and skips are tested below.
 struct TestPForUtil;
 
 #[test]

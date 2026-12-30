@@ -27,7 +27,7 @@ use crate::core::util::error::lucene_error::Result;
 use std::fmt::Display;
 use std::sync::Arc;
 
-/// The maximum number of vector dimensions.
+/// Default dimension limit. Individual formats can specify a different limit per field.
 pub const DEFAULT_MAX_DIMENSIONS: usize = 1024;
 
 /// Encodes and decodes per-document vectors and their associated index
@@ -54,16 +54,9 @@ pub trait KnnVectorsFormat: Display + HasIdentity {
   ) -> Result<Self::KnnVectorsReader<D1::IndexInput>>
   where
     D1: Directory;
-  /// Returns the maximum number of vector dimensions supported by this codec for the given field
-  /// name
-  ///
-  /// Codecs implement this method to specify the maximum number of dimensions they support.
-  ///
-  /// # Arguments
-  /// * `field_name` - the field name
-  ///
-  /// # Returns
-  /// the maximum number of vector dimensions.
+  /// Returns the maximum vector dimension this format supports for
+  /// `field_name`. A format that delegates by field can consult the
+  /// selected field's format.
   fn get_max_dimensions(&self, field_name: &str) -> Result<usize>;
 
   /// Looks up a format by name.

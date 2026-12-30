@@ -74,33 +74,23 @@ const LEAF_CACHE_HASHTABLE_RAM_BYTES_PER_ENTRY: i64 =
 const LINKED_HASHTABLE_RAM_BYTES_PER_ENTRY: i64 =
   mem::size_of::<(Arc<Query>, Arc<Query>, usize, usize)>() as i64;
 
-/// A [`QueryCache`] that evicts queries using an LRU (least-recently-used) eviction policy
-/// in order to remain under a given maximum size and number of bytes used.
+/// A thread-safe [`QueryCache`] with limits on distinct queries and estimated
+/// memory usage. Equal queries share an entry in a least-recently-used list.
+/// Each segment core stores its own matching document sets. Evicting a query
+/// visits every cached core, so prefer caching larger segments and avoid sharing
+/// the same cache across too many indices.
 ///
+/// [`IndexSearcher`] takes the default cache and policy when constructed. Change
+/// the defaults for new searchers with
+/// [`set_default_query_cache`](crate::core::search::index_searcher::set_default_query_cache)
+/// and [`set_default_query_caching_policy`](crate::core::search::index_searcher::set_default_query_caching_policy),
+/// or configure an individual searcher before use.
 ///
-/// This structure is thread-safe.
+/// [`Self::get_hit_count`] and [`Self::get_miss_count`] count lookups per core.
+/// [`Self::get_cache_size`] counts current document sets, [`Self::get_cache_count`]
+/// counts insertions and [`Self::get_eviction_count`] counts removals.
 ///
-/// Note that query eviction runs in linear time with the total number of segments that have
-/// cache entries, so this cache works best with [`QueryCachingPolicy`] implementations that
-/// only cache on "large" segments. It is advised to not share this cache across too many indices.
-///
-///
-/// A default query cache and policy instance is used in [`IndexSearcher`].
-/// If you want to replace those defaults it is typically done like this:
-///
-/// This cache exposes some global statistics:
-/// - [`get_hit_count()`](LRUQueryCache::get_hit_count): hit count
-/// - [`get_miss_count()`](LRUQueryCache::get_miss_count): miss count
-/// - [`get_cache_size()`](LRUQueryCache::get_cache_size): number of cache entries
-/// - [`get_cache_count()`](LRUQueryCache::get_cache_count): total number of [`DocIdSet`]s that have ever been cached
-/// - [`get_eviction_count()`](LRUQueryCache::get_eviction_count): number of evicted entries
-///
-///
-/// # See also
-/// [`QueryCachingPolicy`]
-///
-/// # Experimental
-/// This API is marked as experimental, following the original Lucene design.
+/// This API is experimental. See also [`QueryCachingPolicy`].
 pub struct LRUQueryCache {
   hook: LRUQueryCacheHook,
   max_size: i32,
@@ -108,8 +98,8 @@ pub struct LRUQueryCache {
   skip_cache_factor: f32,
   hit_count: AtomicU64,
   miss_count: AtomicU64,
-  // These atomics avoid locking reads.
-  // but increments need to be performed under the lock
+  // Statistics can be read without locking. Hits and misses can be recorded
+  // under a shared guard. Changes to cache contents use the write guard.
   ram_bytes_used: AtomicI64,
   cache_count: AtomicI64,
   cache_size: AtomicI64,
@@ -383,20 +373,20 @@ impl LRUQueryCache {
 }
 
 impl LRUQueryCache {
-  /// Expert: Create a new instance that will cache at most `max_size` queries with at most
-  /// `max_ram_bytes_used` bytes of memory, only on leaves that satisfy `leaves_to_cache`.
-  /// The predicate receives the leaf's `max_doc` and borrowed top-level reader metadata.
+  /// Limits the cache to `max_size` distinct queries and `max_ram_bytes_used`
+  /// estimated bytes. `leaves_to_cache` receives each leaf’s `max_doc` and borrowed
+  /// top-level metadata. Eligible leaves must also pass the memory check.
   ///
-  ///
-  /// Also, clauses whose cost is `skip_cache_factor` times more than the cost of the
-  /// top-level query will not be cached in order to not slow down queries too much.
+  /// `skip_cache_factor` must be at least one. On a miss the scorer supplier
+  /// skips building a set when its cost divided by this factor is strictly
+  /// greater than the lead cost.
   pub fn with_skip_cache_factor<P: Into<CachePredicate>>(
     max_size: i32,
     max_ram_bytes_used: i64,
     skip_cache_factor: f32,
     leaves_to_cache: P,
   ) -> Result<Self> {
-    // The negated comparison also rejects NaN.
+    // Reject unordered comparisons too, so NaN is invalid.
     if matches!(
       skip_cache_factor.partial_cmp(&1.0),
       None | Some(std::cmp::Ordering::Less)
@@ -432,31 +422,18 @@ impl LRUQueryCache {
     self.hook = hook;
     self
   }
-  /// Expert: callback when there is a cache hit on a given query.
-  /// Implementing this method is typically useful in order to compute
-  /// more fine-grained statistics about the query cache.
-  ///
-  /// See also [`on_miss`](Self::on_miss).
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Reports a hit for this query and core to the statistics hook. The default
+  /// increments the global hit count. See [`Self::on_miss`].
   pub(crate) fn on_hit(&self, reader_core_key: &CacheKey, query: &Query) {
     <LRUQueryCacheHook as LRUQueryCacheBase>::on_hit(&self.hook, self, reader_core_key, query);
   }
-  /// Expert: callback when there is a cache miss on a given query.
-  ///
-  /// See also [`on_hit`](Self::on_hit).
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Reports a miss for this query and core to the statistics hook. The default
+  /// increments the global miss count. See [`Self::on_hit`].
   pub(crate) fn on_miss(&self, reader_core_key: &CacheKey, query: &Query) {
     <LRUQueryCacheHook as LRUQueryCacheBase>::on_miss(&self.hook, self, reader_core_key, query);
   }
-  /// Expert: callback when a query is added to this cache.
-  /// Implementing this method is typically useful in order to compute
-  /// more fine-grained statistics about the query cache.
-  ///
-  /// See also [`on_query_eviction`](Self::on_query_eviction).
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Accounts for a new distinct query under the write guard. Leaf sets are
+  /// charged separately. See [`Self::on_query_eviction`].
   pub(crate) fn on_query_cache(
     &self,
     query: &Query,
@@ -471,11 +448,8 @@ impl LRUQueryCache {
       guard,
     );
   }
-  /// Expert: callback when a query is evicted from this cache.
-  ///
-  /// See also [`on_query_cache`](Self::on_query_cache).
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Releases the memory charge for a distinct query removed from the recency
+  /// map. See [`Self::on_query_cache`].
   pub(crate) fn on_query_eviction(
     &self,
     query: &Query,
@@ -490,13 +464,8 @@ impl LRUQueryCache {
       guard,
     );
   }
-  /// Expert: callback when a [`DocIdSet`] is added to this cache.
-  /// Implementing this method is typically useful in order to compute
-  /// more fine-grained statistics about the query cache.
-  ///
-  /// See also [`on_doc_id_set_eviction`](Self::on_doc_id_set_eviction).
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Charges a newly cached leaf set and increments both the current size and
+  /// the cumulative insertion count. See [`Self::on_doc_id_set_eviction`].
   pub(crate) fn on_doc_id_set_cache(&self, reader_core_key: &CacheKey, ram_bytes_used: i64) {
     <LRUQueryCacheHook as LRUQueryCacheBase>::on_doc_id_set_cache(
       &self.hook,
@@ -506,11 +475,8 @@ impl LRUQueryCache {
     );
   }
 
-  /// Expert: callback when one or more [`DocIdSet`]s are removed from this cache.
-  ///
-  /// See also [`Self::on_doc_id_set_cache`].
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Releases the combined memory charge for sets removed from one core and
+  /// decrements the current size. See [`Self::on_doc_id_set_cache`].
   pub(crate) fn on_doc_id_set_eviction(
     &self,
     reader_core_key: &CacheKey,
@@ -525,9 +491,8 @@ impl LRUQueryCache {
       sum_ram_bytes_used,
     );
   }
-  /// Expert: callback when the cache is completely cleared.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Reports a full clear. The default zeros the current size and memory charge
+  /// while preserving cumulative counters.
   pub(crate) fn on_clear(&self, guard: &RwLockWriteGuard<Inner>) {
     <LRUQueryCacheHook as LRUQueryCacheBase>::on_clear(&self.hook, self, guard);
   }
@@ -560,7 +525,7 @@ impl LRUQueryCache {
         return None;
       },
     };
-    // this get call moves the query to the most-recently-used position
+    // Refresh a known query even if this particular leaf has no result for it.
     let mut unique_queries = inner.unique_queries.lock();
     let singleton = match unique_queries.get_refresh(key) {
       Some(c) => c,
@@ -736,26 +701,19 @@ impl LRUQueryCache {
       .unwrap_or(QUERY_DEFAULT_RAM_BYTES_USED);
     LINKED_HASHTABLE_RAM_BYTES_PER_ENTRY.saturating_add(query_ram_bytes_used)
   }
-  /// Return the total number of times that a [`Query`] has been looked up in this [`QueryCache`].
-  /// Note that this number is incremented once per segment, so running a cached query only once
-  /// will increment this counter by the number of segments that are wrapped by the searcher.
-  /// By definition, [`get_total_count()`](Self::get_total_count) is the sum of [`get_hit_count()`](Self::get_hit_count) and [`get_miss_count()`](Self::get_miss_count).
-  ///
-  /// See also [`get_hit_count()`](Self::get_hit_count) and [`get_miss_count()`](Self::get_miss_count).
+  /// Returns the sum of [`Self::get_hit_count`] and [`Self::get_miss_count`].
+  /// Each actual leaf lookup counts separately. Bypassing an ineligible leaf or
+  /// a busy cache does not record a lookup.
   pub fn get_total_count(&self) -> u64 {
     self.get_hit_count() + self.get_miss_count()
   }
-  /// Over the [`get_total_count()`](Self::get_total_count) total number of times that a query has been looked up,
-  /// return how many times a cached [`DocIdSet`] has been found and returned.
-  ///
-  /// See also [`get_total_count()`](Self::get_total_count) and [`get_miss_count()`](Self::get_miss_count).
+  /// Returns the number of lookups that found a cached result, including cached
+  /// empty sets. See [`Self::get_total_count`] and [`Self::get_miss_count`].
   pub fn get_hit_count(&self) -> u64 {
     self.hit_count.load(Ordering::Relaxed)
   }
-  /// Over the [`get_total_count()`](Self::get_total_count) total number of times that a query has been looked up,
-  /// return how many times this query was not contained in the cache.
-  ///
-  /// See also [`get_total_count()`](Self::get_total_count) and [`get_hit_count()`](Self::get_hit_count).
+  /// Returns the number of lookups that found no result for the requested query
+  /// and core. See [`Self::get_total_count`] and [`Self::get_hit_count`].
   pub fn get_miss_count(&self) -> u64 {
     self.miss_count.load(Ordering::Relaxed)
   }
@@ -774,12 +732,12 @@ impl LRUQueryCache {
   pub fn get_cache_count(&self) -> i64 {
     self.cache_count.load(Ordering::SeqCst)
   }
-  /// Return the number of cache entries that have been removed from the cache either in order to
-  /// stay under the maximum configured size or RAM usage, or because a segment has been closed.
-  /// High numbers of evictions might mean that queries are not reused or that the
-  /// [`QueryCachingPolicy`] caches too aggressively on NRT segments which get merged early.
+  /// Returns cumulative insertions minus current size. This counts sets removed
+  /// by capacity eviction, core closure, explicit query removal or clearing the
+  /// cache. A high count can indicate little reuse or aggressive caching on
+  /// short-lived near-real-time segments.
   ///
-  /// See also [`get_cache_count()`](Self::get_cache_count) and [`get_cache_size()`](Self::get_cache_size).
+  /// See [`Self::get_cache_count`] and [`Self::get_cache_size`].
   pub fn get_eviction_count(&self) -> i64 {
     self.get_cache_count() - self.get_cache_size()
   }
@@ -1019,11 +977,12 @@ where
     Ok(v)
   }
   pub(crate) fn cache_entry_has_reasonable_worst_case_size(&self, max_doc: i32) -> bool {
-    // The worst-case (dense) is a bit set which needs one bit per document
+    // Estimate one bit per document across the top-level reader, rounding down
+    // to whole bytes.
     let worst_case_ram_usage = (max_doc as i64) / 8;
     let total_ram_available = self.lru_cache.max_ram_bytes_used;
-    // An oversized entry could evict the whole cache and then be evicted itself.
-    // Require room for five dense filters on this reader to limit this churn.
+    // Require five such estimates to fit strictly below the budget so that
+    // one large entry is less likely to displace the entire cache.
     worst_case_ram_usage * 5 < total_ram_available
   }
 }
@@ -1565,22 +1524,22 @@ pub type CacheAndCountDISI = DocIdSetIteratorEnum3<
   <BitDocIdSet<FixedBitSet> as DocIdSet>::DocIdSetIterator,
   <RoaringDocIdSet as DocIdSet>::DocIdSetIterator,
 >;
-// for std::mem::take
+// Leave an empty cursor when std::mem::take moves out the cached iterator.
 impl Default for CacheAndCountDISI {
   fn default() -> Self {
     DocIdSetIteratorEnum3::A(EmptyDISI::default())
   }
 }
-/// Default cache implementation: uses [`RoaringDocIdSet`] for sets that have a density < 1%,
-/// and a [`BitDocIdSet`] over a [`FixedBitSet`] otherwise.
+/// Chooses a representation from the bulk scorer’s estimated cost before collecting.
+/// Use [`RoaringDocIdSet`] below 1% of `max_doc` and [`BitDocIdSet`] over a
+/// [`FixedBitSet`] at or above that threshold.
 fn cache_impl<BS>(scorer: &mut BS, max_doc: usize) -> Result<CacheAndCountEnum>
 where
   BS: BulkScorer,
 {
   let cost = scorer.cost()?;
   if cost * 100 >= max_doc as i64 {
-    // FixedBitSet is faster for dense sets and will enable the random-access
-    // optimization in ConjunctionDISI
+    // A dense bit set allows random-access checks in conjunctions.
     let v = cache_into_bit_set(scorer, max_doc)?;
     Ok(CacheAndCountEnum::BitSet(v))
   } else {
@@ -1608,7 +1567,7 @@ impl Predicate<(i32, &TopParentMeta)> for MinSegmentSizePredicate {
   }
 }
 
-/// Closed built-in segment selection; arbitrary user predicates remain an explicit extension.
+/// Selects a built-in leaf predicate or a boxed, thread-safe custom predicate.
 pub enum CachePredicate {
   MinSegmentSize(MinSegmentSizePredicate),
   #[cfg(test)]

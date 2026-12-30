@@ -65,7 +65,9 @@ fn test_stop_filter() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["Now", "The"])
 }
 
-/// Checks that term positions account for words removed by a stop filter.
+/// Checks the surviving terms in source order. The helper uses the original
+/// positions to skip stop words when constructing the expected sequence.
+/// It does not inspect the emitted position increments.
 #[test]
 fn test_token_position_with_stopword_filter() -> Result<()> {
   let mut random = random();
@@ -89,12 +91,13 @@ fn test_token_position_with_stopword_filter() -> Result<()> {
     false,
   );
   input.set_reader(text.into())?;
-  // Check the filtered stream with position increments.
+  // Compare the emitted terms with the expected non-stop words.
   let mut stop_filter = StopFilter::new(input, stop_set);
   do_test_stopwords_positions(&mut stop_filter, &stopword_positions, number_of_tokens)
 }
 
-/// Checks term positions after two consecutive stop filters remove words.
+/// Checks that chaining two filters removes the union of their stop words
+/// and preserves the order of the remaining terms.
 #[test]
 fn test_token_positions_with_concatenated_stopword_filters() -> Result<()> {
   let mut random = random();
@@ -111,9 +114,9 @@ fn test_token_positions_with_concatenated_stopword_filters() -> Result<()> {
     &mut stopword_positions,
   );
 
-  // Split the shuffled stopwords into two disjoint sets. Chaining the two filters should preserve
-  // the positions obtained with their union. For example, [a, c, e] and [b, d] remove the same
-  // words as [a, b, c, d, e].
+  // Split the shuffled stop words into two disjoint sets. The first can be empty.
+  // For example, filtering [a, c, e] and then [b, d] should remove the same words
+  // as filtering [a, b, c, d, e] in one pass.
   let partition = random.random_range(0..stop_words.len());
   stop_words.shuffle(&mut random);
   let stop_words_random_partition = &stop_words[..partition];
@@ -137,7 +140,7 @@ fn test_token_positions_with_concatenated_stopword_filters() -> Result<()> {
   let stop_filter = StopFilter::new(input, first_stop_set);
   let mut concatenated_stop_filter = StopFilter::new(stop_filter, second_stop_set);
 
-  // Check that the chained filters produce the same positions as the filter using all stopwords.
+  // The expected sequence skips the original positions of both sets of stop words.
   do_test_stopwords_positions(
     &mut concatenated_stop_filter,
     &stopword_positions,
@@ -145,7 +148,8 @@ fn test_token_positions_with_concatenated_stopword_filters() -> Result<()> {
   )
 }
 
-// LUCENE-3849: Check that `end()` exposes the final position increment.
+// LUCENE-3849. Removing the trailing "of" leaves a position increment of
+// one at `end()`. The final offset still includes the entire input.
 #[test]
 fn test_end_stopword() -> Result<()> {
   let mut random = random();
@@ -173,12 +177,9 @@ fn test_end_stopword() -> Result<()> {
   )
 }
 
-/// Randomly generate a document and a list of stopwords to apply
-///
-/// - `number_of_tokens`: max number of tokens in the document
-/// - `text`: will contain the text at the end of the method
-/// - `stop_words`: will contain the list of the stopwords at the end of the method
-/// - `stopword_positions`: will contain the position of the stopwords at the end of the method
+/// Appends the English names of the numbers in `0..number_of_tokens` to
+/// `text`, each followed by a space. Records the selected stop words in
+/// `stop_words` and their zero-based source positions in `stopword_positions`.
 fn generate_test_set_with_stopwords_and_stopword_positions<R>(
   random: &mut R,
   number_of_tokens: usize,

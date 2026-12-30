@@ -37,13 +37,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-/// Holds shared SegmentReader instances.
-/// IndexWriter uses SegmentReaders for
-/// 1) applying deletes/DV updates,
-/// 2) doing merges,
-/// 3) handing out a real-time reader.
-///    This pool reuses instances of the SegmentReaders in all these places
-///    once the index writer has opened a near-real-time reader.
+/// Tracks per-segment readers and updates for deletions, DocValues changes, merges
+/// and near-real-time readers. With pooling enabled the writer retains entries
+/// between uses instead of releasing them as soon as eligible changes are flushed.
 pub(crate) struct ReaderPool<D, F>
 where
   D: Directory,
@@ -53,18 +49,8 @@ where
   original_directory: Arc<D>,
   info_stream: InfoStreamMT,
   soft_deletes_field: Option<Arc<str>>,
-  // This is a "write once" variable (like the organic dye
-  // on a DVD-R that may or may not be heated by a laser and
-  // then cooled to permanently record the event): it's
-  // false by default until reader pooling is enabled.
-  // is called for the first time,
-  // at which point it's switched to true and never changes
-  // back to false.  Once this is true, we hold open and
-  // reuse SegmentReader instances internally for applying
-  // deletes, doing merges, and reopening near real-time
-  // readers.
-  // in practice this should be called once the readers are likely
-  // to be needed and reused, for example when `IndexWriter::get_reader` is called.
+  // Starts false. Once enabled by the writer configuration or a near-real-time
+  // reader request, pooling stays enabled for the lifetime of this pool.
   pool_readers: AtomicBool,
   inner: Mutex<Inner<D>>,
   completed_del_gen_supplier: F,
@@ -96,9 +82,8 @@ where
     let mut reader_map = HashMap::with_capacity(reader.map_or(0, |_| segment_infos.size()));
 
     if let Some(reader) = reader {
-      // Pre-enroll all segment readers into the reader pool; this is necessary so
-      // any in-memory NRT live docs are correctly carried over, and so NRT readers
-      // pulled from this IW share the same segment reader:
+      // Seed the pool from the supplied reader. Reopen each leaf against the writer’s
+      // segment metadata while retaining its current and hard live-document masks.
       let context = reader.get_context()?;
       let leaves = context.leaves()?;
       debug_assert_eq!(segment_infos.size(), leaves.len());
@@ -144,12 +129,13 @@ where
       index_created_version_major,
     })
   }
-  /// Asserts this info still exists in IW's segment infos
+  /// Placeholder for checking membership in the writer’s current segment list.
   pub(crate) fn assert_info_is_live(&self, _info: &SegmentCommitInfo<D>) -> bool {
-    // TODO IMPORTANT
+    // TODO: Check the writer’s live segments here. The current stub accepts every input.
     true
   }
-  /// Drops reader for the given SegmentCommitInfo if it's pooled
+  /// Removes the pooled entry for this ID and drops its readers. Returns whether
+  /// an entry was found. Retain dropped metadata until the last reference is gone.
   pub(crate) fn drop(&self, info_id: &str, segment_infos: &mut SegmentInfos<D>) -> Result<bool> {
     let mut inner = self.inner.lock();
     if let Some(rld) = inner.reader_map.remove(info_id) {
@@ -163,7 +149,7 @@ where
     }
     Ok(false)
   }
-  /// Returns the sum of the ram used by all the buffered readers and updates in MB
+  /// Sums the recorded memory usage of buffered field updates in bytes.
   pub(crate) fn ram_bytes_used(&self) -> i64 {
     let inner = self.inner.lock();
     let mut bytes: i64 = 0;
@@ -173,7 +159,8 @@ where
     bytes
   }
 
-  /// Returns true iff any of the buffered readers and updates has at least one pending delete
+  /// Checks pooled entries for recorded or pending deletions, including entries
+  /// whose segment metadata is retained after removal from the live list.
   pub(crate) fn any_deletions(&self, infos: &SegmentInfos<D>) -> Result<bool> {
     let inner = self.inner.lock();
     let mut found = 0;
@@ -194,11 +181,9 @@ where
     }
     Ok(false)
   }
-  /// Enables reader pooling for this pool. This should be called once the readers in this pool are
-  /// shared with an outside resource like an NRT reader. Once reader pooling is enabled a `ReadersAndUpdates`
-  /// will be kept around in the reader pool on calling [`release`](Self::release) until the
-  /// segment gets dropped via calls to [`drop`](Self::drop), `drop_all`, or `close`. Reader pooling
-  /// is disabled upon construction but can't be disabled again once it's enabled.
+  /// Enables pooling permanently. After this call [`Self::release`] relinquishes
+  /// the caller’s reference but keeps the pool’s reference until the entry is
+  /// removed or the pool is closed.
   pub(crate) fn enable_reader_pooling(&self) {
     self
       .pool_readers
@@ -208,12 +193,10 @@ where
   pub(crate) fn is_reader_pooling_enabled(&self) -> bool {
     self.pool_readers.load(std::sync::atomic::Ordering::SeqCst)
   }
-  /// Releases the `ReadersAndUpdates`. This should only be called if
-  /// [`get(SegmentCommitInfo, bool)`](Self::get) is called with the `create` parameter set to `true`.
-  ///
-  /// # Returns
-  ///
-  /// `true` if any files were written by this release call.
+  /// Releases the counted reference acquired by [`Self::get`] with `create` enabled.
+  /// When pooling is disabled and the pool holds the last reference, write eligible
+  /// changes and remove the entry if no DocValues updates remain. Returns `true`
+  /// when this call wrote live documents or field updates.
   pub(crate) fn release(
     &self,
     rld: &ReadersAndUpdates<D>,
@@ -228,8 +211,8 @@ where
     // Release the reference acquired by get.
     rld.dec_ref();
     if rld.ref_count() == 0 {
-      // This happens if the segment was just merged away,
-      // while a buffered deletes packet was still applying deletes/updates to it.
+      // A merge can remove the entry while a buffered update still holds a reference.
+      // The last release can now discard the retained segment metadata.
       debug_assert!(
         !inner.reader_map.contains_key(&rld.info_id),
         "seg={} has refCount 0 but still unexpectedly exists in the reader pool",
@@ -237,7 +220,7 @@ where
       );
       segment_infos.remove_dropped_segment_commit_info(&rld.info_id);
     } else {
-      // Pool still holds a ref:
+      // The caller’s release left at least one reference.
       debug_assert!(
         rld.ref_count() > 0,
         "refCount={} reader={:?}",
@@ -257,15 +240,8 @@ where
         };
         let info = info.ok_or_else(|| LuceneError::illegal_state("info is None"))?;
         if rld.write_live_docs(&self.directory, info)? {
-          // Live-docs files should be written only for a live segment. The check below is disabled.
-          // TODO
-          // debug_assert!(
-          //     !assert_info_live || self.assert_info_is_live(rld.info()),
-          //     "assertInfoIsLive failed for {:?}",
-          //     info_id
-          // );
-          // Report the new live-docs file so the caller can checkpoint it without
-          // incrementing the segment list version.
+          // A live-docs write needs a checkpoint without another segment version change.
+          // The optional liveness assertion is currently disabled.
           changed = true;
         }
         if rld.write_field_updates(
@@ -284,8 +260,8 @@ where
             segment_infos.remove_dropped_segment_commit_info(&rld.info_id);
           }
         } else {
-          // We are forced to pool this segment until its deletes fully apply
-          // (no delGen gaps)
+          // Keep the segment in the pool until all earlier delete
+          // generations have been applied and the gap closes.
         }
       }
     }
@@ -311,7 +287,8 @@ where
     Ok(())
   }
 
-  /// Writes all doc values updates to disk if there are any.
+  /// Writes buffered DocValues updates through the completed deletion generation
+  /// for the entries captured at the start of this call.
   pub(crate) fn write_all_doc_values_updates(
     &self,
     infos: &mut SegmentInfos<D>,
@@ -319,8 +296,7 @@ where
   ) -> Result<bool> {
     let copy: smallvec::SmallVec<Arc<ReadersAndUpdates<D>>, 4> = {
       let inner = self.inner.lock();
-      // this needs to be protected by the reader pool lock otherwise we hit
-      // concurrent-modification error
+      // Clone the entry handles under the pool lock, then release it before doing I/O.
       let mut copy = smallvec::SmallVec::with_capacity(inner.reader_map.len());
       copy.extend(inner.reader_map.values().cloned());
       copy
@@ -338,7 +314,8 @@ where
     }
     Ok(any)
   }
-  /// Writes all doc values updates to disk if there are any.
+  /// Writes eligible DocValues updates for the specified merge inputs and marks
+  /// existing entries as merging so subsequent updates can be carried over.
   pub(crate) fn write_doc_values_updates_for_merge(
     &self,
     info_ids: &[Arc<str>],
@@ -393,12 +370,13 @@ where
         })
         .collect()
     };
-    // Sort this outside of the lock by largest ram_bytes_used:
+    // Sort by the captured byte counts after releasing the pool lock.
     holders.sort_unstable_by_key(|holder| std::cmp::Reverse(holder.ram_bytes_used));
 
     holders.into_iter().map(|h| h.updates)
   }
-  /// Remove all our references to readers, and commits any pending changes.
+  /// Drains the pool and drops its reader references. This step does not write
+  /// pending updates. Callers that need them on disk must commit them separately.
   pub(crate) fn drop_all(&self, segment_infos: &mut SegmentInfos<D>) -> Result<()> {
     let mut inner = self.inner.lock();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -420,7 +398,8 @@ where
       result => IOUtils::rethrow_always(result),
     }
   }
-  /// Commit live docs changes for the  readers for the provided infos.
+  /// Writes live-document masks and eligible field updates for pooled segments
+  /// in `infos`. Returns whether the caller needs to checkpoint new files.
   pub(crate) fn commit(
     &self,
     infos: &mut SegmentInfos<D>,
@@ -443,33 +422,33 @@ where
         )?;
 
         if changed {
-          // Make sure we only write del docs for a live segment:
+          // The liveness check is currently a placeholder.
           debug_assert!(self.assert_info_is_live(info));
 
-          // Must checkpoint because we just
-          // created new _X_N.del and field updates files;
-          // Avoid `IndexWriter::checkpoint`: the `SegmentInfos` version was
-          // already incremented after applying buffered deletes. This step
-          // only moves that state to disk.
+          // Report that the new files need a checkpoint. Applying buffered changes
+          // already advanced the segment list version, so persisting them must not
+          // advance it again.
           at_least_one_change = true;
         }
       }
     }
     Ok(at_least_one_change)
   }
-  /// Returns true iff there are any buffered doc values updates. Otherwise false .
+  /// Returns whether any pooled entry has buffered DocValues updates.
   pub(crate) fn any_doc_values_changes(&self) -> bool {
     let inner = self.inner.lock();
     for rld in inner.reader_map.values() {
-      // NOTE: we don't check for pending deletes because deletes carry over in RAM to NRT readers
+      // Near-real-time readers can see in-memory deletions without a DocValues flush.
       if rld.has_pending_dv_updates() {
         return true;
       }
     }
     false
   }
-  /// Obtains a `ReadersAndLiveDocs` instance from the reader pool.
-  /// If `create` is `true`, you must later call [`release(ReadersAndUpdates, bool)`](Self::release).
+  /// Looks up [`ReadersAndUpdates`] by segment ID. With `create` enabled, insert
+  /// an entry if necessary and acquire a counted reference even on a cache hit.
+  /// Pair that reference with [`Self::release`]. A lookup with `create` disabled
+  /// only clones the `Arc` and returns `None` for a missing entry.
   pub(crate) fn get(
     &self,
     info: &SegmentCommitInfo<D>,
@@ -495,13 +474,13 @@ where
 
     let info_id = info.info.get_id_key();
     let rld = if let Some(rld) = inner.reader_map.get(info_id) {
-      // TODO
+      // Check that the cached entry belongs to the requested segment ID.
       debug_assert!(
         rld.info_id.as_ref() == info_id,
         "rld.info={} info={} isLive?={} ",
         rld.info_id,
         info,
-        // self.assert_info_is_live(&rld.get_info_id(None)),
+        // The diagnostic also displays the result of the current liveness stub.
         self.assert_info_is_live(info),
       );
       rld.clone()
@@ -575,6 +554,6 @@ where
   F: LongSupplier,
 {
   fn drop(&mut self) {
-    // TODO
+    // Explicit close performs pool cleanup with access to the segment metadata.
   }
 }

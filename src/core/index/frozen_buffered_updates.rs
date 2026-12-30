@@ -63,36 +63,40 @@ use std::sync::{
 };
 use std::time::Instant;
 
-// NOTE: we now apply this frozen packet immediately on creation, yet this
-// process is heavy, and runs in multiple threads, and this compression
-// is sizable (~8.3% of the original size), so it's important
-// we run this before applying the deletes/updates.
-/// Holds buffered deletes and updates by term or query, once pushed.
+/// A packet of term deletes, query deletes and doc values updates prepared
+/// for publication. Deletes by document ID have already been handled at flush.
 ///
-/// Pushed deletes/updates are write-once, so a more memory-efficient data structure is used
-/// to store them. We don’t keep document IDs because they are applied on flush.
+/// Prefix-code sorted terms before publishing the packet. Application may
+/// begin soon after publication, but several indexing threads can hold
+/// packets at once and resolution can take time. In the original Lucene
+/// measurement the compressed data occupied about 8.3% of its former size.
 #[derive(Debug)]
 pub(crate) struct FrozenBufferedUpdates {
   info_stream: InfoStreamMT,
-  // Terms, in sorted order:
+  // Delete terms sorted by field and then by term bytes.
   pub delete_terms: PrefixCodedTerms,
-  // Query owners and their matching docIDUpto limits.
+  // Each delete query is paired with its exclusive upper document ID limit.
   pub delete_queries: Vec<(Query, i32)>,
-  // Counts down once all deletes/updates have been applied
+  // The update stream sets this flag when it finishes applying the packet.
   pub(crate) applied: AtomicBool,
   pub(crate) apply_lock: ReentrantMutex<()>,
   field_updates: HashMap<Box<str>, Box<FieldUpdatesBuffer>>,
-  /// How many total documents were deleted/updated.
+  /// Cumulative count of successful deletions and matching live-document updates
+  /// across passes. Multiple requests can count the same document more than once,
+  /// even within one field.
   pub(crate) total_del_count: AtomicI64,
   field_updates_count: i32,
   pub(crate) bytes_used: i32,
-  // assigned by BufferedUpdatesStream once pushed
+  // The update stream replaces the initial generation of -1 when it pushes this packet.
   del_gen: i64,
   // A segment-private packet names the only segment it targets. Global packets use None.
   pub(crate) private_segment: Option<Arc<str>>,
 }
 
 impl FrozenBufferedUpdates {
+  /// Freezes sorted delete terms, finishes the per-field buffers and takes
+  /// ownership of the queries and updates. A segment-private packet must
+  /// have no term deletes. The stream assigns the generation when pushed.
   pub fn new(
     info_stream: InfoStreamMT,
     updates: &mut BufferedUpdates,
@@ -110,8 +114,8 @@ impl FrozenBufferedUpdates {
     let delete_terms = builder.finish();
 
     let mut delete_queries = Vec::with_capacity(updates.delete_queries.len());
-    // TODO: Group changes to multiple fields by their identifying term so a single lookup can
-    // serve all of those fields.
+    // TODO: Group updates to several fields by selector term. Order their document
+    // limits so one postings traversal can serve all fields still in range.
     for value in updates.field_updates.values_mut() {
       value.finish()?
     }
@@ -137,7 +141,8 @@ impl FrozenBufferedUpdates {
         ),
       )?;
     }
-    // Retain the source maps if a fallible freeze operation fails.
+    // Move the source maps only after the fallible preparation steps. On error the
+    // caller still owns the maps, though some field buffers may already be finished.
     for (query, limit) in std::mem::take(&mut updates.delete_queries) {
       delete_queries.push((query, limit));
     }
@@ -156,23 +161,27 @@ impl FrozenBufferedUpdates {
       private_segment,
     })
   }
-  /// Tries to lock this buffered update instance
+  /// Tries to acquire the packet’s reentrant application lock without waiting.
   pub(crate) fn try_lock(&self) -> Option<ReentrantMutexGuard<'_, RawMutex, RawThreadId, ()>> {
     self.apply_lock.try_lock()
   }
-  /// locks this buffered update instance
+  /// Acquires the application lock, waiting if another thread holds it.
   pub(crate) fn lock(&self) -> ReentrantMutexGuard<'_, RawMutex, RawThreadId, ()> {
     self.apply_lock.lock()
   }
 
-  /// Returns `true` if this buffered updates instance has already been
-  /// applied.
+  /// Checks the completion flag while the caller holds the application lock.
   pub(crate) fn is_applied(&self) -> bool {
     debug_assert!(self.apply_lock.is_owned_by_current_thread());
     self.applied.load(Ordering::Relaxed)
   }
-  /// Applies pending delete-by-term, delete-by-query and doc values updates to all segments in the index,
-  /// Returning the number of new deleted or updated documents.
+  /// While holding the packet lock, resolve term deletes, then query deletes,
+  /// then doc values updates against `seg_states`. A segment-private packet
+  /// must target just its own segment. The packet must already have a delete
+  /// generation and must not have completed.
+  ///
+  /// Returns the packet's cumulative count, including earlier passes if a
+  /// concurrent merge required another pass.
   pub(crate) fn apply<D>(
     &self,
     seg_states: &[SegmentState<D>],
@@ -240,7 +249,7 @@ impl FrozenBufferedUpdates {
 
     for seg_state in seg_states {
       if self.del_gen() < seg_state.del_gen {
-        // segment is newer than this deletes packet
+        // Skip segments newer than this update packet.
         continue;
       }
       if seg_state.rld.ref_count() == 1 {
@@ -291,8 +300,8 @@ impl FrozenBufferedUpdates {
     // those documents altogether.
     let mut update_count: i64 = 0;
 
-    // Stage updates privately. A failure while resolving another field must not expose a
-    // partially resolved set to readers.
+    // Resolve all fields of this segment privately so a lookup failure in one
+    // field cannot publish earlier fields during resolution.
     let mut resolved_updates = Vec::new();
 
     for (update_field, value) in updates.iter() {
@@ -304,11 +313,11 @@ impl FrozenBufferedUpdates {
       );
       let mut field_update = None;
 
-      // When two terms update the same document, the last update wins. Reordering such terms
-      // would require an explicit update generation. The document limit alone cannot break ties
-      // between successive updates.
-      // TODO: Can updates at least be grouped by field while preserving their order within each
-      // field?
+      // Requests are already grouped by target field. Within a field the last
+      // update to a document wins, even when successive requests have the same
+      // document limit. Preserve request order unless the buffer can safely sort
+      // identical numeric assignments by selector term. More general reordering
+      // would require an update generation to break ties.
       while let Some(buffered_update) = iterator.next_value()? {
         let term_value = buffered_update.term_value.ok_or_else(|| {
           LuceneError::illegal_state(format!(
@@ -319,6 +328,8 @@ impl FrozenBufferedUpdates {
         if let Some(doc_id_set_iterator) =
           term_docs_iterator.next_term(buffered_update.term_field, term_value)?
         {
+          // The limit belongs to the segment from the same generation.
+          // All documents in older segments predate the request.
           let limit = if del_gen == seg_state.del_gen {
             debug_assert!(segment_private_deletes);
             buffered_update.doc_upto
@@ -404,7 +415,8 @@ impl FrozenBufferedUpdates {
       }
     }
 
-    // Resolve all fields before finishing or publishing any packet.
+    // All lookups succeeded. Finish and publish one field at a time. A later
+    // failure here does not roll back fields already added to this segment.
     for mut update in resolved_updates {
       Arc::get_mut(&mut update)
         .ok_or_else(|| LuceneError::illegal_state("staged doc values update is shared"))?
@@ -443,7 +455,7 @@ impl FrozenBufferedUpdates {
           Some(bits) => bits.get(doc as usize)?,
         };
         if live {
-          // The limit is in the pre-sorted doc space:
+          // Compare the original ID with the limit, then update the sorted ID.
           if sort_map.new_to_old(doc)? < limit {
             doc_id_consumer.accept(doc)?;
             update_count += 1;
@@ -457,7 +469,7 @@ impl FrozenBufferedUpdates {
           break;
         }
         if doc >= limit {
-          break; // no more docs that can be updated for this term
+          break; // IDs are increasing in the same order as the limit.
         }
 
         let live = match accept_docs.as_ref() {
@@ -487,14 +499,13 @@ impl FrozenBufferedUpdates {
     let mut del_count: i64 = 0;
     for seg_state in seg_states.iter() {
       if self.del_gen < seg_state.del_gen {
-        // segment is newer than this deletes packet
+        // Skip segments newer than this delete packet.
         continue;
       }
 
       if seg_state.rld.ref_count() == 1 {
-        // This means we are the only remaining reference to this segment, meaning
-        // it was merged away while we were running, so we can safely skip running
-        // because we will run on the newly merged segment next:
+        // This reader holds the last reference to a merged input. A later pass
+        // will visit the merge output.
         continue;
       }
 
@@ -677,12 +688,10 @@ impl Display for FrozenBufferedUpdates {
     Ok(())
   }
 }
-/// This struct helps iterating a term dictionary and consuming all the docs for each term.
-/// It accepts a (field, value) tuple and returns a [`DocIdSetIterator`] if the field has an entry
-/// for the given value.  
-///
-/// It has an optimized way of iterating the term dictionary if the terms are  
-/// passed in sorted order and makes sure terms and postings are reused as much as possible.
+/// Looks up a selector field and term, returning a mutable postings iterator
+/// on a match. Retains the field iterator and offers the previous postings
+/// iterator for reuse. Ordered requests can seek forward from the current
+/// term. Unordered requests use exact seeks.
 pub(crate) struct TermDocsIterator<P>
 where
   P: TermsProvider,
@@ -694,7 +703,7 @@ where
   postings_enum: Option<Disi<P>>,
   sorted_terms: bool,
   #[cfg(debug_assertions)]
-  last_term: Option<BytesRef<Vec<u8>>>, // only set with debug_assert
+  last_term: Option<BytesRef<Vec<u8>>>, // Checks ordering within one field in debug builds.
 }
 
 impl<P> TermDocsIterator<P>
@@ -720,7 +729,7 @@ where
         Some(terms) => {
           let mut terms_enum = terms.iterator()?;
           if self.sorted_terms {
-            // need to reset otherwise we fail the assert_sorted below since we sort per field
+            // Each field starts an independent sequence of ordered requests.
             #[cfg(debug_assertions)]
             {
               self.last_term = None;
@@ -750,9 +759,9 @@ where
       if self.sorted_terms {
         #[cfg(debug_assertions)]
         Self::assert_sorted(self.sorted_terms, &mut self.last_term, term)?;
-        // in the sorted case we can take advantage of the "seeking forward" property
-        // this allows us depending on the term dict impl to reuse data-structures internally
-        // which speed up iteration over terms and docs significantly.
+        // The current term is a lower bound for the remaining search. Reuse it
+        // on equality and seek forward only when the target is greater. A ceiling
+        // seek that misses can still position us for the next request.
         let cmp = {
           let reader_term = terms_enum.term()?;
           term.as_byte_slice().cmp(reader_term.as_bytes()).to_int()
@@ -767,7 +776,7 @@ where
             SeekStatus::Found => self.get_docs().map(Some),
             SeekStatus::NotFound => Ok(None),
             SeekStatus::End => {
-              // No further terms in this segment can match the ordered requests.
+              // No later request for this field can match in this segment.
               self.terms_enum = None;
               Ok(None)
             },

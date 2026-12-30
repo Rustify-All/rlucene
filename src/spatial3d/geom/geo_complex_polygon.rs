@@ -60,8 +60,8 @@ use std::sync::Arc;
 /// we sort the edges and build an interval tree in linear time from the
 /// sorted edges. In the best case, evaluation takes O(log N) time.
 ///
-/// The tradeoff is that `intersects` and `is_within` create temporary objects
-/// during evaluation.
+/// Intersection and membership tests need temporary storage, for example to
+/// compare two-leg routes and track edges already counted on either leg.
 #[derive(Clone, Debug)]
 pub struct GeoComplexPolygon {
   base: BasePlanetObject,
@@ -544,6 +544,9 @@ impl GeoComplexPolygon {
       Some(plane)
     };
 
+    // For each pair, the offset planes on both sides must meet the ellipsoid
+    // within the numerical tolerance. Their fixed coordinates leave only one
+    // coordinate to solve for in the ellipsoid equation.
     let mut traversal_strategies = Vec::with_capacity(12);
 
     // Find the intersections of each travel plane with the two complementary test point
@@ -571,8 +574,9 @@ impl GeoComplexPolygon {
           .find_intersections(planet_model, &test_point_fixed_y_plane, Plane::NO_BOUNDS)?
           .ok_or_else(|| LuceneError::illegal_state("Coplanar traversal planes"))?;
         for p in x_intersections_y {
-          // From the check point, travel in the YZ plane (fixed x), then in the XZ plane (fixed y).
-          // Use the distance we need to travel to estimate how many intersections we might encounter.
+          // From the test point, follow the XZ plane (fixed y), then the YZ plane (fixed x).
+          // Rank routes by the sum of squared chord lengths, a proxy for the
+          // number of crossings. Each leg has one fixed coordinate.
           let tp_delta1 = test_point.x - p.x;
           let tp_delta2 = test_point.z - p.z;
           let cp_delta1 = y - p.y;
@@ -621,7 +625,7 @@ impl GeoComplexPolygon {
           .find_intersections(planet_model, &test_point_fixed_z_plane, Plane::NO_BOUNDS)?
           .ok_or_else(|| LuceneError::illegal_state("Coplanar traversal planes"))?;
         for p in x_intersections_z {
-          // From the check point, travel in the YZ plane (fixed x), then in the XY plane (fixed z).
+          // From the test point, follow the XY plane (fixed z), then the YZ plane (fixed x).
           let tp_delta1 = test_point.x - p.x;
           let tp_delta2 = test_point.y - p.y;
           let cp_delta1 = y - p.y;
@@ -670,7 +674,7 @@ impl GeoComplexPolygon {
           .find_intersections(planet_model, &test_point_fixed_x_plane, Plane::NO_BOUNDS)?
           .ok_or_else(|| LuceneError::illegal_state("Coplanar traversal planes"))?;
         for p in y_intersections_x {
-          // From the check point, travel in the XZ plane (fixed y), then in the YZ plane (fixed x).
+          // From the test point, follow the YZ plane (fixed x), then the XZ plane (fixed y).
           let tp_delta1 = test_point.y - p.y;
           let tp_delta2 = test_point.z - p.z;
           let cp_delta1 = x - p.x;
@@ -719,7 +723,7 @@ impl GeoComplexPolygon {
           .find_intersections(planet_model, &test_point_fixed_z_plane, Plane::NO_BOUNDS)?
           .ok_or_else(|| LuceneError::illegal_state("Coplanar traversal planes"))?;
         for p in y_intersections_z {
-          // From the check point, travel in the XZ plane (fixed y), then in the XY plane (fixed z).
+          // From the test point, follow the XY plane (fixed z), then the XZ plane (fixed y).
           let tp_delta1 = test_point.x - p.x;
           let tp_delta2 = test_point.y - p.y;
           let cp_delta1 = x - p.x;
@@ -768,7 +772,7 @@ impl GeoComplexPolygon {
           .find_intersections(planet_model, &test_point_fixed_x_plane, Plane::NO_BOUNDS)?
           .ok_or_else(|| LuceneError::illegal_state("Coplanar traversal planes"))?;
         for p in z_intersections_x {
-          // From the check point, travel in the XY plane (fixed z), then in the YZ plane (fixed x).
+          // From the test point, follow the YZ plane (fixed x), then the XY plane (fixed z).
           let tp_delta1 = test_point.y - p.y;
           let tp_delta2 = test_point.z - p.z;
           let cp_delta1 = y - p.y;
@@ -817,7 +821,7 @@ impl GeoComplexPolygon {
           .find_intersections(planet_model, &test_point_fixed_y_plane, Plane::NO_BOUNDS)?
           .ok_or_else(|| LuceneError::illegal_state("Coplanar traversal planes"))?;
         for p in z_intersections_y {
-          // From the check point, travel in the XY plane (fixed z), then in the XZ plane (fixed y).
+          // From the test point, follow the XZ plane (fixed y), then the XY plane (fixed z).
           let tp_delta1 = test_point.x - p.x;
           let tp_delta2 = test_point.z - p.z;
           let cp_delta1 = y - p.y;
@@ -854,7 +858,7 @@ impl GeoComplexPolygon {
     // Loop through travel strategies, in order, until we find one that works.
     for ts in traversal_strategies {
       match ts.apply(self, test_point, test_point_in_set, x, y, z) {
-        // If this pair of planes failed, continue with the next strategy.
+        // Retry only a geometrically invalid route. Propagate other errors.
         Err(e) if matches!(e.kind(), LuceneErrorKind::IllegalArgument(_)) => continue,
         result => return result,
       }
@@ -1333,7 +1337,7 @@ impl<'a> TraversalStrategy<'a> {
         self.first_leg_value,
       )?
       else {
-        // If the intersection point is on an edge, we cannot use this pair of legs.
+        // An intersection on an edge prevents counting the two legs independently.
         // The second leg needs a starting point known to be inside or outside.
         return Err(LuceneError::illegal_argument(
           "Intersection point landed on an edge -- illegal path",
@@ -1367,7 +1371,8 @@ impl<'a> TraversalStrategy<'a> {
     })();
     match result {
       Err(e) if matches!(e.kind(), LuceneErrorKind::IllegalArgument(_)) => {
-        // The intersection point apparently landed on an edge. Try both legs together.
+        // When a leg is invalid, for example at a boundary intersection,
+        // count both legs together before abandoning this route.
         let mut edge_iterator = DualCrossingEdgeIterator::new(
           polygon,
           test_point,
@@ -2423,7 +2428,7 @@ impl EdgeIterator for DualCrossingEdgeIterator<'_> {
     }
 
     // Count crossings against the inner and outer envelopes. We have
-    // already checked the edge against the travel plane itself.
+    // already established that the edge touches at least one leg.
     let planes = expect_invariant!(
       self.inside_outside.as_ref(),
       "compute_inside_outside initializes the planes before counting crossings"

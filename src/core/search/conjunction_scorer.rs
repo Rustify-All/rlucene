@@ -39,14 +39,16 @@ pub type ConjunctionScorerDisi<S> = DocIdSetIteratorEnum4<
     ConjunctionTwoPhaseIterator<BitSetConjunctionDISI<ScorerDisi<S>>>,
   >,
 >;
-// TODO IMPORTANT: Review conjunction performance; it is worse in some scenarios.
-/// Scorer for conjunctions, sets of queries, all of which are required.
+// TODO: Investigate which conjunction workloads get slower and why.
+/// Requires every clause to match. Only the clauses named by `scoring_idx` contribute
+/// to the sum, in their original logical order.
 pub struct ConjunctionScorer<D: DocIdSetIterator> {
   disi: D,
   scoring_idx: Vec<usize>,
 }
 impl<S: Scorer> ConjunctionScorer<ConjunctionDISIEnum<ScorerDisi<S>>> {
-  /// Select the iterator before entering a document loop.
+  /// Choose ordinary or bit-set iteration and wrap it for two-phase verification only if
+  /// at least one required scorer needs that second step.
   pub(crate) fn prepare(required: Vec<S>, scorers: &[usize]) -> Result<ConjunctionScorerDisi<S>> {
     debug_assert!({ scorers.iter().all(|v| *v < required.len()) });
     let mut has_tpi = false;
@@ -268,7 +270,8 @@ impl<D: ConjunctionState> Scorable for ConjunctionScorer<D> {
     Ok(sum as f32)
   }
   fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
-    // This scorer is only used for TOP_SCORES when there is a single scoring clause
+    // Only a sole scoring clause can inherit the full competitive threshold. With
+    // multiple scoring clauses, their combined score determines competitiveness.
     if self.scoring_idx.len() == 1 {
       let i = self.scoring_idx[0];
       self

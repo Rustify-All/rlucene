@@ -124,7 +124,7 @@ fn test_single_filter_clause() -> Result<()> {
 
   let mut query1 = Builder::new();
   query1.add(TermQuery::new(Term::from_text("field", "a")), Occur::Filter)?;
-  // A single scoring clause rewrites to its term query.
+  // A lone filter rewrites to a constant-score query with a zero boost.
   let rewritten1 = query1.build().rewrite(&searcher)?;
   match rewritten1 {
     Some(Query::Boost(bq)) => {
@@ -132,9 +132,9 @@ fn test_single_filter_clause() -> Result<()> {
     },
     _ => return Err(LuceneError::illegal_state("expected BoostQuery")),
   }
-  // When there are two clauses, we cannot rewrite, but if one of them creates
-  // an absent scorer we will end up with a single filter scorer and will need to
-  // make sure to set score=0
+  // The two-clause query does not qualify for the single-filter rewrite.
+  // The optional term has no scorer on this leaf, so the filter alone
+  // matches document zero and must contribute a score of zero.
   let mut query2 = Builder::new();
   query2.add(TermQuery::new(Term::from_text("field", "a")), Occur::Filter)?;
   query2.add(
@@ -493,8 +493,9 @@ fn test_deeply_nested_boolean_rewrite_should_clauses() -> Result<()> {
   let rewritten = searcher.rewrite(bq)?;
   assert_eq!(expected_query, rewritten);
 
-  // the SHOULD clauses cause more rewrites because they incrementally change to `MUST` and then
-  // `FILTER`, plus the flattening of required clauses
+  // Each level requires all its optional clauses. Promoting them to MUST
+  // and then FILTER takes extra rewrites as the required clauses flatten.
+  // The counter tracks calls to the nested test query.
   assert_eq!(depth * 2, rc_.load(Ordering::Relaxed));
 
   Ok(())
@@ -547,7 +548,7 @@ fn test_deeply_nested_boolean_rewrite() -> Result<()> {
   let rewritten = searcher.rewrite(bq)?;
   assert_eq!(expected_query, rewritten);
 
-  // `depth` rewrites because of the flattening
+  // Flattening the nested MUST clauses visits the test query once per level.
   assert_eq!(depth, rc_.load(Ordering::Relaxed));
 
   Ok(())
@@ -680,7 +681,10 @@ fn test_random() -> Result<()> {
   for _iter in 0..iters {
     let query = random_boolean_query(&mut random)?;
     let td1 = searcher1.search(query.clone(), 100)?;
+    // The baseline uses the same similarity and a hook that returns the query unchanged.
     let td2 = searcher2.search(query.clone(), 100)?;
+    // Only catch comparison failures. On a mismatch, replay one rewrite at
+    // a time against the baseline searcher before resuming the original panic.
     let result = catch_unwind(AssertUnwindSafe(|| assert_equals(&td1, &td2)));
     if let Err(payload) = result {
       println!("{}", query.to_string("")?);
@@ -779,6 +783,8 @@ fn assert_equals(td1: &TopDocs<ScoreDoc>, td2: &TopDocs<ScoreDoc>) {
   assert_eq!(td1.total_hits.value(), td2.total_hits.value(),);
   assert_eq!(td1.score_docs.len(), td2.score_docs.len(),);
 
+  // Compare document IDs as a set so equal scores need not appear in
+  // the same order. Compare each score with the rewritten query's score.
   let expected_scores: HashMap<i32, f32> = td1
     .score_docs
     .iter()
@@ -803,7 +809,7 @@ fn assert_equals(td1: &TopDocs<ScoreDoc>, td2: &TopDocs<ScoreDoc>) {
   for score_doc in &td2.score_docs {
     let expected_score = expected_scores[&score_doc.doc];
     let actual_score = score_doc.score;
-    // Allow at most one percent relative error.
+    // Allow 1% of the rewritten score. An expected zero requires an exact match.
     let tolerance = expected_score / 100.0;
     assert!((expected_score - actual_score).abs() <= tolerance,);
   }
@@ -1501,7 +1507,7 @@ fn test_should_clauses_less_than_or_equal_to_minimum_number_should_match() -> Re
     searcher.rewrite(query)?
   );
 
-  // Meaningful SHOULD clause count is less than MinimumNumberShouldMatch
+  // Dropping the empty phrase leaves one possible match, below the required two.
   let mut b = Builder::new();
   b.add(
     PhraseQuery::from_terms(0, "field", std::iter::empty::<&str>())?,
@@ -1515,7 +1521,7 @@ fn test_should_clauses_less_than_or_equal_to_minimum_number_should_match() -> Re
     searcher.rewrite(query)?
   );
 
-  // Meaningful SHOULD clause count is equal to MinimumNumberShouldMatch
+  // Both remaining clauses are needed to reach the minimum, so both become MUST.
   let mut b = Builder::new();
   b.add(PhraseQuery::from_terms(0, "field", ["b"])?, Occur::Should)?;
   b.add(

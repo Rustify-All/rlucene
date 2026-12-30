@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+/// Checks lengths first, then reports the first pair of unequal elements.
 pub fn assert_vecs_equal<T>(expected: &[T], actual: &[T])
 where
   T: PartialEq + std::fmt::Debug,

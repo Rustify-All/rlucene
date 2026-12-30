@@ -36,66 +36,32 @@ use crate::test_framework::core::index::test_check_index::DeleteNothingIndexDele
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// Expert: policy for deletion of stale [`IndexCommit`] index commits.
+/// Controls when the writer releases old [`IndexCommit`] points. Configure the
+/// policy with [`IndexWriterConfig::set_index_deletion_policy`](crate::core::index::index_writer_config::IndexWriterConfig::set_index_deletion_policy).
+/// The default [`KeepOnlyLastCommitDeletionPolicy`] marks all but the newest
+/// commit for deletion at initialization and after each commit.
 ///
-/// Implement this trait, and set it on
-/// [`IndexWriterConfig::set_index_deletion_policy`](crate::core::index::index_writer_config::IndexWriterConfig::set_index_deletion_policy)
-/// to customize when older [`IndexCommit`] point-in-time commits are deleted from the index
-/// directory.
-///
-/// The default deletion policy is
-/// [`KeepOnlyLastCommitDeletionPolicy`], always removes old commits as soon as a new commit is done
-/// (this matches the behavior before 2.2).
-///
-/// One expected use case for this (and the reason why it was first created) is to work around
-/// problems with an index directory accessed via filesystems like NFS because NFS does not provide
-/// the "delete on last close" semantics that Lucene's "point in time" search normally relies on. By
-/// implementing a custom deletion policy, such as "a commit is only removed once it has been stale
-/// for more than X minutes", you can give your readers time to refresh to the new commit before
-/// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) removes the old commits. Note that
-/// doing so will increase the storage requirements of the index. See
-/// [LUCENE-710](http://issues.apache.org/jira/browse/LUCENE-710) for details.
+/// On filesystems such as NFS, readers may lose access to deleted files before
+/// they close them. A policy that retains stale commits for a grace period gives
+/// readers time to refresh at the cost of additional disk space. See
+/// [LUCENE-710](https://issues.apache.org/jira/browse/LUCENE-710).
 pub trait IndexDeletionPolicy<IC>: Display
 where
   IC: IndexCommit + Clone,
 {
-  /// This is called once when a writer is first instantiated to give the policy a chance to remove
-  /// old commit points.
-  ///
-  /// The writer locates all index commits present in the index directory and calls this method. The
-  /// policy may choose to delete some of the commit points, doing so by calling method
-  /// [`IndexCommit::delete`] on a commit point.
-  ///
-  /// **Note:** the last commit point is the most recent one, i.e. the "front index state". Be
-  /// careful not to delete it, unless you know for sure what you are doing, and unless you can
-  /// afford to lose the index content while doing that.
-  ///
-  /// # Parameters
-  ///
-  /// * `commits` - Current [`IndexCommit`] point-in-time commits, sorted by age (the 0th
-  ///   one is the oldest commit). Note that for a new index this method is invoked with an empty
-  ///   list.
+  /// Called when the writer initializes its file deleter. The slice contains
+  /// existing commits from oldest to newest and is empty for a new index.
+  /// Use [`IndexCommit::delete`] to mark obsolete commits. Deleting the last
+  /// entry can discard the latest committed state.
   fn on_init(&self, commits: &[IC]) -> Result<()>;
 
-  /// This is called each time the writer completed a commit. This gives the policy a chance to
-  /// remove old commit points with each commit.
+  /// Called after a commit checkpoint. The writer can also revisit the policy
+  /// with existing commits when [`delete_unused_files`](crate::core::index::index_writer::IndexWriter::delete_unused_files)
+  /// is called, for example after a snapshot is released. Rolling back changes
+  /// need not produce a new commit.
   ///
-  /// The policy may now choose to delete old commit points by calling [`IndexCommit::delete`].
-  ///
-  /// This method is only called when
-  /// [`TwoPhaseCommit::commit`](crate::core::index::two_phase_commit::TwoPhaseCommit::commit) or
-  /// [`IndexWriter::close`](crate::core::index::index_writer::IndexWriter::close) is called, or
-  /// possibly not at all if the
-  /// [`TwoPhaseCommit::rollback`](crate::core::index::two_phase_commit::TwoPhaseCommit::rollback) is
-  /// called.
-  ///
-  /// **Note:** the last commit point is the most recent one, i.e. the "front index state". Be
-  /// careful not to delete it, unless you know for sure what you are doing, and unless you can
-  /// afford to lose the index content while doing that.
-  ///
-  /// # Parameters
-  ///
-  /// * `commits` - [`IndexCommit`] values sorted by age (the 0th one is the oldest commit).
+  /// Commits are ordered from oldest to newest. Use [`IndexCommit::delete`] to
+  /// mark obsolete commits. Deleting the last entry can discard the latest state.
   fn on_commit(&self, commits: &[IC]) -> Result<()>;
 }
 

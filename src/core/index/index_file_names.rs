@@ -45,39 +45,23 @@ fn format_radix(mut magnitude: u64, negative: bool, radix: u64, digits: &mut [u8
   )
 }
 
-/// This struct contains useful constants representing filenames and extensions
-/// used by Lucene, as well as convenience methods for querying whether a file
-/// name matches an extension
-/// ([`matches_extension`](IndexFileNames::matches_extension)), as well as
-/// generating file names from a segment name, generation, and extension
-/// ([`file_name_from_generation`](IndexFileNames::file_name_from_generation),
-/// [`segment_file_name`](IndexFileNames::segment_file_name)).
-///
-/// # Note
-/// Extensions used by codecs are not listed here. You must interact with the
-/// [`Codec`](crate::core::codecs::Codec) directly.
-///
-/// # Note
-/// This is an internal API.
+/// Internal names and helpers for index files. Use
+/// [`matches_extension`](Self::matches_extension) to test extensions and
+/// [`file_name_from_generation`](Self::file_name_from_generation) or
+/// [`segment_file_name`](Self::segment_file_name) to build names. Individual
+/// [`codecs`](crate::core::codecs::Codec) define their own file extensions.
 pub struct IndexFileNames;
 
 impl IndexFileNames {
-  /// Name of the index segment file
+  /// Base name of a committed segment list.
   pub const SEGMENTS: &'static str = "segments";
-  /// Name of a pending index segment file
+  /// Base name of a segment list awaiting commit.
   pub const PENDING_SEGMENTS: &'static str = "pending_segments";
-  /// Computes the full file name from `base`, `extension`, and `generation`.
-  /// If the generation is `-1`, the file name is `None`. If it's `0`, the
-  /// file name is `<base>.<ext>`. If it's greater than `0`, the file name
-  /// is `<base>_<gen>.<ext>`.
-  ///
-  /// # Note
-  /// `.ext` is added to the name only if `ext` is not an empty string.
-  ///
-  /// # Arguments
-  /// * `base` - Main part of the file name.
-  /// * `ext` - Extension of the filename.
-  /// * `gen` - Generation.
+  /// Builds a file name for the supplied generation. Pass `-1` for no file
+  /// (`None`) or `0` for the base name without a generation suffix. A positive
+  /// generation appends an underscore and its lowercase base-36 digits.
+  /// A nonempty `ext` adds a dot and the extension to either form. Supply the
+  /// extension without a leading dot.
   pub fn file_name_from_generation(base: &str, ext: &str, gen_: i64) -> Option<String> {
     if gen_ == -1 {
       return None;
@@ -85,7 +69,7 @@ impl IndexFileNames {
     if gen_ == 0 {
       Option::from(IndexFileNames::segment_file_name(base, "", ext))
     } else {
-      // base-36
+      // Format into a stack buffer large enough for the digits and an optional sign.
       let mut digits = [0; 14];
       let gen_str = base36(gen_, &mut digits);
       // The base-36 generation length is known. Reserve two more bytes for the underscore and
@@ -102,22 +86,10 @@ impl IndexFileNames {
       Option::from(res)
     }
   }
-  /// Returns a file name that includes the given `segment_name`, your own
-  /// custom `name`, and `extension`. The format of the filename is:
-  /// `<segment_name>_<name>.<ext>`.
-  ///
-  /// # Note
-  /// - `.ext` is added to the result file name only if `ext` is not empty.
-  /// - `_segment_suffix` is added to the result file name only if it's not
-  ///   the empty string.
-  /// - All custom files should be named using this method, or otherwise some
-  ///   structures may fail to handle them properly (such as if they are added
-  ///   to compound files).
-  ///
-  /// # Arguments
-  /// * `segment_name` - The segment name.
-  /// * `name` - The custom name.
-  /// * `ext` - The file extension.
+  /// Builds `<segment_name>_<segment_suffix>.<ext>`. An empty suffix omits the
+  /// underscore, and an empty extension omits the dot. Supply `ext` without a
+  /// leading dot. Use this naming convention for custom files so that compound
+  /// file handling can identify the segment correctly.
   pub fn segment_file_name(segment_name: &str, segment_suffix: &str, ext: &str) -> String {
     if !ext.is_empty() || !segment_suffix.is_empty() {
       debug_assert!(!ext.starts_with('.'), "Extension should not start with '.'");
@@ -137,6 +109,9 @@ impl IndexFileNames {
     }
   }
 
+  /// Calls `use_name` with the same name as [`Self::segment_file_name`]. An empty
+  /// suffix and extension allow the callback to borrow the input directly.
+  /// Otherwise the assembled UTF-8 name lives only for the callback.
   pub(crate) fn with_segment_file_name<R>(
     segment_name: &str,
     suffix: &str,
@@ -170,14 +145,15 @@ impl IndexFileNames {
     use_name(name)
   }
 
-  /// Returns true if the given filename ends with the given extension. One
-  /// should provide a `pure` extension, without '.'.
+  /// Tests for a literal dot followed by `ext` at the end of the name.
+  /// Supply the extension without its leading dot.
   pub fn matches_extension(filename: &str, ext: &str) -> bool {
     filename
       .strip_suffix(ext)
       .is_some_and(|prefix| prefix.ends_with('.'))
   }
-  /// Locates the boundary of the segment name, if present.
+  /// Returns the byte index of the first underscore after byte zero, or the
+  /// first dot if there is no such underscore. Returns `None` if neither exists.
   pub fn index_of_segment_name(filename: &str) -> Option<usize> {
     debug_assert!(filename.len() <= i32::MAX as usize);
     // ASCII '_' cannot occur inside a multi-byte UTF-8 character.
@@ -194,15 +170,8 @@ impl IndexFileNames {
     }
   }
 
-  /// Strips the segment name out of the given file name. If you used
-  /// [`segment_file_name`](Self::segment_file_name) or
-  /// [`file_name_from_generation`](Self::file_name_from_generation) to
-  /// create your files, this method simply removes whatever comes before
-  /// the first `.` or the second `_` (excluding both).
-  ///
-  /// # Returns
-  /// The filename with the segment name removed, or the given filename if it
-  /// does not contain a `.` and `_`.
+  /// Returns the suffix starting at [`Self::index_of_segment_name`], including
+  /// the separating underscore or dot. Without a boundary the entire input is returned.
   pub fn strip_segment_name(filename: &str) -> &str {
     if let Some(idx) = IndexFileNames::index_of_segment_name(filename) {
       &filename[idx..]
@@ -211,8 +180,9 @@ impl IndexFileNames {
     }
   }
 
-  /// Returns the generation from this file name, or 0 if there is no
-  /// generation.
+  /// Parses the base-36 generation of a codec file beginning with `_`. Returns
+  /// zero when the file name has no generation component. A malformed number
+  /// in a generation slot causes a parse error.
   pub fn parse_generation(filename: &str) -> Result<i64> {
     debug_assert!(filename.starts_with('_'), "Filename must start with '_'");
 
@@ -221,25 +191,20 @@ impl IndexFileNames {
     parts.next();
     let generation = parts.next();
     let remaining = parts.count();
-    // 4 cases:
-    // segment.ext
-    // segment_gen.ext
-    // segment_codec_suffix.ext
-    // segment_gen_codec_suffix.ext
+    // After the leading underscore, recognize segment_gen and
+    // segment_gen_codec_suffix. The other standard shapes, segment and
+    // segment_codec_suffix, carry no generation.
     if (remaining == 0 || remaining == 2)
       && let Some(generation) = generation
     {
-      // base-36
+      // Generation digits use the same radix as file_name_from_generation.
       Ok(i64::from_str_radix(generation, 36)?)
     } else {
       Ok(0)
     }
   }
-  /// Parses the segment name out of the given file name.
-  ///
-  /// # Returns
-  /// The segment name only, or the filename if it does not contain a `.` and
-  /// `_`.
+  /// Borrows the part before [`Self::index_of_segment_name`]. Without a
+  /// boundary the entire input is the segment name.
   pub fn parse_segment_name(filename: &str) -> &str {
     if let Some(idx) = IndexFileNames::index_of_segment_name(filename) {
       &filename[..idx]
@@ -247,8 +212,7 @@ impl IndexFileNames {
       filename
     }
   }
-  /// Removes the extension (anything after the first '.'), otherwise returns
-  /// the original filename.
+  /// Returns the part before the first dot, or the whole name if there is no dot.
   pub fn strip_extension(filename: &str) -> &str {
     if let Some(idx) = filename.find('.') {
       &filename[..idx]
@@ -257,8 +221,8 @@ impl IndexFileNames {
     }
   }
 
-  /// Return the extension (anything after the first '.'), or None if there is
-  /// no '.' in the file name.
+  /// Returns everything after the first dot, including any further dots. A
+  /// trailing first dot gives an empty extension. No dot gives `None`.
   pub fn get_extension(filename: &str) -> Option<&str> {
     if let Some(idx) = filename.find('.') {
       Some(&filename[idx + 1..])

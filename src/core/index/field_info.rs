@@ -28,17 +28,18 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI64};
 
-/// Describes a document field and whether it is indexed. Each segment has
-/// its own field information file. Multiple threads can read this metadata
-/// concurrently. Adding documents requires exclusive access during updates.
+/// Describes one field in a segment, including its postings, doc values, point
+/// and vector settings. Readers can share metadata. Schema setters use exclusive
+/// access, while atomic flags, the update generation and the attribute map can
+/// be updated through shared references.
 ///
-/// The [`Default`] implementation supplies padding for unused field numbers.
+/// Use [`Self::new`] to validate a field. Derived [`Default`] values bypass validation.
 #[derive(Default)]
 pub struct FieldInfo {
-  /// Field's name
+  /// Name used to identify this field across segments.
   pub name: String,
 
-  /// Internal field number
+  /// Field number in this segment.
   pub number: i32,
   doc_values_type: DocValuesType,
   doc_values_skip_index: DocValuesSkipIndexType,
@@ -46,23 +47,23 @@ pub struct FieldInfo {
   pub(crate) index_options: IndexOptions,
   attributes: Mutex<Arc<HashMap<String, String>>>,
   dv_gen: AtomicI64,
-  /// Point dimension count, indexed dimension count and bytes per dimension.
-  /// Positive dimensions indicate indexed points. See
-  /// [`PointsFormat`](crate::core::codecs::points_format::PointsFormat).
+  /// Compact point metadata in the order data dimensions, indexed dimensions,
+  /// then bytes per dimension. Use the accessors to include the wide representation.
+  /// See [`PointsFormat`](crate::core::codecs::points_format::PointsFormat).
   point_dimensions: [u8; 3],
-  // The public constructor also accepts dimensions outside the normal codec limits.
+  // The constructor stores the original triple here if any component exceeds u8::MAX.
   wide_point_dimensions: Option<Box<[usize; 3]>>,
-  // if it is a positive value, it means this field indexes vectors
+  // A positive dimension indicates that this field indexes vectors.
   vector_dimension: i32,
   custom_vector_encoding: Option<Box<VectorEncoding>>,
   float_vector_encoding: bool,
   vector_similarity_function: VectorSimilarityFunction,
-  // whether this field is used as the soft-deletes field
+  // Whether this field marks soft-deleted documents.
   soft_deletes_field: bool,
   is_parent_field: bool,
   store_payloads: AtomicBool, /* whether this field stores payloads together
                                * with term positions  */
-  // True if any document indexed term vectors
+  // True if term vectors are enabled for this field.
   store_term_vector: AtomicBool,
 }
 pub(crate) static EMPTY_FIELD_ATTRIBUTES: std::sync::LazyLock<Arc<HashMap<String, String>>> =
@@ -144,11 +145,12 @@ impl FieldInfo {
     Ok(v)
   }
 
-  /// Check correctness of the FieldInfo options
+  /// Checks consistency between postings options, doc values settings, point dimensions,
+  /// vector dimensions and the reserved parent and soft-delete roles.
   ///
   /// # Errors
   ///
-  /// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if any option is invalid.
+  /// Returns an illegal-argument error for inconsistent options.
   pub fn check_consistency(&self) -> Result<()> {
     {
       if self.index_options != IndexOptions::None {
@@ -241,11 +243,12 @@ impl FieldInfo {
 
     Ok(())
   }
-  /// Verify that the provided FieldInfo has the same schema as this FieldInfo
+  /// Compares postings options, doc values and skip index types, point dimensions and
+  /// vector settings. Indexed fields must also agree on term vectors and omitted norms.
   ///
   /// # Errors
   ///
-  /// Returns [`LuceneErrorKind::IllegalArgument`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalArgument) if the field schemas differ.
+  /// Returns an illegal-argument error if any of these schema settings differ.
   pub fn verify_same_schema(&self, other: &FieldInfo) -> Result<()> {
     let field_name = &self.name;
 
@@ -288,7 +291,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Verify that the provided index options are the same
+  /// Checks that both definitions of the field use the same index options.
   pub(crate) fn verify_same_index_options(
     field_name: &str,
     index_options1: &IndexOptions,
@@ -302,7 +305,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Verify that the provided doc values type are the same
+  /// Checks that the doc values type has not changed.
   pub(crate) fn verify_same_doc_values_type(
     field_name: &str,
     doc_values_type1: &DocValuesType,
@@ -316,7 +319,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Verify that the provided `doc_values_skip_index` are the same
+  /// Checks that the doc values skip index types agree.
   pub(crate) fn verify_same_doc_values_skip_index(
     field_name: &str,
     skip_index1: &DocValuesSkipIndexType,
@@ -330,7 +333,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Verify that the provided store term vectors options are the same
+  /// Checks that both definitions agree on whether to store term vectors.
   pub(crate) fn verify_same_store_term_vectors(
     field_name: &str,
     store_term_vector1: bool,
@@ -344,7 +347,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Verify that the provided `omit_norms` flag are the same
+  /// Checks that both definitions agree on whether to omit norms.
   pub(crate) fn verify_same_omit_norms(
     field_name: &str,
     omit_norms1: bool,
@@ -358,7 +361,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Verify that the provided points indexing options are the same
+  /// Checks the total and indexed dimension counts and the number of bytes per dimension.
   pub(crate) fn verify_same_points_options(
     field_name: &str,
     point_dimension_count1: usize,
@@ -379,7 +382,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Verify that the provided vector indexing options are the same
+  /// Checks that vector dimension, encoding and similarity function all agree.
   pub(crate) fn verify_same_vector_options(
     field_name: &str,
     vd1: i32,
@@ -397,8 +400,9 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Record that this field is indexed with points, with the specified number
-  /// of dimensions and bytes per dimension.
+  /// Sets the point dimensions and byte width. Nonzero settings already recorded for
+  /// this field must agree. The total dimension count must fit in a byte for the
+  /// compact representation used here.
   pub fn set_point_dimensions(
     &mut self,
     dimension_count: usize,
@@ -463,7 +467,8 @@ impl FieldInfo {
       )));
     }
 
-    // The bounds checked above all fit in the compact representation.
+    // The checks bound the indexed dimension count and byte width. The total data
+    // dimension count is also cast to u8, without a separate upper-bound check here.
     self.point_dimensions = [
       dimension_count as u8,
       index_dimension_count as u8,
@@ -473,7 +478,7 @@ impl FieldInfo {
 
     self.check_consistency()
   }
-  /// Return point data dimension count
+  /// Returns the total number of data dimensions in each point.
   pub fn get_point_dimension_count(&self) -> usize {
     self
       .wide_point_dimensions
@@ -483,7 +488,7 @@ impl FieldInfo {
       })
   }
 
-  /// Return point data dimension count
+  /// Returns the number of point dimensions used for the index tree.
   pub fn get_point_index_dimension_count(&self) -> usize {
     self
       .wide_point_dimensions
@@ -493,7 +498,7 @@ impl FieldInfo {
       })
   }
 
-  /// Return number of bytes per dimension
+  /// Returns the byte width of one point dimension.
   pub fn get_point_num_bytes(&self) -> usize {
     self
       .wide_point_dimensions
@@ -503,12 +508,12 @@ impl FieldInfo {
       })
   }
 
-  /// Returns the number of dimensions of the vector value
+  /// Returns the vector dimension, or zero if no vectors are indexed.
   pub fn get_vector_dimension(&self) -> i32 {
     self.vector_dimension
   }
 
-  /// Returns the number of dimensions of the vector value
+  /// Returns the vector encoding, including any custom encoding supplied at construction.
   pub fn get_vector_encoding(&self) -> &VectorEncoding {
     self
       .custom_vector_encoding
@@ -520,13 +525,13 @@ impl FieldInfo {
       })
   }
 
-  /// Returns the VectorSimilarityFunction for the field
+  /// Returns the similarity function configured for the field's vectors.
   pub fn get_vector_similarity_function(&self) -> &VectorSimilarityFunction {
     &self.vector_similarity_function
   }
 
-  /// Record that this field is indexed with docvalues, with the specified
-  /// type
+  /// Sets the doc values type. Rejects a direct change between two different nonempty
+  /// types. Checks consistency with the generation and skip index after assignment.
   pub fn set_doc_values_type(&mut self, doc_values_type: DocValuesType) -> Result<()> {
     if self.doc_values_type != DocValuesType::None
       && doc_values_type != DocValuesType::None
@@ -562,12 +567,13 @@ impl FieldInfo {
     &self.doc_values_type
   }
 
-  /// Returns true if this field has a skip index
+  /// Returns the field's doc values skip index type. [`DocValuesSkipIndexType::None`]
+  /// means that the field has no skip index.
   pub fn doc_values_skip_index_type(&self) -> &DocValuesSkipIndexType {
     &self.doc_values_skip_index
   }
 
-  /// Sets the doc values generation of this field.
+  /// Stores the update generation, then checks that it is consistent with the field type.
   pub fn set_doc_values_gen(&self, dv_gen: i64) -> Result<()> {
     self.dv_gen.store(dv_gen, Relaxed);
     self.check_consistency()?;
@@ -580,14 +586,14 @@ impl FieldInfo {
     self.dv_gen.load(Relaxed)
   }
 
-  /// Set store term vectors
+  /// Enables term vectors, then checks that the postings settings allow them.
   pub fn set_store_term_vectors(&self) -> Result<()> {
     self.store_term_vector.store(true, Relaxed);
     self.check_consistency()?;
     Ok(())
   }
 
-  /// Set store payloads
+  /// Enables payloads only if positions are indexed. Leaves the flag unchanged otherwise.
   pub fn set_store_payloads(&self) -> Result<()> {
     if self.index_options >= IndexOptions::DocsAndFreqsAndPositions {
       self.store_payloads.store(true, Relaxed);
@@ -601,7 +607,7 @@ impl FieldInfo {
     self.omit_norms
   }
 
-  /// Omit norms for this field.
+  /// Disables norms for an indexed field. Returns an error if the field is unindexed.
   pub fn set_omits_norms(&mut self) -> Result<()> {
     if self.index_options == IndexOptions::None {
       return Err(LuceneError::illegal_state(
@@ -613,7 +619,7 @@ impl FieldInfo {
     Ok(())
   }
 
-  /// Returns true if this field actually has any norms.
+  /// Returns whether the field is indexed with norms enabled.
   pub fn has_norms(&self) -> bool {
     self.index_options != IndexOptions::None && !self.omit_norms
   }
@@ -629,26 +635,20 @@ impl FieldInfo {
     self.store_term_vector.load(Relaxed)
   }
 
-  /// Returns whether any (numeric) vector values exist for this field
+  /// Returns whether a positive vector dimension is configured for this field.
   pub fn has_vector_values(&self) -> bool {
     self.vector_dimension > 0
   }
 
-  /// Get a codec attribute value, or None if it does not exist
+  /// Clones the codec attribute for `key`, or returns `None` if the key is absent.
   pub fn get_attribute(&self, key: &str) -> Option<String> {
     self.attributes.lock().get(key).cloned()
   }
 
-  /// Puts a codec attribute value.
-  ///
-  /// This is a key-value mapping for the field that the codec can use to
-  /// store additional metadata, and will be available to the codec when
-  /// reading the segment via [`Self::get_attribute`].
-  ///
-  /// If a value already exists for the key in the field, it will be replaced
-  /// with the new value. If the value of the attributes for the same
-  /// field is changed between documents, the behavior after merge is
-  /// undefined.
+  /// Stores a codec attribute and returns the previous value, or `None` for a new key.
+  /// The codec can read this metadata through [`Self::get_attribute`]. Previously
+  /// shared snapshots keep their old values. Keep attributes consistent between
+  /// documents because a merge need not preserve conflicting values.
   pub fn put_attribute<K, V>(&self, key: K, value: V) -> Option<String>
   where
     K: Into<String>,

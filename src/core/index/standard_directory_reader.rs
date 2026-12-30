@@ -96,6 +96,7 @@ where
     })
   }
 
+  /// Opens the requested commit, or the latest one, using the minimum supported index version.
   pub(crate) fn open<IC>(
     directory: Arc<D>,
     commit: Option<&IC>,
@@ -162,7 +163,7 @@ where
 
     let reader = writer.get_reader(self.apply_all_deletes, self.write_all_deletes)?;
 
-    // If in fact no changes took place, return None:
+    // The new snapshot may still have the same version. Release it before returning None.
     if reader.get_version()? == self.segment_infos.get_version() {
       reader.dec_ref()?;
       return Ok(None);
@@ -218,9 +219,8 @@ where
   IO: IOFunction<SegmentCommitInfo<D>, Inner<D>, DefaultLeafReader<D>>,
 {
   let mut segment_infos = infos.unwrap_or(&inner.segment_infos).try_clone()?;
-  // IndexWriter synchronizes externally before calling
-  // us, which ensures infos will not change; so there's
-  // no need to process segments in reverse order
+  // The caller holds the writer lock, so segment order is stable. Iterate forward and
+  // defer pruning the cloned metadata until all readers have been acquired.
   let num_segments = segment_infos.size();
   let mut readers = Vec::with_capacity(num_segments);
   let dir = writer.get_directory();
@@ -228,10 +228,8 @@ where
     let mut dropped = Vec::new();
     let infos = infos.unwrap_or(&segment_infos);
     for i in 0..num_segments {
-      // NOTE: important that we use infos not
-      // segment_infos here, so that we pass the unpruned entry from the
-      // IndexWriter snapshot. Rust's clone preserves the segment identity
-      // that the reader pool uses for lookup:
+      // Use the supplied snapshot when available. Otherwise the unpruned clone still
+      // preserves the segment identity used for reader-pool lookups.
       let info = match infos.info(i) {
         Some(info) => info,
         None => {
@@ -248,7 +246,7 @@ where
           .get_merge_policy()
           .keep_fully_deleted_segment(|| Ok(reader.clone()))?
       {
-        // Steal the ref
+        // Transfer the acquired reader reference to the directory reader’s list.
         readers.push(reader);
       } else {
         reader.dec_ref()?;
@@ -302,8 +300,7 @@ pub(crate) fn open_with_leaf_sorter<D>(
 where
   D: Directory + 'static,
 {
-  // we put the old SegmentReaders in a map, that allows us
-  // to lookup a reader using its segment name
+  // Index the old leaves by segment name to find candidates for reuse.
   let mut segment_readers = HashMap::with_capacity(old_readers.len());
   for (i, sr) in old_readers.iter().enumerate() {
     segment_readers.insert(sr.get_segment_name(), i);
@@ -317,7 +314,7 @@ where
         .info(i)
         .ok_or_else(|| LuceneError::illegal_state("segment info is missing"))?;
 
-      // find SegmentReader for this segment
+      // A name match is only a candidate. Check the segment ID and file layout below.
       let old_reader = segment_readers
         .get(commit_info.info.name.as_ref())
         .map(|old_reader_index| &old_readers[*old_reader_index]);
@@ -353,7 +350,8 @@ where
         },
         Some(old_reader) => {
           if old_reader.is_nrt {
-            // We must load live-docs mask/DV updates from disk:
+            // An NRT view can include uncommitted deletes and DocValues updates. Use the
+            // commit’s live docs and reopen the segment against the committed generations.
             let (live_docs, hard_live_docs) = if commit_info.has_deletions() {
               let live_docs = Arc::new(
                 commit_info
@@ -382,13 +380,13 @@ where
             && old_reader.get_segment_info().get_field_infos_gen()
               == commit_info.get_field_infos_gen()
           {
-            // No change; this reader will be shared between
-            // the old and the new one, so we must incRef
-            // it:
+            // Both generations are unchanged. Retain a reader reference
+            // before sharing the handle with the reopened directory reader.
             old_reader.inc_ref()?;
             old_reader.clone()
           } else if old_reader.get_segment_info().get_del_gen() == commit_info.get_del_gen() {
-            // only DV updates
+            // Only the field-infos generation changed. Reopen for DocValues updates and
+            // reuse both live-docs masks and the live count.
             Arc::new(SegmentReader::new_from_reader(
               commit_info,
               old_reader,
@@ -398,7 +396,8 @@ where
               false,
             )?)
           } else {
-            // both DV and live-docs mask have changed
+            // The deletion generation changed. Reload the committed mask whether or not
+            // there are also DocValues updates.
             let (live_docs, hard_live_docs) = if commit_info.has_deletions() {
               let live_docs = Arc::new(
                 commit_info
@@ -415,8 +414,7 @@ where
             } else {
               (None, None)
             };
-            // Reopen against the commit's live docs, even if the old reader came from an NRT
-            // snapshot.
+            // Use the committed delete count and mark the new reader as a disk view.
             Arc::new(SegmentReader::new_from_reader(
               commit_info,
               old_reader,
@@ -545,9 +543,8 @@ where
     let dec_ref_deleter_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       match &self.writer {
         Some(writer) => match writer.dec_ref_deleter(&self.segment_infos, None) {
-          // This is OK, it just means our original writer was closed before we were,
-          // and this may leave some un-referenced files in the index, which is harmless.
-          // The next time IndexWriter is opened on the index, it will delete them.
+          // The original writer may have closed first. A later writer can reclaim files
+          // that are no longer referenced.
           Err(error) if matches!(error.kind(), LuceneErrorKind::AlreadyClosed(_)) => Ok(()),
           result => result,
         },
@@ -623,7 +620,8 @@ where
     IC: IndexCommit<Directory = Arc<D>>,
   {
     self.ensure_open()?;
-    // Ask the writer for a fresh near-real-time view if it supplied the original reader.
+    // For writer-backed readers honor an explicit commit first. Without one, ask the
+    // writer for an updated near-real-time view.
     if self.writer.is_some() {
       self.do_open_from_writer(commit)
     } else {
@@ -811,8 +809,8 @@ where
             .ok_or_else(|| LuceneError::illegal_state("segment reader is missing"))
         })
         .collect::<Result<Vec<_>>>()?;
-      // This may return `LuceneErrorKind::CorruptIndex` if there are too many documents, so
-      // it must remain inside this guarded result so readers are closed in that case:
+      // Construction can fail with CorruptIndex if the total document count is too large.
+      // Keep it inside the guarded operation so the acquired references are released on failure.
       let reader = StandardDirectoryReader::new(
         self.directory.clone(),
         opened_readers,

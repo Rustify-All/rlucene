@@ -46,8 +46,8 @@ fn test_non_zero_offset() -> Result<()> {
   assert!(set.contains_key(&findme, 1, 4));
   assert!(set.contains_key_str("this"));
 
-  // TODO: Retest these lookups through an unmodifiable view after CharArraySet::unmodifiable_set
-  // is migrated.
+  // Lucene repeats these lookups on an unmodifiable view. The Rust lookups
+  // already borrow the set immutably. A separate view is not implemented.
   Ok(())
 }
 
@@ -61,8 +61,8 @@ fn test_object_contains() -> Result<()> {
   let chars = ['1'];
   assert!(set.contains_key(chars.as_slice(), 0, 1));
 
-  // TODO: Retest these lookups through an unmodifiable view after CharArraySet::unmodifiable_set
-  // is migrated.
+  // Lucene repeats these lookups on an unmodifiable view. The Rust lookups
+  // already borrow the set immutably. A separate view is not implemented.
   Ok(())
 }
 #[test]
@@ -88,12 +88,11 @@ fn test_clear() {
 
 #[test]
 fn test_modify_on_unmodifiable() -> Result<()> {
-  // TODO: Split the original sequence of operations into smaller independent tests.
-  // Lucene 3.1 changed the removal test to use a CharArraySet. Iterator keys
-  // are character arrays, so a set of strings would never find them during
-  // the membership check and the iterator's remove method would never run.
-  // TODO: CharArraySet::unmodifiable_set and its unsupported-operation behavior have not been
-  // migrated.
+  // Placeholder for Lucene's attempts to mutate an unmodifiable view.
+  // TODO: If such a view is added, test each operation independently.
+  // Since Lucene 3.1 the removal test uses a CharArraySet for membership
+  // checks. A set of strings would miss the iterator's character-array keys,
+  // so the test would never attempt removal.
   Ok(())
 }
 

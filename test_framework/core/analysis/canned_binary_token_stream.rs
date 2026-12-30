@@ -46,7 +46,8 @@ impl TokenStream for CannedBinaryTokenStream {
     if self.upto < self.tokens.len() {
       self.clear_attributes()?;
 
-      // TODO: Could capture_state and restore_state replay every attribute instead?
+      // Copy the term bytes, position increment, span and offsets explicitly.
+      // TODO: Consider capturing and restoring full attribute states instead.
       let token = &self.tokens[self.upto];
       self
         .attr

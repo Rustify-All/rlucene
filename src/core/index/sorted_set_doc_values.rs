@@ -32,30 +32,20 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// A multi-valued version of
-/// [`SortedDocValues`].
-///
-/// Per-Document values in a [`SortedSetDocValues`] are deduplicated,
-/// dereferenced, and sorted into a dictionary of unique values. A pointer to
-/// the dictionary value (ordinal) can be retrieved for each document. Ordinals
-/// are dense and in increasing sorted order.
+/// A multi-valued version of [`SortedDocValues`]. All documents share a sorted dictionary
+/// of distinct byte sequences with dense, zero-based `i64` ordinals. Each document exposes
+/// a strictly increasing sequence of the ordinals for its distinct values.
 pub trait SortedSetDocValues: DocValuesIterator {
-  /// Storage returned by an ordinal lookup; callers can borrow its active bytes
-  /// or use `BytesRefValue::into_owned` to retain the value.
+  /// Result of a dictionary lookup. Borrow the active bytes or use
+  /// [`BytesRefValue::into_owned`] to keep them across lookups.
   type OrdValue<'a>: BytesRefValue<'a>
   where
     Self: 'a;
 
-  /// Returns the next ordinal for the current document. It is illegal to call
-  /// this method after
-  /// [`advance_exact`](DocValuesIterator::advance_exact) returned
-  /// `false`. It is illegal to call this more than
-  /// [`doc_value_count()`](SortedSetDocValues::doc_value_count) times for the
-  /// currently-positioned doc.
-  ///
-  /// # Returns
-  /// Next ordinal for the document. Ordinals are dense, start at 0, then
-  /// increment by 1 for the next value in sorted order.
+  /// Returns the next dictionary ordinal for the current document. Ordinals within one
+  /// document may have gaps. Call only while positioned on a document with values, at most
+  /// [`Self::doc_value_count`] times for that document. A failed `advance_exact` leaves no
+  /// ordinals to read.
   fn next_ord(&mut self) -> Result<i64>;
 
   /// Appends the next `count` ordinals for the current document.
@@ -75,33 +65,22 @@ pub trait SortedSetDocValues: DocValuesIterator {
   /// `false`.
   fn doc_value_count(&mut self) -> Result<i32>;
 
-  /// Retrieves the value for the specified ordinal. The returned [`BytesRef`]
-  /// may be re-used across calls to `lookup_ord`, so make sure to
-  /// use [`BytesRefValue::into_owned`] if you want to keep it around.
-  ///
-  /// # Arguments
-  /// * `ord` - Ordinal to lookup
-  ///
-  /// See also: [`next_ord`](SortedSetDocValues::next_ord)
+  /// Looks up the dictionary value for an ordinal in `0..get_value_count()`.
+  /// The returned [`BytesRef`] may borrow a reusable buffer. Call
+  /// [`BytesRefValue::into_owned`] to retain the bytes across lookups.
+  /// The default returns an error until a concrete reader supplies the lookup. See
+  /// [`Self::next_ord`] for the ordinals of the current document.
   fn lookup_ord(&mut self, _ord: i64) -> Result<Self::OrdValue<'_>> {
     Err(LuceneError::need_implemented("this method not implement"))
   }
-  /// Returns the number of unique values.
-  ///
-  /// # Returns
-  /// Number of unique values in this [`SortedDocValues`]. This is also
-  /// equivalent to one plus the maximum ordinal.
+  /// Returns the number of distinct values in the dictionary. A nonempty dictionary has
+  /// one more value than its maximum ordinal. The default implementation returns an error.
   fn get_value_count(&self) -> Result<i64> {
     Err(LuceneError::need_implemented("this method not implement"))
   }
-  /// If `key` exists, returns its ordinal, else returns `-insertion_point -
-  /// 1`, like `[T]::binary_search`.
-  ///
-  /// # Arguments
-  /// * `key` - Key to look up
-  ///
-  /// # Returns
-  /// * Ordinal of the key if found, otherwise `-insertion_point - 1`
+  /// Searches the dictionary in byte order. A match returns its ordinal. A miss returns
+  /// `-insertion_point - 1`, where the insertion point is the first larger ordinal or the
+  /// dictionary size if every entry is smaller.
   fn lookup_term<BS: ByteSource>(&mut self, key: &BytesRef<BS>) -> Result<i64> {
     let mut low = 0;
     let mut high = self.get_value_count()? - 1;
@@ -118,15 +97,13 @@ pub trait SortedSetDocValues: DocValuesIterator {
         return Ok(mid); // key found
       }
     }
-    Ok(-(low + 1)) // key not found
+    Ok(-(low + 1)) // Encode the insertion point so a miss is always negative.
   }
   type TermsEnum<'a>: TermsEnum
   where
     Self: 'a;
-  /// Returns a [`TermsEnum`] over the
-  /// values. The enum supports
-  /// [`TermsEnum::ord()`] and
-  /// [`TermsEnum::seek_exact_with_ord()`].
+  /// Iterates over the dictionary in sorted order. The iterator supports
+  /// [`TermsEnum::ord`] and [`TermsEnum::seek_exact_with_ord`].
   fn terms_enum(&mut self) -> Result<Self::TermsEnum<'_>>;
 
   fn default_terms_enum(&mut self) -> Result<SortedSetDocValuesTermsEnum<&mut Self>>

@@ -29,8 +29,9 @@ use crate::core::search::vector_similarity_values_source::{
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{self, Display};
 
-/// Computes the similarity between the query vector and each document's
-/// KnnByteVectorField.
+/// Borrows a byte query vector and field name. Computes similarity for documents with a
+/// vector in that field, independently of the search score. If a leaf has no vectors,
+/// check the field encoding before returning no scorer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ByteVectorSimilarityValuesSource<'a> {
   field_name: &'a str,

@@ -79,18 +79,18 @@ impl OrdToDocDISIReaderConfiguration {
     IO2: IndexOutput,
   {
     if count == 0 {
-      output_meta.write_long(-2)?; // docsWithFieldOffset
-      output_meta.write_long(0)?; // docsWithFieldLength
-      output_meta.write_short(-1)?; // jumpTableEntryCount
-      output_meta.write_byte(-1i8 as u8)?; // denseRankPower
+      output_meta.write_long(-2)?; // Document-ID data offset or field marker.
+      output_meta.write_long(0)?; // Document-ID data length in bytes.
+      output_meta.write_short(-1)?; // Jump-table entry count.
+      output_meta.write_byte(-1i8 as u8)?; // Dense rank power.
     } else if count == max_doc {
-      output_meta.write_long(-1)?; // docsWithFieldOffset
-      output_meta.write_long(0)?; // docsWithFieldLength
-      output_meta.write_short(-1)?; // jumpTableEntryCount
-      output_meta.write_byte(-1i8 as u8)?; // denseRankPower
+      output_meta.write_long(-1)?; // Document-ID data offset or field marker.
+      output_meta.write_long(0)?; // Document-ID data length in bytes.
+      output_meta.write_short(-1)?; // Jump-table entry count.
+      output_meta.write_byte(-1i8 as u8)?; // Dense rank power.
     } else {
       let offset = vector_data.get_file_pointer()?.try_convert()?;
-      output_meta.write_long(offset)?; // docsWithFieldOffset
+      output_meta.write_long(offset)?; // Document-ID data offset or field marker.
 
       let jump_table_entry_count = write_bitset_with_dense_rank_power(
         &mut docs_with_field.iterator()?,
@@ -99,7 +99,7 @@ impl OrdToDocDISIReaderConfiguration {
       )?;
 
       let fp: i64 = vector_data.get_file_pointer()?.try_convert()?;
-      output_meta.write_long(fp - offset)?; // docsWithFieldLength
+      output_meta.write_long(fp - offset)?; // Document-ID data length in bytes.
       output_meta.write_short(jump_table_entry_count)?;
       output_meta.write_byte(DEFAULT_DENSE_RANK_POWER as u8)?;
 
@@ -237,18 +237,14 @@ impl OrdToDocDISIReaderConfiguration {
       )),
     }
   }
-  /// # Returns
-  ///
-  /// If true, the field is empty, no vector values. If false, the field is either dense or
-  /// sparse.
+  /// Returns `true` for the empty-field marker (`-2`). Both dense and
+  /// sparse fields have at least one vector.
   pub fn is_empty(&self) -> bool {
     self.docs_with_field_offset == -2
   }
 
-  /// # Returns
-  ///
-  /// If true, the field is dense, all documents have values for a field. If false, the field
-  /// is sparse, some documents missing values.
+  /// Returns `true` for the dense-field marker (`-1`), where every document
+  /// has a vector. Both empty and sparse fields return `false`.
   pub fn is_dense(&self) -> bool {
     self.docs_with_field_offset == -1
   }

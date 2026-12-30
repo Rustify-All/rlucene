@@ -34,7 +34,7 @@ where
     SIM: crate::core::search::similarities_impl::similarities::Similarity,
     crate::core::search::index_searcher::IndexSearcher<IRC, SIM>: Sync,
   {
-    // no-op: disable rewriting
+    // Return the original query so the comparison searcher skips its normal rewrite loop.
     Ok(original)
   }
 }

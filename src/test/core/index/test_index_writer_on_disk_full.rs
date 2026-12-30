@@ -154,14 +154,9 @@ fn test_add_document_on_disk_full() -> Result<()> {
 
 // TODO: Require at least one I/O error in each outer iteration.
 
-/*
-Test: make sure when we run out of disk space or hit
-random I/O errors in any of the `add_indexes` calls
-that 1) index is not corrupt (searcher can open/search
-it) and 2) transactional semantics are followed:
-either all or none of the incoming documents were in
-fact added.
- */
+// Inject disk-full and other I/O failures during index imports. The
+// index must remain searchable and a new reader must see either all
+// of the incoming documents or none of them.
 #[test]
 fn test_add_index_on_disk_full() -> Result<()> {
   // FST sizes need not be additive. A merged FST can switch some arcs to a larger fixed-width

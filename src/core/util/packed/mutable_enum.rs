@@ -22,6 +22,8 @@ use crate::core::util::packed::growable_writer::GrowableWriter;
 use crate::core::util::packed::mutable_packed64_enum::MutablePacked64Enum;
 use crate::core::util::packed::{Mutable, Reader};
 
+/// Mutable integers backed by a fixed-width packed array or a writer
+/// that can widen its storage when a new value needs more bits.
 pub(crate) enum MutableEnum {
   Packed(MutablePacked64Enum),
   GrowableW(GrowableWriter),

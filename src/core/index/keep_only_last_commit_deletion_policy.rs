@@ -18,7 +18,8 @@ use crate::core::index::index_commit::IndexCommit;
 use crate::core::index::index_deletion_policy::IndexDeletionPolicy;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{Display, Formatter};
-/// This [`IndexDeletionPolicy`] implementation keeps only the most recent commit and immediately removes all prior commits after a new commit is done. This is the default deletion policy.
+/// Default [`IndexDeletionPolicy`]. On startup and after each commit, mark all but the newest
+/// commit for deletion. Files still referenced by another commit or reader can outlive it.
 pub struct KeepOnlyLastCommitDeletionPolicy;
 
 impl Display for KeepOnlyLastCommitDeletionPolicy {
@@ -31,13 +32,13 @@ impl<IC> IndexDeletionPolicy<IC> for KeepOnlyLastCommitDeletionPolicy
 where
   IC: IndexCommit + Clone,
 {
-  /// Deletes every commit except the most recent one.
+  /// Applies the same retention policy when the writer opens.
   fn on_init(&self, commits: &[IC]) -> Result<()> {
     // An index maintained by this policy normally opens with just its latest commit.
     self.on_commit(commits)
   }
 
-  /// Deletes all commits except the most recent one.
+  /// Marks every commit except the last one in the ordered list for deletion.
   fn on_commit(&self, commits: &[IC]) -> Result<()> {
     // Normally we see the previous and the new commit. Also handle an empty list or older
     // commits left by another policy.

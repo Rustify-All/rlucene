@@ -40,7 +40,7 @@ use crate::core::util::TryIntoInt;
 use rand::Rng;
 use rand::RngExt;
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // The iterator tests below use free functions.
 struct TestIndexedDISI;
 
 #[test]
@@ -396,7 +396,7 @@ fn test_sparse_dense_boundary() -> Result<()> {
   let dir = new_directory(&mut random)?;
   let mut set = FixedBitSet::new(200_000);
   let start = 65536 + random.random_range(0..100);
-  // Exercise the encoding boundary both with and without a dense rank table.
+  // Choose one rank power for both sides of the boundary, occasionally disabling ranks.
   let dense_rank_power = if rarely(&mut random) {
     -1
   } else {
@@ -734,8 +734,8 @@ where
     } else if random.random_bool(0.5) {
       let advanced_doc = disi.next_doc()?;
       assert_eq!(doc, advanced_doc);
-      // The reference loop increments index even on the step to NO_MORE_DOCS. Compare the two
-      // exhausted iterators at that extra position too.
+      // After a miss, next_doc must reach the reference position. The reference
+      // index also counts the final step if that position is NO_MORE_DOCS.
       assert_eq!(index, disi.index());
       target = doc;
     }

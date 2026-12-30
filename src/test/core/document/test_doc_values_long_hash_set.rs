@@ -21,7 +21,7 @@ use crate::test_framework::core::util::lucene_test_case::{at_least, random};
 use rand::Rng;
 use rand::RngExt;
 use std::collections::HashSet;
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Exercises missing-value sentinels and repeated integers.
 struct TestDocValuesLongHashSet;
 fn assert_eq_set<R>(random: &mut R, set1: &HashSet<i64>, long_hash_set: &DocValuesLongHashSet)
 where

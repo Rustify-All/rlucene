@@ -68,7 +68,8 @@ use crate::core::util::fixed_bit_set::FixedBitSet;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// LeafReader implemented by codec APIs.
+/// A [`LeafReader`] that exposes the underlying codec readers and producers.
+/// The default field lookups consult metadata before requesting data from the codec.
 pub trait CodecReader: LeafReader {
   type StoredFieldsReader: StoredFieldsReader;
   type TermVectorsReader: TermVectorsReader;
@@ -78,25 +79,25 @@ pub trait CodecReader: LeafReader {
   type PointsReader: PointsReader;
   type KnnVectorsReader: KnnVectorsReader;
 
-  /// Expert: retrieve underlying StoredFieldsReader
+  /// Provides direct access to the stored fields reader, if available.
   fn get_fields_reader(&self) -> Result<Option<Self::StoredFieldsReader>>;
 
-  /// Expert: retrieve underlying TermVectorsReader
+  /// Provides direct access to the term vectors reader, if available.
   fn get_term_vectors_reader(&self) -> Result<Option<Self::TermVectorsReader>>;
 
-  /// Expert: retrieve underlying NormsProducer
+  /// Provides direct access to the norms producer, if available.
   fn get_norms_reader(&self) -> Result<Option<Self::NormsProducer>>;
 
-  /// Expert: retrieve underlying DocValuesProducer
+  /// Provides direct access to the doc values producer, if available.
   fn get_doc_values_reader(&self) -> Result<Option<Self::DocValuesProducer>>;
 
-  /// Expert: retrieve underlying FieldsProducer (postings)
+  /// Provides direct access to the postings producer, if available.
   fn get_postings_reader(&self) -> Result<Option<Self::FieldsProducer>>;
 
-  /// Expert: retrieve underlying PointsReader
+  /// Provides direct access to the points reader, if available.
   fn get_points_reader(&self) -> Result<Option<Self::PointsReader>>;
 
-  /// retrieve underlying VectorReader
+  /// Provides direct access to the nearest-neighbor vector reader, if available.
   fn get_vector_reader(&self) -> Result<Option<Self::KnnVectorsReader>>;
 
   fn stored_fields(&self) -> Result<StoredFieldsType<Self::StoredFieldsReader>> {
@@ -128,11 +129,11 @@ pub trait CodecReader: LeafReader {
     let fi = field_infos.field_info_by_name(field)?;
 
     let Some(fi) = fi else {
-      // Field does not exist
+      // The field is absent from this leaf.
       return Ok(None);
     };
     if *fi.get_index_options() == IndexOptions::None {
-      // Field does not exist or does not index postings
+      // The field exists but has no indexed postings.
       return Ok(None);
     }
     match self.get_postings_reader()? {
@@ -142,6 +143,8 @@ pub trait CodecReader: LeafReader {
       Some(p) => p.terms(field),
     }
   }
+  /// Returns shared metadata for a field with the requested doc values type.
+  /// An absent field, a field without doc values and a type mismatch all yield `Ok(None)`.
   fn get_dv_field(&self, field: &str, ty: DocValuesType) -> Result<Option<Arc<FieldInfo>>> {
     let field_infos = self.get_field_infos()?;
     let fi = field_infos.field_info_by_name(field)?;
@@ -152,12 +155,12 @@ pub trait CodecReader: LeafReader {
     };
 
     if *fi.get_doc_values_type() == DocValuesType::None {
-      // Field was not indexed with doc values
+      // The field exists but has no doc values.
       return Ok(None);
     }
 
     if *fi.get_doc_values_type() != ty {
-      // Field DocValues are different than requested type
+      // The field stores a different kind of doc values.
       return Ok(None);
     }
 
@@ -413,34 +416,34 @@ pub trait CodecReader: LeafReader {
   fn default_check_integrity(&self) -> Result<()> {
     self.ensure_open()?;
 
-    // terms/postings
+    // Check the term dictionary and postings.
     if let Some(v) = self.get_postings_reader()? {
       v.check_integrity()?;
     }
-    // norms
+    // Check field norms.
     if let Some(v) = self.get_norms_reader()? {
       v.check_integrity()?;
     }
-    // docvalues
+    // Check doc values.
     if let Some(v) = self.get_doc_values_reader()? {
       v.check_integrity()?;
     }
 
-    // stored fields
+    // Check stored fields.
     if let Some(v) = self.get_fields_reader()? {
       v.check_integrity()?;
     }
-    // term vectors
+    // Check term vectors.
     if let Some(v) = self.get_term_vectors_reader()? {
       v.check_integrity()?;
     }
 
-    // points
+    // Check point data.
     if let Some(v) = self.get_points_reader()? {
       v.check_integrity()?;
     }
 
-    // vectors
+    // Check nearest-neighbor vectors.
     if let Some(v) = self.get_vector_reader()? {
       v.check_integrity()?;
     }
@@ -471,7 +474,7 @@ where
   SF: StoredFields,
 {
   fn prefetch(&mut self, doc_id: i32) -> Result<()> {
-    // Don't trust the codec to do proper checks
+    // Validate the document ID before prefetching, even if the codec omits this check.
     CoreHelper::check_index(doc_id, self.max_doc)?;
     self.reader.prefetch(doc_id)
   }
@@ -486,7 +489,7 @@ where
     S: StoredFieldsWriter,
     V: StoredFieldVisitor,
   {
-    // Don't trust the codec to do proper checks
+    // Validate the document ID before dispatching the visitor to the codec.
     CoreHelper::check_index(doc_id, self.max_doc)?;
     self.reader.document_with_visitor(doc_id, visitor, writer)
   }

@@ -68,7 +68,7 @@ use std::collections::HashSet;
 
 const FIELD_NAME: &str = "point";
 
-/// The point tests use expectThrows(IllegalArgumentException.class, ...) before checking the message.
+/// Requires an illegal-argument error and returns its payload so the test can check the message.
 #[track_caller]
 pub(super) fn expect_illegal_argument<T: std::fmt::Debug>(
   result: Result<T>,
@@ -79,12 +79,11 @@ pub(super) fn expect_illegal_argument<T: std::fmt::Debug>(
   }
 }
 
-/// Base test support for geospatial implementations (high-level fields and queries). NOTE: This
-/// test focuses on geospatial (distance queries, polygon queries, etc) indexing and search, not any
-/// underlying storage format or encoding: it merely supplies two hooks for the encoding so that
-/// tests can be exact. The [stretch] goal is for this test to be so thorough in testing a new geo
-/// impl that if this test passes, then all Lucene tests should also pass. Ie, if there is some bug
-/// in a given geo impl that this test fails to catch then this test needs to be improved!
+/// Shared tests for geographic point fields and their box, distance, polygon and geometry queries.
+/// Implementations supply the field and query constructors. Override the two quantization hooks
+/// to compare hits against the coordinates the index can represent. These checks exercise the
+/// observable results independently of the storage format. Add regression cases here when an
+/// implementation exposes a gap in coverage.
 pub trait BaseGeoPointTestCase {
   // TODO: Remove these hooks once all implementations can use the same random coordinate
   // generators.
@@ -140,7 +139,7 @@ pub trait BaseGeoPointTestCase {
     Ok(geometries)
   }
 
-  /// Valid values that should not cause error.
+  /// Accepts all four combinations of the latitude and longitude limits.
   fn test_index_extreme_values(&self) -> Result<()> {
     let mut document = Document::new();
     self.add_point_to_doc("foo", &mut document, 90.0, 180.0)?;
@@ -150,7 +149,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Invalid values.
+  /// Checks that the first value beyond each limit produces an error naming the invalid axis.
   fn test_index_out_of_range_values(&self) -> Result<()> {
     let mut document = Document::new();
 
@@ -184,7 +183,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// NaN: illegal.
+  /// Rejects NaN in either coordinate.
   fn test_index_nan_values(&self) -> Result<()> {
     let mut document = Document::new();
 
@@ -198,7 +197,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Inf: illegal.
+  /// Rejects infinite coordinates.
   fn test_index_inf_values(&self) -> Result<()> {
     let mut document = Document::new();
 
@@ -263,7 +262,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Checks a basic geographic point search.
+  /// Checks that a 50 km distance query finds the indexed point.
   fn test_distance_basics<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -338,7 +337,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Test we can search for a polygon.
+  /// Finds a point inside a polygon.
   fn test_polygon_basics<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -367,7 +366,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Test we can search for a polygon with a hole (but still includes the doc).
+  /// Finds a point inside the outer ring and outside the hole.
   fn test_polygon_hole<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -401,7 +400,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Test we can search for a polygon with a hole (that excludes the doc).
+  /// Excludes a point inside a polygon hole.
   fn test_polygon_hole_excludes<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -435,7 +434,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Test we can search for a multi-polygon.
+  /// Finds a point contained by one of two polygons.
   fn test_multi_polygon_basics<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -624,7 +623,8 @@ pub trait BaseGeoPointTestCase {
       w.add_document(random, doc)?;
     }
 
-    // TODO: Share this with verify by keeping the expected document IDs in a parallel array.
+    // Either point can make its document match. The check below locates the pair
+    // by document ID. TODO: Track IDs separately so we can share the verifier.
     if random.random_bool(0.5) {
       w.force_merge(random, 1)?;
     }
@@ -691,7 +691,7 @@ pub trait BaseGeoPointTestCase {
   where
     R: Rng + ?Sized,
   {
-    // Make sure single-leaf-node case is OK:
+    // Start with a small input so the points can fit in a single leaf.
     self.do_test_random(random, 10)
   }
 
@@ -722,7 +722,7 @@ pub trait BaseGeoPointTestCase {
     for id in 0..num_points {
       let x = random.random_range(0..20);
       if x == 17 {
-        // Some docs don't have a point:
+        // A NaN latitude marks a document without a point.
         lats[id] = f64::NAN;
         continue;
       }
@@ -736,16 +736,16 @@ pub trait BaseGeoPointTestCase {
         };
 
         if x == 0 {
-          // Identical lat to old point
+          // Reuse the latitude and generate another longitude.
           lats[id] = lats[old_id];
           lons[id] = self.next_longitude(random);
         } else if x == 1 {
-          // Identical lon to old point
+          // Reuse the longitude and generate another latitude.
           lats[id] = self.next_latitude(random);
           lons[id] = lons[old_id];
         } else {
           assert_eq!(2, x);
-          // Fully identical point:
+          // Copy both coordinates from the same earlier point.
           lats[id] = lats[old_id];
           lons[id] = lons[old_id];
         }
@@ -804,14 +804,15 @@ pub trait BaseGeoPointTestCase {
     let mut iwc = new_index_writer_config(random)?;
     // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
-    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
+    // If document-count flushing is enabled, buffer at least 1% of the input (rounded
+    // down) to avoid repeatedly merging tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Use the default codec on large inputs to avoid the cost of slower test codecs.
+      // Use a filesystem directory and the default codec to keep large runs affordable.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -854,7 +855,8 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        // A deleted document or a missing point can never match.
+        // Check liveness by reader document ID, then look up the point by its original ID.
+        // A NaN latitude means no point was indexed.
         #[allow(clippy::if_same_then_else)]
         let expected = if let Some(live_docs) = &live_docs
           && !live_docs.get(doc_index)?
@@ -894,14 +896,15 @@ pub trait BaseGeoPointTestCase {
     let mut iwc = new_index_writer_config(random)?;
     // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
-    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
+    // If document-count flushing is enabled, buffer at least 1% of the input (rounded
+    // down) to avoid repeatedly merging tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Use the default codec on large inputs to avoid the cost of slower test codecs.
+      // Use a filesystem directory and the default codec to keep large runs affordable.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -930,7 +933,8 @@ pub trait BaseGeoPointTestCase {
       // coordinates.
       let center_lat = self.next_latitude(random);
       let center_lon = self.next_longitude(random);
-      // Limit the search cap to roughly half the earth to keep negative examples.
+      // A radius of up to a quarter of the circumference plus one meter covers roughly
+      // one hemisphere at most, leaving room for misses.
       let radius_meters =
         random.random::<f64>() * GeoUtils::EARTH_MEAN_RADIUS_METERS * std::f64::consts::PI / 2.0
           + 1.0;
@@ -946,7 +950,8 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        // A deleted document or a missing point can never match.
+        // Check liveness by reader document ID, then look up the point by its original ID.
+        // A NaN latitude means no point was indexed.
         #[allow(clippy::if_same_then_else)]
         let expected = if let Some(live_docs) = &live_docs
           && !live_docs.get(doc_index)?
@@ -998,14 +1003,15 @@ pub trait BaseGeoPointTestCase {
     let mut iwc = new_index_writer_config(random)?;
     // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
-    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
+    // If document-count flushing is enabled, buffer at least 1% of the input (rounded
+    // down) to avoid repeatedly merging tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Use the default codec on large inputs to avoid the cost of slower test codecs.
+      // Use a filesystem directory and the default codec to keep large runs affordable.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -1023,7 +1029,8 @@ pub trait BaseGeoPointTestCase {
     let r = directory_reader::open_from_writer(&w)?;
     w.close()?;
 
-    // Search the original reader so point values and the reference document IDs stay aligned.
+    // Use the same reader for hits and live docs. The numeric `id` column maps its
+    // document IDs back to the input coordinates after merges.
     let s = new_searcher_with_reader(r)?;
     let iters = at_least(random, 75);
 
@@ -1044,7 +1051,8 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        // A deleted document or a missing point can never match.
+        // Check liveness by reader document ID, then look up the point by its original ID.
+        // A NaN latitude means no point was indexed.
         #[allow(clippy::if_same_then_else)]
         let expected = if let Some(live_docs) = &live_docs
           && !live_docs.get(doc_index)?
@@ -1084,14 +1092,15 @@ pub trait BaseGeoPointTestCase {
     let mut iwc = new_index_writer_config(random)?;
     // Keep merge order reproducible from the test seed.
     iwc.set_merge_scheduler(SerialMergeScheduler::new());
-    // Scale the flush threshold with the input to avoid quadratic merging of tiny segments.
+    // If document-count flushing is enabled, buffer at least 1% of the input (rounded
+    // down) to avoid repeatedly merging tiny segments.
     let mbd = iwc.get_max_buffered_docs();
     let min_buffered_docs = (lats.len() / 100) as i32;
     if mbd != -1 && mbd < min_buffered_docs {
       iwc.set_max_buffered_docs(min_buffered_docs);
     }
     let dir = if lats.len() > 100_000 {
-      // Use the default codec on large inputs to avoid the cost of slower test codecs.
+      // Use a filesystem directory and the default codec to keep large runs affordable.
       iwc.set_codec(TestUtil::get_default_codec());
       new_fs_directory(
         random,
@@ -1110,7 +1119,8 @@ pub trait BaseGeoPointTestCase {
     let r = directory_reader::open_from_writer(&w)?;
     w.close()?;
 
-    // Search the original reader so point values and the reference document IDs stay aligned.
+    // Use the same reader for hits and live docs. The numeric `id` column maps its
+    // document IDs back to the input coordinates after merges.
     let s = new_searcher_with_reader(r)?;
     let iters = at_least(random, 75);
 
@@ -1133,7 +1143,8 @@ pub trait BaseGeoPointTestCase {
         assert_eq!(doc_id, doc_id_to_id.next_doc()?);
         let id = doc_id_to_id.long_value()? as usize;
         let doc_index = doc_id as usize;
-        // A deleted document or a missing point can never match.
+        // Check liveness by reader document ID, then look up the point by its original ID.
+        // A NaN latitude means no point was indexed.
         #[allow(clippy::if_same_then_else)]
         let expected = if let Some(live_docs) = &live_docs
           && !live_docs.get(doc_index)?
@@ -1322,8 +1333,8 @@ pub trait BaseGeoPointTestCase {
       )?)?
     );
 
-    // Move the bounds out by one representable step where possible. All boundary points must
-    // still match.
+    // Expand one bound at a time by one f64 step where possible. All eight documents
+    // must still match.
     if rect.min_lat != -90.0 {
       assert_eq!(
         8,
@@ -1373,8 +1384,8 @@ pub trait BaseGeoPointTestCase {
       );
     }
 
-    // Move each side inward by one representable step. The side points exercise each bound
-    // independently of the corners.
+    // Move all four sides inward by one f64 step in the same query. The corners and
+    // side points should all fall outside the new rectangle.
     if rect.min_lat != 90.0
       && rect.max_lat != -90.0
       && rect.min_lon != 80.0
@@ -1829,7 +1840,7 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Exercises an explicitly large search radius.
+  /// Checks that a 6,000 km radius matches 16 documents in the fixed data set.
   fn test_small_set_huge_distance<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,
@@ -1900,14 +1911,14 @@ pub trait BaseGeoPointTestCase {
     Ok(())
   }
 
-  /// Implement this to quantize randomly generated latitudes so tests do not fail due to quantization.
-  /// errors.
+  /// Returns the latitude used for reference comparisons. The default preserves the input.
+  /// Override this to reproduce any rounding applied when indexing a latitude.
   fn quantize_lat(&self, lat: f64) -> f64 {
     lat
   }
 
-  /// Implement this to quantize randomly generated longitudes so tests do not fail due to quantization.
-  /// errors.
+  /// Returns the longitude used for reference comparisons. The default preserves the input.
+  /// Override this to reproduce any rounding applied when indexing a longitude.
   fn quantize_lon(&self, lon: f64) -> f64 {
     lon
   }

@@ -99,13 +99,9 @@ impl BlockPackedReaderIterator {
       ord: 0,
     })
   }
-  /// Resets the current reader to wrap a stream of `value_count` values
-  /// contained in `data_input`. The block size remains unchanged.
-  ///
-  /// # Arguments
-  ///
-  /// * `data_input` - The new input stream to read from.
-  /// * `value_count` - The number of values to read from the input.
+  /// Starts a sequence of `value_count` values at ordinal zero with the same
+  /// block size. The next read will refill the block from the input supplied
+  /// to that operation. Resetting the iterator does not reposition the input.
   pub fn reset(&mut self, value_count: usize) {
     self.value_count = value_count;
     self.off = self.block_size;

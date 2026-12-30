@@ -61,18 +61,10 @@ use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Struct for range queries over single- or multi-dimensional point fields,
-/// such as [`IntPoint`](crate::core::document::int_point::IntPoint).
-///
-/// This type is intended for query implementations and works directly on the underlying
-/// binary encoding. For Lucene's standard point types, use the factory methods
-/// on those types instead—for example, [`IntPoint::new_range_query`](crate::core::document::int_point::IntPoint::new_range_query) for fields
-/// indexed with [`IntPoint`](crate::core::document::int_point::IntPoint).
-///
-/// For single-dimensional fields, this represents a simple range query; for
-/// multi-dimensional fields, it represents a box-shaped query.
-///
-/// See also: [`PointValues`]
+/// Matches a point inside an inclusive interval or multidimensional box.
+/// This query works on packed values. For a standard point field, use the
+/// corresponding factory, such as [`IntPoint::new_range_query`](crate::core::document::int_point::IntPoint::new_range_query).
+/// See also [`PointValues`].
 #[derive(Clone)]
 pub struct PointRangeQuery {
   id: Identity,
@@ -102,17 +94,12 @@ impl Debug for PointRangeQuery {
 }
 
 impl PointRangeQuery {
-  /// Expert: create a multi-dimensional range query over point values.
+  /// Builds an inclusive range on `field` from two packed bounds. Each bound
+  /// contains `num_dims` equally wide coordinates. `sub` formats the coordinates.
   ///
-  /// # Parameters
-  /// - `field`: the field name.
-  /// - `lower_point`: the inclusive lower bound of the range.
-  /// - `upper_point`: the inclusive upper bound of the range.
-  /// - `num_dims`: number of dimensions.
-  ///
-  /// # Errors
-  /// Returns an error if `field` is empty or if the lengths of `lower_point` and
-  /// `upper_point` do not match.
+  /// Returns an argument error for an empty lower bound, a length that is not
+  /// a multiple of `num_dims` or unequal endpoint lengths. Supply a positive
+  /// dimension count. The constructor does not reject an empty field name.
   pub fn new<S, FName, L, U>(
     field: FName,
     lower_point: L,
@@ -211,8 +198,8 @@ impl PointRangeQuery {
 }
 
 #[cfg(debug_assertions)]
-/// Checks the inputs common to point range queries. The references require
-/// a field and both endpoints, so no presence checks are needed.
+/// The field and endpoints are required by the signature. This helper accepts
+/// them unchanged. [`PointRangeQuery::new`] validates the packed lengths.
 pub fn check_args(_field: &String, _lower_point: &[u8], _upper_point: &[u8]) -> Result<()> {
   Ok(())
 }
@@ -335,17 +322,10 @@ impl PointRangeWeight {
 
     Ok(true)
   }
-  /// Count the number of points that satisfy the given range constraints.
-  ///
-  /// This is faster than calling [`PointValues::intersect`] to collect and count
-  /// matching points. It does **not** enforce live documents, so it must only be
-  /// used when there are no deleted documents.
-  ///
-  /// # Parameters
-  /// - `point_tree`: the starting node of the count operation.
-  ///
-  /// # Returns
-  /// The number of points that match the queried range.
+  /// Counts matching points under `point_tree` using subtree sizes for fully
+  /// contained cells. This skips collecting individual matches, but also ignores
+  /// live-document filtering. Use it to count documents only without deletions
+  /// and with a single point per valued document.
   fn point_count<T, C>(&self, point_tree: &mut T, comparator: &C) -> Result<i64>
   where
     T: PointTree,
@@ -373,21 +353,20 @@ impl PointRangeWeight {
 
     match relation {
       Relation::CellOutsideQuery => {
-        // This cell is fully outside the query shape: return 0 as the count of its nodes
+        // An outside cell contributes nothing to the running count.
         Ok(())
       },
 
       Relation::CellInsideQuery => {
-        // This cell is fully inside the query shape: return the size of the entire node as the
-        // count
+        // Add the entire subtree’s point count without visiting its children.
         let v: i64 = point_tree.size()?.try_convert()?;
         visitor.matching_node_count += v;
         Ok(())
       },
 
       Relation::CellCrossesQuery => {
-        // The cell crosses the shape boundary, or the cell fully contains the query, so we fall
-        // through and do full counting.
+        // The bounds overlap without proving that every point matches. Descend
+        // or check the individual packed values at a leaf.
         if point_tree.move_to_child()? {
           loop {
             self.point_count_with_visitor(visitor, point_tree)?;
@@ -397,7 +376,7 @@ impl PointRangeWeight {
           }
           point_tree.move_to_parent()?;
         } else {
-          // we have reached a leaf node here.
+          // This crossing cell has no children.
           point_tree.visit_doc_values(visitor)?;
           // The visitor accumulates the leaf's matches in `matching_node_count`.
         }
@@ -635,10 +614,9 @@ impl PointRangeWeight {
       return values.get_doc_count().map(Some);
     }
 
-    // only 1D: we have the guarantee that it will actually run fast since there are at most 2
-    // crossing leaves.
-    // The document count equals the point count, so every document with a point has
-    // exactly one value. We can count matches by counting points in leaf nodes.
+    // In one dimension at most two leaves cross the interval boundaries.
+    // The equal counts guarantee one point per valued document, so the point
+    // count is also the number of matching documents.
     if query.num_dims == 1 && values.get_doc_count()? as usize == values.size()? {
       let mut tree = values.get_point_tree()?;
       return Ok(Some(self.point_count(&mut tree, comparator)? as i32));
@@ -657,11 +635,11 @@ pub(crate) fn matches<C: ByteArrayComparator>(
   let mut offset = 0usize;
   for _ in 0..num_dims {
     if comparator.compare(packed_value, offset, query.points.lower.as_ref(), offset) < 0 {
-      // Doc's value is too low, in this dimension
+      // Below the inclusive minimum on this axis.
       return Ok(false);
     }
     if comparator.compare(packed_value, offset, query.points.upper.as_ref(), offset) > 0 {
-      // Doc's value is too high, in this dimension
+      // Above the inclusive maximum on this axis.
       return Ok(false);
     }
     offset += bytes_per_dim;
@@ -770,9 +748,8 @@ where
     {
       let max_doc = reader.max_doc()?;
       let max_doc_usize = max_doc as usize;
-      // If all docs have exactly one value and the cost is greater
-      // than half the leaf size then maybe we can make things faster
-      // by computing the set of documents that do NOT match the range
+      // Every document has exactly one point and the estimated cost exceeds
+      // half the leaf size. Start with all IDs and clear the non-matches.
       let mut result = FixedBitSet::with_set_prefix(max_doc_usize, max_doc_usize);
       let mut visitor = get_inverse_intersect_visitor(
         &mut result,
@@ -825,7 +802,7 @@ where
     IndexSearcher<IRC, SIM>: Sync,
   {
     if self.cost == -1 {
-      // Computing the cost may be expensive, so only do it if necessary
+      // Estimate matching documents on first request and reuse the estimate.
       let visitor =
         IntersectVisitorImpl1::new(&mut self.result, &self.parent_query, &self.comparator)?;
       self.cost = self.values.estimate_doc_count(&visitor)?;
@@ -972,9 +949,9 @@ impl<C: ByteArrayComparator> IntersectVisitor for IntersectVisitorImpl<'_, C> {
     )?;
 
     Ok(match relation {
-      // all points match, skip this subtree
+      // All points match. Skip this subtree and keep its bits set.
       Relation::CellInsideQuery => Relation::CellOutsideQuery,
-      // none of the points match, clear all documents
+      // All points miss. Visit the subtree to clear the corresponding bits.
       Relation::CellOutsideQuery => Relation::CellInsideQuery,
       Relation::CellCrossesQuery => Relation::CellCrossesQuery,
     })
@@ -1117,14 +1094,8 @@ impl<C: ByteArrayComparator> IntersectVisitor for IntersectVisitorImpl2<'_, C> {
   }
 }
 pub trait PointRangeBase {
-  /// Format a single point value as a human-readable string for debugging.
-  ///
-  /// # Parameters
-  /// - `dimension`: the dimension index of this value.
-  /// - `value`: the encoded point value .
-  ///
-  /// # Returns
-  /// A human-readable representation of the value for debugging.
+  /// Formats the encoded coordinate `value` for dimension `dimension` when rendering
+  /// the query for diagnostics.
   fn to_string(&self, dimension: usize, value: &[u8]) -> Result<String>;
 }
 #[derive(Debug, Clone)]

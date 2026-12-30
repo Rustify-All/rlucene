@@ -61,6 +61,8 @@ use std::mem;
 use std::sync::{Arc, OnceLock};
 
 /// Reads vectors from the index segments along with index data structures supporting KNN search.
+///
+/// This experimental API may change in future versions.
 pub struct Lucene99HnswVectorsReader<F, I> {
   flat_vectors_reader: F,
   field_infos: Arc<FieldInfos>,
@@ -344,8 +346,8 @@ where
         search(&scorer, &mut collector, &mut graph, accepted_ords.as_ref())?;
       }
     } else {
-      // When k covers every vector, score all accepted ordinals directly without traversing the
-      // graph.
+      // When k covers the field, score accepted ordinals directly.
+      // Check for early termination before counting and scoring each one.
       for i in 0..scorer.max_ord() {
         let accept = match accepted_ords {
           Some(ref bits) => bits.get(i)?,
@@ -581,7 +583,9 @@ where
   where
     Self: Sized,
   {
-    // TODO 这里有问题
+    // The flat reader may switch its read advice in place. In that case
+    // return None so the caller keeps this reader. Only a replacement
+    // flat reader needs a new wrapper and an independent graph input.
     let Some(flat_vectors_reader) =
       KnnVectorsReader::get_merge_instance(&self.flat_vectors_reader)?
     else {
@@ -672,8 +676,11 @@ pub struct FieldEntry {
   dimension: i32,
   size: usize,
   nodes_by_level: Arc<Vec<Vec<usize>>>,
+  // First index in the offset table for each level, in node order.
   graph_level_node_index_offsets: Arc<Vec<usize>>,
-  // for each level the start offsets in vector_index file from where to read neighbours
+  // Metadata for the monotonic table of neighbor-list byte offsets.
+  // The table stores one offset per node per level, relative to this
+  // field's graph data.
   offsets_meta: Option<Meta>,
   offsets_offset: usize,
   #[allow(dead_code)]
@@ -896,6 +903,8 @@ where
   I: IndexInput,
 {
   fn seek(&mut self, level: usize, target_ord: usize) -> Result<()> {
+    // Level zero contains all ordinals. For higher levels, locate the
+    // ordinal in the sorted node list and add the level's starting index.
     let target_index = if level == 0 {
       target_ord
     } else {

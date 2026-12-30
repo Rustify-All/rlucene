@@ -71,14 +71,9 @@ impl<D> SearcherManager<StandardDirectoryReader<D>>
 where
   D: Directory + 'static,
 {
-  /// Creates and returns a new [`SearcherManager`] from the given [`IndexWriter`].
-  ///
-  /// Pass `None` for `searcher_factory` if the searcher does not need to be warmed before going
-  /// live and no other custom behavior is required.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level I/O failure.
+  /// Opens a near-real-time searcher from the [`IndexWriter`]. Applies all buffered
+  /// deletes without forcing them to disk. Pass `None` for the default searcher
+  /// factory. Propagates errors opening the reader or creating the searcher.
   pub fn from_writer(
     writer: &Arc<IndexWriter<D>>,
     searcher_factory: Option<SearcherFactory<StandardDirectoryReader<D>>>,
@@ -86,23 +81,14 @@ where
     Self::with_writer_deletes(writer, true, false, searcher_factory)
   }
 
-  /// Expert: creates and returns a new [`SearcherManager`] from the given [`IndexWriter`],
-  /// controlling whether past deletions should be applied.
+  /// Opens a near-real-time searcher with explicit deletion handling. Setting
+  /// `apply_all_deletes` makes buffered deletes visible to the reader and searcher.
+  /// Otherwise some deleted documents may still be returned until the writer
+  /// applies the remaining deletes. This can reduce the cost of reopening.
   ///
-  /// If `apply_all_deletes` is `true`, all buffered deletes are applied and made visible in the
-  /// [`IndexSearcher`] and [`DirectoryReader`]. If it is `false`, deletes may or may not be applied,
-  /// but remain buffered in the [`IndexWriter`] so that they will be applied in the future.
-  /// Applying deletes can be costly, so applications that can tolerate deleted documents being
-  /// returned may gain performance by passing `false`.
-  ///
-  /// If `write_all_deletes` is `true`, new deletes are forcefully written to index files.
-  ///
-  /// Pass `None` for `searcher_factory` if the searcher does not need to be warmed before going
-  /// live and no other custom behavior is required.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level I/O failure.
+  /// `write_all_deletes` forces deletes to index files and requires
+  /// `apply_all_deletes`. Pass `None` for the default searcher factory. Invalid
+  /// options and reader or factory errors are propagated.
   pub fn with_writer_deletes(
     writer: &Arc<IndexWriter<D>>,
     apply_all_deletes: bool,
@@ -124,14 +110,8 @@ where
     })
   }
 
-  /// Creates and returns a new [`SearcherManager`] from the given [`Directory`].
-  ///
-  /// Pass `None` for `searcher_factory` if the searcher does not need to be warmed before going
-  /// live and no other custom behavior is required.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level I/O failure.
+  /// Opens a searcher on a [`Directory`] with the supplied factory or the default
+  /// when `searcher_factory` is `None`. Propagates reader and factory errors.
   pub fn from_directory(
     directory: Arc<D>,
     searcher_factory: Option<SearcherFactory<StandardDirectoryReader<D>>>,
@@ -154,15 +134,9 @@ where
   DR::ContextKind: IndexReaderContextKind<Arc<DR>, Context = CompositeReaderContext<Arc<DR>>>,
   CompositeReaderContext<Arc<DR>>: Sync + 'static,
 {
-  /// Creates and returns a new [`SearcherManager`] from an existing [`DirectoryReader`]. This
-  /// steals the incoming reference.
-  ///
-  /// Pass `None` for `searcher_factory` if the searcher does not need to be warmed before going
-  /// live and no other custom behavior is required.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if there is a low-level I/O failure.
+  /// Takes ownership of the existing [`DirectoryReader`] and its current reader
+  /// reference. Uses the default factory for `None`. If searcher creation fails,
+  /// the failure path releases the incoming reference.
   pub fn new(reader: DR, searcher_factory: Option<SearcherFactory<DR>>) -> Result<Self> {
     let searcher_factory = searcher_factory.unwrap_or_default();
     let current = get_searcher(&searcher_factory, Arc::new(reader), None)?;
@@ -208,12 +182,9 @@ where
   DR::ContextKind: IndexReaderContextKind<Arc<DR>, Context = CompositeReaderContext<Arc<DR>>>,
   CompositeReaderContext<Arc<DR>>: Sync + 'static,
 {
-  /// Returns `true` if no changes have occurred since this searcher's reader was opened, otherwise
-  /// `false`.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if checking the reader or releasing the acquired searcher fails.
+  /// Acquires the current searcher, checks whether its reader is current and
+  /// releases it before returning the result. Propagates acquisition, reader
+  /// and release errors.
   pub fn is_searcher_current(&self) -> Result<bool> {
     let searcher = self.acquire()?;
     let current_result = catch_unwind(AssertUnwindSafe(|| {
@@ -252,9 +223,9 @@ where
   }
 }
 
-/// Expert: creates a searcher from the provided [`IndexReader`] using the provided
-/// [`SearcherFactory`]. This decrements the incoming reader's reference count if an error or panic
-/// occurs.
+/// Creates an [`IndexSearcher`] with the supplied [`SearcherFactory`] and verifies
+/// that it wraps the same reader allocation. On failure, including a panic or
+/// a different reader, decrement the incoming reader’s reference count first.
 pub fn get_searcher<IR>(
   searcher_factory: &SearcherFactory<IR>,
   reader: Arc<IR>,

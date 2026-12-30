@@ -59,7 +59,7 @@ use rand::RngExt;
 use rand::prelude::StdRng;
 use std::collections::{HashMap, HashSet};
 
-/// Basic tests of PerFieldDocValuesFormat.
+/// Tests per-field doc values selection when writing, reading and merging segments.
 #[allow(dead_code)] // for quick search
 struct TestPerFieldDocValuesFormat {
   codec: RandomCodec,
@@ -130,7 +130,7 @@ fn test_two_fields_two_formats() -> Result<()> {
   writer.add_document(doc)?;
   writer.close()?;
 
-  // Now search the index:
+  // Both the long term and the ordinary token must find the one indexed document.
   let reader = directory_reader::open(directory.clone())?; // Open the committed index for reading.
   let searcher = new_searcher_with_reader(reader)?;
   assert_eq!(
@@ -141,7 +141,7 @@ fn test_two_fields_two_formats() -> Result<()> {
   let hits = searcher.search(query, 1)?;
   assert_eq!(1, hits.total_hits.value());
   let mut stored_fields = searcher.stored_fields()?;
-  // Iterate through the results:
+  // Compare the stored text and both doc values at the matching document ID.
   for score_doc in &hits.score_docs {
     let hit_doc_id = score_doc.doc;
     let hit_doc = stored_fields.document(hit_doc_id)?;

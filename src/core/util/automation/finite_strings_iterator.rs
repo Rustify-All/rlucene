@@ -26,22 +26,17 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ints_ref::IntsRef;
 use crate::core::util::ints_ref_builder::IntsRefBuilder;
 
-/// Iterates all accepted strings.
-///
-/// If the [`Automaton`] has cycles, then this iterator may return an error,
-/// but this is not guaranteed.
-///
-/// Be aware that the iteration order is implementation dependent and may change
-/// across releases.
-///
-/// If the automaton is not determinized, then it is possible this iterator will
-/// return duplicates.
+/// Enumerates paths accepted by an automaton. Cycles may produce an error,
+/// but detection is not guaranteed. The iteration order can change across
+/// releases. Different paths through an NFA can yield the same string.
+/// An accepting start state with outgoing transitions can also yield the
+/// empty string twice, on entry and when its last path has been explored.
 #[derive(Debug)]
 pub struct FiniteStringsIterator<'a> {
   /// Automaton to create finite string from.
   a: &'a Automaton,
-  /// The state where each path should stop or -1 if only accepted states
-  /// should be final.
+  /// Stop on reaching this destination even if it has outgoing transitions.
+  /// Use `-1` to rely on acceptance alone.
   end_state: i32,
   /// Tracks which states are in the current path, for cycle detection.
   path_states: BitSet,
@@ -60,8 +55,9 @@ impl<'a> FiniteStringsIterator<'a> {
     Self::with_start_end(a, 0, -1)
   }
 
-  /// Constructs an iterator for all finite strings of the automaton starting
-  /// from given state
+  /// Starts at `start_state`. Reaching `end_state` after a transition yields
+  /// the current string and stops that path, even if the state does not accept.
+  /// Other accepting states still contribute strings. Use `-1` for no such stop.
   pub fn with_start_end(a: &'a Automaton, start_state: i32, end_state: i32) -> Result<Self> {
     let num_states = a.get_num_states();
     let mut nodes = Vec::new();
@@ -101,9 +97,9 @@ impl<'a> FiniteStringsIterator<'a> {
     Ok(())
   }
 
-  /// Generates the next finite string.
-  ///
-  /// The return value is only valid until the next call of this method.
+  /// Returns the next string or `None` when all paths have been explored.
+  /// The initial empty string is owned. Other results borrow the reusable
+  /// path buffer, so copy any such result needed across the next call.
   #[allow(clippy::should_implement_trait)]
   // std::Iterator cannot return the reused buffer borrowed from self.
   pub fn next(&mut self) -> Result<Option<Cow<'_, IntsRef<Vec<i32>>>>> {
@@ -170,13 +166,8 @@ impl FiniteStringsIteratorBase for FiniteStringsIterator<'_> {
 
 #[cfg(test)]
 pub(crate) trait FiniteStringsIteratorBase {
-  /// Generates the next finite string.
-  ///
-  /// The return value is only valid until the next call of this method!
-  ///
-  /// Returns:
-  /// - The next finite string, or `None` if no more finite strings are
-  ///   available.
+  /// Returns the next string, or `None` at exhaustion. A borrowed result
+  /// must be used or copied before advancing the iterator again.
   fn next(&mut self) -> Result<Option<Cow<'_, IntsRef<Vec<i32>>>>>;
 }
 
@@ -189,7 +180,8 @@ pub(crate) struct PathNode {
   pub(crate) to: i32,
   /// Which transition we are on.
   pub(crate) transition: i32,
-  /// Which label we are on, in the min-max range of the current Transition
+  /// Next label to emit in the current inclusive range. Advance to the next
+  /// transition once the label exceeds the maximum.
   pub(crate) label: i32,
   t: Transition,
 }

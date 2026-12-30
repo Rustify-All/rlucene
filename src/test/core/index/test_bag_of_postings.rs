@@ -42,8 +42,8 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 
-/// Simple test that adds numeric terms, where each term has the docFreq of its integer value, and
-/// checks that the docFreq is correct.
+/// Index each numeric term in as many documents as its value. Verify the
+/// document frequency for every term, regardless of the insertion order.
 #[allow(dead_code)] // for quick search
 pub struct TestBagOfPostings;
 

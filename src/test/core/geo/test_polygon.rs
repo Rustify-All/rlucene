@@ -20,14 +20,14 @@ use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Resul
 #[allow(dead_code)] // for quick search
 struct TestPolygon;
 
-// Lucene rejects a missing latitude array when constructing a polygon.
+// The Java test passes a null latitude array. Rust requires coordinates, so this case is ignored.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lats() -> Result<()> {
   test_not_required_in_rust_lucene!();
 }
 
-// Lucene rejects a missing longitude array when constructing a polygon.
+// The Java test passes a null longitude array. Rust requires coordinates, so this case is ignored.
 #[test]
 #[ignore = "Java-only: Rust coordinate vectors cannot be null"]
 fn test_polygon_null_poly_lons() -> Result<()> {
@@ -134,7 +134,7 @@ fn test_geojson_polygon_with_hole() -> Result<()> {
   Ok(())
 }
 
-// a MultiPolygon returns multiple Polygons
+// Each member of a GeoJSON MultiPolygon becomes a separate Polygon, in input order.
 #[test]
 fn test_geojson_multi_polygon() -> Result<()> {
   let mut b = String::new();
@@ -173,7 +173,7 @@ fn test_geojson_multi_polygon() -> Result<()> {
   Ok(())
 }
 
-// make sure type can appear last (JSON allows arbitrary key/value order for objects)
+// Object member order is immaterial. The type may follow the coordinates.
 #[test]
 fn test_geojson_type_comes_last() -> Result<()> {
   let mut b = String::new();
@@ -198,7 +198,7 @@ fn test_geojson_type_comes_last() -> Result<()> {
   Ok(())
 }
 
-// make sure Polygon inside a type: Feature also works
+// Extract one polygon from the geometry of a Feature.
 #[test]
 fn test_geojson_polygon_feature() -> Result<()> {
   let mut b = String::new();
@@ -229,7 +229,7 @@ fn test_geojson_polygon_feature() -> Result<()> {
   Ok(())
 }
 
-// make sure MultiPolygon inside a type: Feature also works
+// Extract both polygons from a Feature whose geometry is a MultiPolygon.
 #[test]
 fn test_geojson_multi_polygon_feature() -> Result<()> {
   let mut b = String::new();
@@ -274,7 +274,7 @@ fn test_geojson_multi_polygon_feature() -> Result<()> {
   Ok(())
 }
 
-// FeatureCollection with one geometry is allowed:
+// A FeatureCollection with one polygon geometry is accepted.
 #[test]
 fn test_geojson_feature_collection_with_single_polygon() -> Result<()> {
   let mut b = String::new();
@@ -307,7 +307,7 @@ fn test_geojson_feature_collection_with_single_polygon() -> Result<()> {
   Ok(())
 }
 
-// stuff after the object is not allowed
+// Reject trailing non-whitespace content after the GeoJSON object.
 #[test]
 fn test_illegal_geojson_extra_crap_at_end() {
   let mut b = String::new();
@@ -356,7 +356,8 @@ fn test_illegal_geojson_linked_crs() {
   assert!(source.message.contains("cannot handle linked crs"));
 }
 
-// FeatureCollection with more than one geometry is not supported:
+// A FeatureCollection must supply a single polygon geometry. This mixed
+// collection fails on its first feature, whose geometry is a Point.
 #[test]
 fn test_illegal_geojson_multiple_features() {
   let mut b = String::new();

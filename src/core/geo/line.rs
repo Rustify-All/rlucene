@@ -25,14 +25,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::number::format_java_float;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
-/// Represents a line on the earth's surface. You can construct the [`Line`] directly with
-/// `Vec<f64>` coordinates.
-///
-/// NOTES:
-///
-/// 1. All latitude/longitude values must be in decimal degrees.
-/// 2. For more advanced GeoSpatial indexing and query operations see the `spatial-extras`
-///    module.
+/// A sequence of latitude/longitude pairs in decimal degrees. The line
+/// owns its coordinate vectors. For additional geographic operations,
+/// see Lucene's Java `spatial-extras` module.
 #[derive(Debug, Clone)]
 pub struct Line {
   /// Array of latitude coordinates.
@@ -55,7 +50,9 @@ pub struct Line {
 }
 
 impl Line {
-  /// Creates a new [`Line`] from the supplied latitude/longitude array.
+  /// Pairs latitudes and longitudes by position. Requires equal lengths and
+  /// at least two vertices. Every latitude must be in `[-90, 90]` and every
+  /// longitude in `[-180, 180]`.
   pub fn new<A, B>(lats: A, lons: B) -> Result<Self>
   where
     A: Into<Vec<f64>>,
@@ -123,7 +120,8 @@ impl Line {
     self.lons.as_slice()
   }
 
-  /// Returns the line's coordinate array in GeoJSON longitude, latitude order.
+  /// Formats the vertices as longitude/latitude pairs. An additional outer
+  /// array encloses the entire sequence of pairs.
   pub fn to_geo_json(&self) -> String {
     format!(
       "[{}]",

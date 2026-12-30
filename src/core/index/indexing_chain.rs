@@ -166,9 +166,12 @@ where
   field_hash: smallvec::SmallVec<Option<NonZeroU32>, 2>,
   hash_mask: usize,
   total_field_count: usize,
-  // Holds fields seen in each document
+  // Slots of distinct names in the schema pass. Reuse this list for names with postings
+  // in the indexing pass so that each one is finished once per document.
   fields: smallvec::SmallVec<u32, 1>,
   per_fields: Vec<PerField>,
+  // One slot per occurrence in document order. Keep successful lookups as hints for the
+  // next document.
   doc_fields: smallvec::SmallVec<u32, 2>,
   field_buffer: Vec<Fields>,
   info_stream: InfoStreamMT,
@@ -330,7 +333,7 @@ where
       };
       comparators.push(v);
     }
-    // returns None if the documents are already sorted
+    // Already sorted documents need no old-to-new ID map.
     match Sorter::sort(max_doc, &comparators)? {
       Some(doc_map) => Ok(Some(Arc::new(doc_map))),
       None => Ok(None),
@@ -349,12 +352,11 @@ where
     #[cfg(test)]
     let _execution_scope =
       ExecutionScope::enter(ExecutionOwner::IndexingChain, ExecutionMethod::Flush);
-    // NOTE: caller (DocumentsWriterPerThread) handles
-    // aborting on any error from this method
+    // The per-thread document writer aborts this segment if any flush step fails.
     let sort_map = self.maybe_sort_segment(state, segment_info)?;
     let max_doc = segment_info.max_doc()?;
 
-    // write norms
+    // Write norms before postings so the postings writer can read them back.
     let t0 = Instant::now();
     self.write_norms(state, sort_map.as_ref(), segment_info, index_writer_config)?;
     if self.info_stream.is_enabled("IW") {
@@ -364,7 +366,7 @@ where
       )?;
     }
 
-    // write doc-values
+    // Write DocValues in the same document order as the rest of the segment.
     let t0 = Instant::now();
     self.write_doc_values(state, sort_map.as_ref(), segment_info, index_writer_config)?;
     if self.info_stream.is_enabled("IW") {
@@ -374,7 +376,7 @@ where
       )?;
     }
 
-    // write points
+    // Flush buffered points.
     let t0 = Instant::now();
     self.write_points(state, sort_map.as_ref(), index_writer_config, segment_info)?;
     if self.info_stream.is_enabled("IW") {
@@ -384,6 +386,7 @@ where
       )?;
     }
 
+    // Flush vector values with the same document ID map used for points.
     let t0 = Instant::now();
     self
       .vector_values_consumer
@@ -395,7 +398,7 @@ where
       )?;
     }
 
-    // finish & flush stored fields
+    // Finish and flush stored fields.
     let t0 = Instant::now();
     // Finish stored fields through max_doc even if every document failed with a non-aborting
     // error.
@@ -463,7 +466,8 @@ where
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
       let norms_merge_instance = match norms.as_ref() {
-        // Use the merge instance in order to reuse the same IndexInput for all terms
+        // Prefer a merge instance so terms can share an input. Fall back to the original
+        // producer when the codec supplies no separate merge instance.
         Some(norms) => norms.get_merge_instance()?,
         None => None,
       };
@@ -506,10 +510,8 @@ where
         ),
       )?;
     }
-    // Important to save after asking consumer to flush so
-    // consumer can alter the FieldInfo* if necessary.  EG,
-    // FreqProxTermsWriter does this with
-    // `FieldInfo::set_store_payloads`.
+    // Write FieldInfos last so any metadata changes made by the consumers reach disk.
+    // For example, the postings writer records observed payloads when finishing a field.
     let t0 = Instant::now();
     index_writer_config.get_codec().field_infos_format().write(
       state.directory,
@@ -554,10 +556,10 @@ where
               .schema
               .field_info()
               .ok_or_else(|| LuceneError::illegal_state("field info is missing"))?;
-            // We could have initialized point_values_writer, but failed to write even a single doc
+            // A rejected document can leave a point writer with no points to flush.
             if field_info.get_point_dimension_count() > 0 {
               if points_writer.is_none() {
-                // lazy init
+                // Open the segment writer on the first field with points to write.
                 let fmt = index_writer_config.get_codec().points_format();
                 points_writer = Some(fmt.fields_writer(state, info)?);
               }
@@ -588,7 +590,7 @@ where
     }
     unwrap_caught_result!(body_result)
   }
-  // Finishes all doc values writers.
+  // Finish each DocValues writer, sharing a single term byte pool across the fields.
   pub(crate) fn finish_doc_values_writer(&mut self) -> Result<()> {
     let mut bytes = std::mem::take(&mut self.doc_values_byte_pool);
     let mut pool = None;
@@ -624,7 +626,7 @@ where
     let mut success = false;
 
     let body_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-      // iterate hash buckets
+      // Visit every field in each collision chain.
       let mut per_field_index;
       debug_assert!(self.field_hash.len() <= i32::MAX as usize);
       for bucket in 0..self.field_hash.len() {
@@ -648,12 +650,12 @@ where
             let consumer = match dv_consumer {
               Some(ref mut consumer) => consumer,
               None => {
-                // lazy init
+                // Open one consumer for the segment when the first writer needs it.
                 let fmt = index_writer_config.get_codec().doc_values_format();
                 dv_consumer.insert(fmt.fields_consumer(state, segment_info)?)
               },
             };
-            // Since it’s only ever called once globally, we didn’t implement the DocValuesWriter trait for DocValuesWriterEnum.
+            // Dispatch once per field to the writer for its DocValues type.
             writer.flush(state, sort_map, consumer, segment_info)?;
           } else if let Some(field_info) = per_field.schema.field_info()
             && field_info.get_doc_values_type() != &DocValuesType::None
@@ -729,8 +731,7 @@ where
           debug_assert!(index.is_some());
           index
         };
-        // we must check the final value of `omit_norms` flag for the fieldinfo: it could have
-        // changed for this field since the first time we added it.
+        // Use the final FieldInfo to decide whether this field needs norms.
         if !fi.omits_norms() && *fi.get_index_options() != IndexOptions::None {
           #[cfg(not(debug_assertions))]
           let per_field_index = self.get_per_field(&fi.name);
@@ -855,9 +856,9 @@ where
     T: LiveIndexWriterConfig,
   {
     let mut document_fields = document.into_indexing_fields();
-    // number of unique fields by names (collapses multiple field instances by the same name)
+    // Number of distinct names, including fields without postings.
     let mut field_count = 0;
-    // number of unique fields indexed with postings
+    // Number of distinct names with postings.
     let mut indexed_field_count = 0;
     let mut doc_field_idx = 0;
     self.fields.clear();
@@ -921,10 +922,8 @@ where
 
       self.doc_fields.truncate(doc_field_idx);
 
-      // For each field, if it's the first time we see this field in this segment,
-      // initialize its FieldInfo.
-      // If we have already seen this field, verify that its schema
-      // within the current doc matches its schema in the index.
+      // Register the combined schema the first time this name is used in the segment.
+      // Otherwise check it against the segment’s existing FieldInfo before indexing any values.
       for i in 0..field_count {
         let idx = self.fields[i] as usize;
         let pf = &mut self.per_fields[idx];
@@ -941,8 +940,7 @@ where
         }
       }
 
-      // 2nd pass over doc fields – index each field
-      // also count the number of unique fields indexed with postings
+      // Index every occurrence and remember each name with postings once.
       doc_field_idx = 0;
       self.fields.clear();
 
@@ -990,7 +988,7 @@ where
       self.doc_fields.clear();
     }
     if !self.has_hit_aborting_exception {
-      // Finish each indexed field name seen in the document:
+      // Finish the successfully registered postings fields even after a non-aborting error.
       for i in 0..indexed_field_count {
         let idx = self.fields[i] as usize;
         let pf = &mut self.per_fields[idx];
@@ -1039,9 +1037,7 @@ where
   where
     T: LiveIndexWriterConfig,
   {
-    // Create and add a new field info to field infos for this segment.
-    // During the creation of FieldInfo there is also verification of the correctness of all its
-    // parameters.
+    // Build and validate the FieldInfo for this segment from the combined field schema.
 
     // Register new names in the index-wide field number map. For an existing name,
     // check that the schema agrees with the one recorded by other segments.
@@ -1069,7 +1065,7 @@ where
       -1,
       s.store_term_vector,
       s.omit_norms,
-      false, // storePayloads is set up during indexing, if payloads were seen
+      false, // Mark the field as storing payloads only after observing one.
       s.index_options,
       s.doc_values_type,
       s.doc_values_skip_index,
@@ -1147,8 +1143,8 @@ where
     Ok(())
   }
 
-  /// Processes one field occurrence. Returns `true` for the first occurrence
-  /// of a field with postings in this document.
+  /// Processes one field occurrence. Returns `true` only for the first inverted value
+  /// of this name in the document. Stored-only occurrences do not count.
   fn process_field<T, T2>(
     &mut self,
     doc_id: i32,
@@ -1166,7 +1162,7 @@ where
 
     // Invert indexed fields
     if *field.field_type().index_options() != IndexOptions::None {
-      // first time we see this field in this doc
+      // Reset inversion state only for the first indexed value of this name.
       if pf.first {
         pf.invert(
           doc_id,
@@ -1334,8 +1330,8 @@ where
     }
     Ok(())
   }
-  /// Returns a previously created [`PerField`], absorbing the type information from
-  /// [`FieldType`](crate::core::document::field_type::FieldType), and creates a new [`PerField`] if this field name wasn't seen yet.
+  /// Returns the segment slot for this name, allocating a pending entry on first use.
+  /// The schema pass collects the type information separately.
   #[inline(always)]
   pub(crate) fn get_or_add_per_field(&mut self, field_name: &str, reserved: bool) -> Result<usize> {
     let hash_pos = CoreHelper::calculate_hash(field_name) as usize & self.hash_mask;
@@ -1358,7 +1354,7 @@ where
     let slot: u32 = (index + 1).try_convert()?;
     let schema = FieldSchema::new(field_name);
     let mut pf = PerField::new(schema, reserved);
-    // filed_name's hash conflict happened, and could not find existing PerField with the same name in next chain
+    // Prepend the new entry to the collision chain when the bucket is occupied.
     if conflict {
       let old_pos = self.field_hash[hash_pos];
       pf.next = old_pos;
@@ -1374,7 +1370,7 @@ where
     }
     Ok(index)
   }
-  // update schema for field as seen in a particular document
+  // Combine the options contributed by this occurrence with those of earlier values.
   fn update_doc_field_schema<IFT>(
     field_name: &str,
     schema: &mut FieldSchema,
@@ -1747,7 +1743,8 @@ impl TokenStreamInversion<'_> {
     stream: &mut S,
     has_term_attribute: bool,
   ) -> Result<()> {
-    // An increment_token error only loses this document and consumes its doc ID.
+    // An increment_token error rejects the current document and leaves its ID consumed.
+    // The terms hash can still be finished unless a separate aborting failure occurs.
     while stream.increment_token()? {
       // A custom stream may replace its attributes between tokens.
       let source = stream.get_attribute_source_mut();
@@ -1781,7 +1778,8 @@ impl TokenStreamInversion<'_> {
           field_name
         )))
       } else if pos_incr < 0 {
-        // position increment must be > 0
+        // A negative increment moves backwards. Zero is allowed for overlapping tokens
+        // once a valid position has been reached.
         Err(LuceneError::illegal_argument(format!(
           "position increment must be > 0 (got {}) for field '{}'",
           pos_incr, field_name
@@ -1813,7 +1811,7 @@ impl TokenStreamInversion<'_> {
       )));
     }
     invert_state.last_start_offset = start_offset;
-    // update length
+    // Count term occurrences, including a custom term frequency greater than one.
     let tf = attribute_source.get_term_frequency()?;
     invert_state.length = invert_state.length.checked_add(tf).ok_or_else(|| {
       LuceneError::illegal_argument(format!("too many tokens for field {}", field_name))
@@ -1824,15 +1822,11 @@ impl TokenStreamInversion<'_> {
         field_name
       )));
     }
-    // If we hit an error in here, we abort
-    // all buffered documents since the last
-    // flush, on the likelihood that the
-    // internal state of the terms hash is now
-    // corrupt and should not be flushed to a
-    // new segment:
+    // An oversized term rejects this document. Other errors or panics during insertion
+    // may have corrupted the terms hash, so abort the segment instead of flushing it.
     let add_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       self.terms_hash.add_with_bytes_ref_mode::<VECTORS, _>(
-        // use attribute_source's bytes_ref
+        // Read the term bytes from the current token attributes.
         None,
         self.doc_id,
         invert_state,
@@ -1886,13 +1880,13 @@ pub(crate) struct PerField {
   pub(crate) schema: FieldSchema,
   pub(crate) reserved: bool,
   pub(super) invert_state: Option<Box<PerFieldInversion>>,
-  // Present once this field has supplied DocValues in the segment.
+  // Allocated for a DocValues field before its first value is added. Cleared on flush.
   pub(crate) doc_values_writer: Option<DocValuesWriterEnum>,
-  // Present once this field has supplied points in the segment.
+  // Allocated for a point field even if the document fails before adding a point.
   pub(crate) point_values_writer: Option<Box<PointValuesWriter>>,
   // One-based index of the next field in this hash bucket.
   next: Option<NonZeroU32>,
-  // Whether this is the first occurrence of the field in the current document.
+  // True until the first indexed value of this name has been inverted in this document.
   pub(crate) first: bool,
 }
 impl PerField {
@@ -2017,8 +2011,8 @@ impl PerField {
       .ok_or_else(|| LuceneError::illegal_state("terms hash is missing"))?
       .finish(term_vectors_consumer, field_slot)
   }
-  /// Inverts one field for one document; first is true if this is the first time we are seeing
-  /// this field name in this document.
+  /// Inverts one indexed value. `first` marks the first indexed value of this name
+  /// in the document, even if a stored-only value came before it.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn invert<A, T>(
     &mut self,
@@ -2043,7 +2037,7 @@ impl PerField {
     if first {
       match &mut self.invert_state {
         Some(invert_state) => {
-          // First time we're seeing this field (indexed) in this document
+          // Reset the accumulated position, length and offsets for a new document.
           invert_state.state.reset()
         },
         None => {
@@ -2096,8 +2090,8 @@ impl PerField {
         TermVectorOptions::from_field_type(&field_type),
       )
     };
-    // Log the field name if analysis fails to help identify the failing component.
-    // Propagate the original failure to the caller afterward.
+    // Report the field name on an analysis failure before propagating the result.
+    // A failure in close alone does not trigger this diagnostic.
 
     let field_name = self.schema.name();
 
@@ -2142,7 +2136,8 @@ impl PerField {
           stream.visit_after_reset(inversion)
         }
       }));
-      // Only a successful return without an error or panic marks this field as processed.
+      // Record whether reset and inversion succeeded before closing the stream.
+      // A close failure still propagates if there was no earlier failure.
       succeeded_in_processing_field = matches!(&stream_result, Ok(Ok(())));
       let close_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream.close()));
       IOUtils::use_or_suppress_caught_result(stream_result, close_result)
@@ -2208,8 +2203,8 @@ impl PerField {
       .invert_state
       .as_deref_mut()
       .ok_or_else(|| LuceneError::illegal_state("invert state is missing"))?;
-    // TODO
-    // state.set_attribute_source();
+    // The binary path passes the term bytes directly with empty token attributes.
+    // It advances one position and increments length here and again after start succeeds.
     state.position += 1;
     state.length += 1;
     let terms_hash_per_field = terms_hash
@@ -2287,7 +2282,7 @@ impl IntBlockAllocator {
   }
 }
 impl AllocatorI32 for IntBlockAllocator {
-  // Allocate another integer block from the shared pool.
+  // Allocate a zeroed integer block and charge its bytes to the shared counter.
   fn get_int_block(&mut self) -> Vec<i32> {
     let b = vec![0; INT_BLOCK_SIZE as usize];
     self
@@ -2308,12 +2303,11 @@ impl AllocatorI32 for IntBlockAllocator {
   }
 }
 
-/// A schema of the field in the current document. With every new document this schema is reset.
-/// As the document’s fields are processed, we update the schema with any options encountered in
-/// this document. Once processing for the document is complete, we compare the built schema of
-/// the current document with the corresponding [`FieldInfo`] (constructed from the first document
-/// in the segment where this field appeared). If there is any inconsistency, we return an error.
-/// This ensures that a field’s data structures remain consistent across all documents.
+/// Accumulates indexing options for all occurrences of a name in the current document.
+/// The first pass checks repeated options for consistency, then creates the segment’s
+/// `FieldInfo` or compares the combined schema with it before indexing any values.
+/// Reset the per-document options on the next use, retaining the registered field
+/// and the segment’s vector writer slot.
 pub(crate) struct FieldSchema {
   field: SchemaField,
   doc_id: i32,

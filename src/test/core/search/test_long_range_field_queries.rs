@@ -61,6 +61,8 @@ impl TestLongRangeFieldQueries {
     }
   }
 
+  /// Checks the hit counts for intersects, within, contains and crosses queries
+  /// on two-dimensional ranges, including an exact match and a disjoint range.
   fn test_basics<R>(&self, random: &mut R) -> Result<()>
   where
     R: Rng + ?Sized,

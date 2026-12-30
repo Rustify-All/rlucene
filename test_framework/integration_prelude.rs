@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/// Bring the library macros into scope before loading the test framework as a module.
 #[macro_use]
 #[path = "../src/macros.rs"]
 mod source_macros;

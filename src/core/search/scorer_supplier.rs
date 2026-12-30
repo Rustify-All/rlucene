@@ -37,17 +37,11 @@ pub trait ScorerSupplier<
   type Scorer: Scorer;
   type BulkScorer: BulkScorer;
 
-  /// Get the [`Scorer`].
-  /// This must be called at most once.
+  /// Builds the scorer for this leaf `context` and `searcher`. Call at most once.
   ///
-  /// # Parameters
-  ///
-  /// - `lead_cost`: Cost of the scorer that will be used in order to lead iteration.
-  ///   This can be interpreted as an upper bound of the number of times that
-  ///   [`DocIdSetIterator::next_doc`](crate::core::search::doc_id_set_iterator::DocIdSetIterator::next_doc), [`DocIdSetIterator::advance`](crate::core::search::doc_id_set_iterator::DocIdSetIterator::advance), and
-  ///   [`TwoPhaseIterator::matches`](crate::core::search::two_phase_iterator::TwoPhaseIterator::matches) will be called.
-  ///   If in doubt, pass `i64::MAX`, which will produce a [`Scorer`] that has good iteration capabilities.
-  /// - `context`: The [`LeafReaderContext`] that this scorer supplier was created for.
+  /// `lead_cost` estimates the work of the iterator driving the search. It gives
+  /// an approximate upper bound on calls to `next_doc`, `advance` and two-phase
+  /// `matches`. When unknown, pass `i64::MAX` to favor efficient full traversal.
   fn get(
     &mut self,
     lead_cost: i64,
@@ -57,11 +51,9 @@ pub trait ScorerSupplier<
   where
     IndexSearcher<IRC, SIM>: Sync;
 
-  /// Optional: Get a bulk scorer that is optimized for bulk-scoring.
-  ///
-  /// The default implementation wraps `get(i64::MAX)` in a [`DefaultBulkScorer`],
-  /// which iterates matches from the scorer. Some queries can have more efficient
-  /// approaches for matching all hits.
+  /// Requests a bulk scorer for the leaf. Implementations can specialize range
+  /// scoring or use [`Self::default_bulk_scorer`], which calls [`Self::get`] with
+  /// `i64::MAX` and wraps the scorer in [`DefaultBulkScorer`].
   fn bulk_scorer(
     &mut self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -81,10 +73,9 @@ pub trait ScorerSupplier<
     Ok(DefaultBulkScorer::new(scorer))
   }
 
-  /// Get an estimate of the [`Scorer`] that would be returned by [`ScorerSupplier::get`].
-  /// This may be a costly operation, so it should only be called if necessary.
-  ///
-  /// Corresponds to [`DocIdSetIterator::cost`](crate::core::search::doc_id_set_iterator::DocIdSetIterator::cost).
+  /// Estimates the [iteration cost](crate::core::search::doc_id_set_iterator::DocIdSetIterator::cost)
+  /// of the scorer [`Self::get`] would build. Computing the estimate can itself be
+  /// expensive, so request it only when needed.
   fn cost(
     &mut self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
@@ -93,13 +84,13 @@ pub trait ScorerSupplier<
   where
     IndexSearcher<IRC, SIM>: Sync;
 
-  /// Inform this [`ScorerSupplier`] that its returned scorers produce scores that get passed
-  /// to the collector, as opposed to partial scores that then need to get combined (e.g. summed up).
+  /// Marks this supplier as producing the final scores passed to the collector.
+  /// A partial contribution still needs to be combined with other scores and may
+  /// not be able to use the collector’s threshold directly.
   ///
-  /// Note: This method also gets called if scores are not requested, e.g. because the score mode
-  /// is [`ScoreMode::CompleteNoScores`](crate::core::search::score_mode::ScoreMode::CompleteNoScores).
-  /// Implementations should look at both the score mode and this `bool` to know whether to prepare
-  /// for reacting to [`Scorable::set_min_competitive_score`](crate::core::search::scorable::Scorable::set_min_competitive_score) calls.
+  /// The searcher can also call this when scores are unnecessary. Check the score
+  /// mode before preparing to handle competitive-score updates. The default
+  /// does nothing.
   fn set_top_level_scoring_clause(&mut self) -> Result<()> {
     Ok(())
   }

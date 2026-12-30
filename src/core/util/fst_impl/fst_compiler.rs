@@ -86,8 +86,9 @@ where
   /// a given arc, we mark a single bit noting that the next
   /// node in the byte buffer is the target node):
   pub(crate) last_frozen_node: i64,
-  /// Reused temporarily while building the FST:
-  // Arc lengths have already passed the existing i32 conversion check.
+  /// Scratch space for rewriting a node with fixed-width arcs. Each pair
+  /// holds the total encoded arc length and the length of its label in
+  /// bytes. The total length has already been checked for conversion to `i32`.
   pub(crate) arc_sizes: Vec<[i32; 2]>,
   pub(crate) fixed_length_arcs_buffer: FixedLengthArcsBuffer,
   pub(crate) arc_count: i64,
@@ -756,22 +757,10 @@ where
     let pos = self.scratch_bytes.get_position();
     self.scratch_bytes.get_bytes()[..pos].reverse();
   }
-  /// Write bytes from a source slice to the scratch bytes. The written
-  /// bytes must fit within what was already written in the scratch bytes.
-  ///
-  ///
-  /// This operation does not affect `scratch_bytes.get_position()`.
-  ///
-  ///
-  /// # Arguments
-  ///
-  /// * `dest_pos` - the position in the scratch bytes
-  /// * `bytes` - the source byte slice
-  /// * `offset` - the offset inside the source byte slice
-  /// * `length` - the number of bytes to write
+  /// Reserved for overwriting bytes without moving the scratch cursor.
   #[allow(dead_code)]
   fn write_scratch_bytes(&mut self, _dest_pos: i32, _bytes: &[u8], _offset: i32, _length: i32) {
-    // Not Implement in Rust Lucene
+    // No-op here. Direct addressing and continuous nodes use a separate buffer.
   }
   fn write_node_for_direct_addressing_or_continuous(
     &mut self,

@@ -292,6 +292,8 @@ fn test_polygon_intersects() -> Result<()> {
   assert_eq!(DISJOINT, xyz_solid.get_relationship(&c)?);
   let shapes = vec![pd];
   let c = GeoPolygonFactory::make_large_geo_polygon(Arc::clone(&SPHERE), &shapes)?;
+  // Reuse the bounds from the tiled polygon. They must also contain the indexed
+  // ring, while permuting the coordinate axes still gives a disjoint solid.
   let xyz_solid = XYZSolidFactory::make_xyz_solid(
     Arc::clone(&SPHERE),
     xyz_bounds.get_minimum_x().unwrap(),
@@ -312,6 +314,7 @@ fn test_polygon_intersects() -> Result<()> {
     xyz_bounds.get_maximum_x().unwrap(),
   )?;
   assert_eq!(DISJOINT, xyz_solid.get_relationship(&c)?);
+  // Repeat both checks using the bounds computed by the large polygon itself.
   let mut xyz_bounds = XYZBounds::new();
   c.get_bounds(&mut xyz_bounds)?;
   let xyz_solid = XYZSolidFactory::make_xyz_solid(
@@ -374,6 +377,7 @@ fn test_polygon_point_within() -> Result<()> {
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.0, PI)?;
   assert!(!c.is_within_vector(&gp)?);
+  // Run the same membership probes against the indexed edges of the first ring.
   let pd = PolygonDescription::new(points);
   let shapes = vec![pd];
   let c = GeoPolygonFactory::make_large_geo_polygon(Arc::clone(&SPHERE), &shapes)?;
@@ -387,6 +391,7 @@ fn test_polygon_point_within() -> Result<()> {
   assert!(c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.05, -0.5)?;
   assert!(c.is_within_vector(&gp)?);
+  // Just beyond the four sides of the ring.
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.65)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.35)?;
@@ -395,12 +400,14 @@ fn test_polygon_point_within() -> Result<()> {
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.15, -0.5)?;
   assert!(!c.is_within_vector(&gp)?);
+  // Farther away, including the north pole and the date line.
   let gp = GeoPoint::new(&SPHERE, 0.0, 0.0)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, PI * 0.5, 0.0)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.0, PI)?;
   assert!(!c.is_within_vector(&gp)?);
+  // Add a second lobe with a narrow neck at longitude -0.6.
   let points = vec![
     GeoPoint::new(&SPHERE, 0.0, -0.4)?,
     GeoPoint::new(&SPHERE, 0.1, -0.5)?,
@@ -413,6 +420,7 @@ fn test_polygon_point_within() -> Result<()> {
   ];
   let pd = PolygonDescription::new(points);
   let c = GeoPolygonFactory::make_geo_polygon_from_description(Arc::clone(&SPHERE), &pd)?.unwrap();
+  // Sample both lobes, including their centers at longitudes -0.5 and -0.7.
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.5)?;
   assert!(c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.55)?;
@@ -425,18 +433,21 @@ fn test_polygon_point_within() -> Result<()> {
   assert!(c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.7)?;
   assert!(c.is_within_vector(&gp)?);
+  // Check points just beyond the eastern, southern and northern sides.
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.35)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, -0.15, -0.5)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.15, -0.5)?;
   assert!(!c.is_within_vector(&gp)?);
+  // The distant probes must still lie outside.
   let gp = GeoPoint::new(&SPHERE, 0.0, 0.0)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, PI * 0.5, 0.0)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.0, PI)?;
   assert!(!c.is_within_vector(&gp)?);
+  // Use the same two-lobed ring with the large polygon builder.
   let shapes = vec![pd];
   let c = GeoPolygonFactory::make_large_geo_polygon(Arc::clone(&SPHERE), &shapes)?;
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.5)?;
@@ -451,12 +462,14 @@ fn test_polygon_point_within() -> Result<()> {
   assert!(c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.7)?;
   assert!(c.is_within_vector(&gp)?);
+  // Check the nearby exterior points again.
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.35)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, -0.15, -0.5)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, 0.15, -0.5)?;
   assert!(!c.is_within_vector(&gp)?);
+  // Check the distant exterior points again.
   let gp = GeoPoint::new(&SPHERE, 0.0, 0.0)?;
   assert!(!c.is_within_vector(&gp)?);
   let gp = GeoPoint::new(&SPHERE, PI * 0.5, 0.0)?;
@@ -839,6 +852,7 @@ fn test_large_polygon_failure_case2() -> Result<()> {
     GeoPoint::new(&WGS84, 0.03833766792865358, 1.0082901344798614)?,
     GeoPoint::new(&WGS84, 0.1719054969347345, 0.9024290407832926)?,
     GeoPoint::new(&WGS84, 0.08180947807010808, 1.0107147265848113)?,
+    // Moving this vertex to the start used to hide the bounds regression.
     GeoPoint::new(&WGS84, 1.0774842300167298, -0.11534121538553185)?,
   ];
   let p_sanity =
@@ -990,6 +1004,7 @@ fn test_polygon_with_hole() -> Result<()> {
   let polys = vec![polygon_description];
   let hole_complex_polygon =
     GeoPolygonFactory::make_large_geo_polygon(Arc::clone(&SPHERE), &polys)?;
+  // Compare the two implementations just outside the outer ring.
   let gp = GeoPoint::new(&SPHERE, 0.0, -0.65)?;
   assert_eq!(
     hole_simple_polygon.is_within_vector(&gp)?,
@@ -1010,6 +1025,7 @@ fn test_polygon_with_hole() -> Result<()> {
     hole_simple_polygon.is_within_vector(&gp)?,
     hole_complex_polygon.is_within_vector(&gp)?
   );
+  // Repeat the comparison farther away, including the pole and the date line.
   let gp = GeoPoint::new(&SPHERE, 0.0, 0.0)?;
   assert_eq!(
     hole_simple_polygon.is_within_vector(&gp)?,
@@ -1494,6 +1510,7 @@ fn test_lucene_8227() -> Result<()> {
   let unquantized = GeoPoint::new(&WGS84, -3.1780051348770987E-74, -3.032608859187692)?;
   let standard =
     GeoPolygonFactory::make_geo_polygon_from_description(Arc::clone(&WGS84), &pd)?.unwrap();
+  // The negative X pole must contribute to the Cartesian bounds.
   assert!(standard.is_within_vector(&WGS84.min_x_pole)?);
   let mut standard_bounds = XYZBounds::new();
   standard.get_bounds(&mut standard_bounds)?;
@@ -1528,6 +1545,8 @@ fn test_lucene_8227_case2() -> Result<()> {
   let test_point = GeoPoint::from_xyz(-0.074161727332972, 0.5686488061123504, 0.8178445379383386);
   let standard =
     GeoPolygonFactory::make_geo_polygon_from_description(Arc::clone(&WGS84), &pd)?.unwrap();
+  // Check the poles and the reference point. For each of the original and
+  // quantized samples, membership in the polygon must imply membership in its bounds.
   assert!(standard.is_within_vector(&negative_x)?);
   assert!(standard.is_within_vector(&test_point)?);
   assert!(standard.is_within_vector(&north_pole)?);
@@ -1580,6 +1599,8 @@ fn test_lucene_7642() -> Result<()> {
     0.9682657049003708,
   );
   let unquantized = GeoPoint::new(&WGS84, 1.3262481806651818, 2.4457272005608357E-47)?;
+  // The solid contains the sample even though the nearly parallel edges of
+  // the polygon exclude it. Check the original and quantized coordinates.
   assert!(solid.is_within_vector(&unquantized)?);
   assert!(!large_shape.is_within_vector(&unquantized)?);
   assert!(!shape.is_within_vector(&unquantized)?);
@@ -1600,6 +1621,7 @@ fn test_lucene_7642() -> Result<()> {
     shape.is_within_vector(&edge4)?,
     large_shape.is_within_vector(&edge4)?
   );
+  // Both decompositions must classify the solid the same way.
   let intersection = solid.get_relationship(&shape)?;
   let large_intersection = solid.get_relationship(&large_shape)?;
   assert_eq!(intersection, large_intersection);
@@ -1632,6 +1654,7 @@ fn test_complex_polygon_plane_outside_world() -> Result<()> {
     polygon.is_within_vector(&point1)?,
     large_polygon.is_within_vector(&point1)?
   );
+  // The intermediate offset exposed the crossing error with this reference pole.
   let point1 = GeoPoint::new(&SPHERE, 0.0, 1e-7)?;
   assert_eq!(
     polygon.is_within_vector(&point1)?,
@@ -1656,16 +1679,19 @@ fn test_complex_polygon_degenerated_vector() -> Result<()> {
     GeoPoint::new(&SPHERE, 0.0, 0.0)?,
     true,
   )?;
+  // This offset allows travel in the equatorial plane.
   let point1 = GeoPoint::new(&SPHERE, 0.0, 1e-5)?;
   assert_eq!(
     polygon.is_within_vector(&point1)?,
     large_polygon.is_within_vector(&point1)?
   );
+  // At this separation the point is numerically identical to the reference.
   let point2 = GeoPoint::new(&SPHERE, 0.0, 1e-13)?;
   assert_eq!(
     polygon.is_within_vector(&point2)?,
     large_polygon.is_within_vector(&point2)?
   );
+  // The nearly equal X coordinates exercise the fixed-X traversal.
   let point3 = GeoPoint::new(&SPHERE, 0.0, 1e-6)?;
   assert_eq!(
     polygon.is_within_vector(&point3)?,

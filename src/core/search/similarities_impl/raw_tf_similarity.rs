@@ -20,13 +20,13 @@ use crate::core::search::term_statistics::TermStatistics;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{Display, Formatter};
 
-/// Similarity that returns the raw TF as score.
+/// Scores a match as `boost * freq`, ignoring the norm and collection statistics.
 #[derive(Debug, Clone)]
 pub struct RawTFSimilarity {
   discount_overlaps: bool,
 }
 
-/// Creates a parameter-free instance.
+/// Discounts overlapping tokens in the default index-time norm.
 impl Default for RawTFSimilarity {
   fn default() -> Self {
     Self {
@@ -36,7 +36,8 @@ impl Default for RawTFSimilarity {
 }
 
 impl RawTFSimilarity {
-  /// Creates a fully configured instance.
+  /// Chooses how the index-time norm treats overlapping tokens. This setting
+  /// does not change the raw-frequency scoring formula.
   pub fn with_discount_overlaps(discount_overlaps: bool) -> Self {
     Self { discount_overlaps }
   }

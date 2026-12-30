@@ -25,14 +25,14 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::numeric_utils::NumericUtils;
 
 #[derive(Clone)]
-/// Selects a value from the document’s list to use as the representative value.
-///
-/// This provides a [`NumericDocValues`] view over the [`SortedNumeric`](crate::core::index::doc_values::SortedNumeric), for use with sorting,
-/// expressions, function queries, etc.
+/// Provides a [`NumericDocValues`] view of [`SortedNumericDocValues`] for
+/// sorting, expressions and function queries. Each document with values
+/// contributes the selected minimum or maximum.
 pub struct SortedNumericSelector;
 impl SortedNumericSelector {
-  /// Wraps a multi-valued [`SortedNumericDocValues`] as a single-valued view,
-  /// using the specified `selector` and `numeric_type`.
+  /// Uses the singleton cursor when available. For multiple values, select in
+  /// encoded order before undoing the sortable transform for floats and doubles.
+  /// Returns an error unless `numeric_type` is `Int`, `Long`, `Float` or `Double`.
   pub fn wrap<S>(
     mut sorted_numeric: S,
     selector: SortedNumericSelectorType,
@@ -114,7 +114,7 @@ where
     }
   }
 }
-/// Wraps a SortedNumericDocValues and returns the first value (min)
+/// Use the default iterator extensions for the minimum-value view.
 impl<S> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions for MinValue<S> where
   S: SortedNumericDocValues
 {
@@ -161,7 +161,7 @@ where
     Ok(self.value)
   }
 }
-/// Wraps a SortedNumericDocValues and returns the last value (max)
+/// Reads every value for a document and keeps the last (maximum) one.
 pub struct MaxValue<S> {
   pub(crate) inner: S,
   value: i64,

@@ -55,10 +55,9 @@ pub(crate) struct IntersectTermsEnumFrame<S> {
   pub(crate) prefix: usize,
   /// Number of entries (term or sub-block) in this block
   pub(crate) ent_count: i32,
-  /// Which term we will next read
+  /// Index of the next entry, counting both terms and child blocks.
   pub(crate) next_ent: i32,
-  /// True if this block is either not a floor block,
-  /// or, it's the last sub-block of a floor block
+  /// True for an ordinary block or the final block of a floor group.
   pub(crate) is_last_in_floor: bool,
   /// True if all entries are terms
   is_leaf_block: bool,
@@ -67,8 +66,8 @@ pub(crate) struct IntersectTermsEnumFrame<S> {
   pub(crate) transition: Transition,
   pub(crate) transition_index: i32,
   pub(crate) transition_count: i32,
+  // Index into the iterator's shared array of FST arcs.
   pub(crate) arc: usize,
-  // arc: FstArcBytesRef,
   pub(crate) term_state: S,
   /// metadata buffer
   bytes_reader: ByteArrayDataInput<Vec<u8>>,
@@ -85,7 +84,7 @@ where
     I: IndexInput,
     P: PostingsReaderBase<TermState = S>,
   {
-    // `new_term_state`
+    // Each frame owns the postings state for its current block.
     let mut term_state = fr
       .parent
       .as_ref()
@@ -248,10 +247,11 @@ where
         frame.num_follow_floor_blocks = frame.floor_data_reader.read_vint()?;
         frame.next_floor_label = (frame.floor_data_reader.read_byte()?) as i32;
 
-        // If current state is not accept and has transitions,
-        // process first block in case it has empty suffix
+        // An accepting state must inspect the first block because the
+        // prefix itself may be a term. Otherwise the first transition
+        // can rule out entire floor blocks.
         if !ite.automaton.is_accept(frame.state)? && frame.transition_count != 0 {
-          // Maybe skip floor blocks:
+          // The next label is an exclusive upper bound for this block.
           debug_assert!(
             frame.transition_index == 0,
             "transitionIndex={}",
@@ -280,7 +280,7 @@ where
     debug_assert!(frame.ent_count > 0);
     frame.is_last_in_floor = (code & 1) != 0;
 
-    // term suffixed
+    // Unpack the leaf flag, compression code and decoded suffix byte count.
     let code_l = in_.read_vlong()?;
 
     frame.is_leaf_block = (code_l & 0x04) != 0;
@@ -337,7 +337,7 @@ where
       .suffix_lengths_reader
       .reset_meta(0, num_suffix_len_bytes);
 
-    // stats
+    // Reset the statistics cursor and singleton count for this block.
     let num_bytes = in_.read_vint()?.try_convert()?;
     if frame.stats_reader.bytes.len() < num_bytes {
       ArrayUtil::grow_no_copy(&mut frame.stats_reader.bytes, num_bytes, || 0)?;
@@ -350,7 +350,7 @@ where
     frame.term_state.as_mut().term_block_ord = 0;
     frame.next_ent = 0;
 
-    // metadata
+    // Buffer the postings metadata for on-demand decoding.
     let num_bytes = in_.read_vint()?.try_convert()?;
     if frame.bytes_reader.bytes.len() < num_bytes {
       ArrayUtil::grow_no_copy(&mut frame.bytes_reader.bytes, num_bytes, || 0)?;
@@ -359,9 +359,8 @@ where
     frame.bytes_reader.reset_meta(0, num_bytes);
 
     if !frame.is_last_in_floor {
-      // Sub-blocks of a single floor block are always
-      // written one after another -- tail recurse:
-      // tail recursion boundary for floor blocks
+      // Floor blocks are contiguous. Record this boundary even though
+      // load_next_floor_block uses the index to skip ahead by label.
       frame.fp_end = in_.get_file_pointer()?;
     }
 
@@ -433,7 +432,8 @@ where
     S: 'a,
   {
     let frame = &mut ite.stack[frame_idx];
-    // lazily catch up on metadata decode:
+    // Decode only through the current term. The first entry is absolute
+    // and each subsequent entry can depend on the preceding state.
     let limit = frame.get_term_block_ord()?;
     let mut absolute = frame.meta_data_upto == 0;
     debug_assert!(limit > 0);
@@ -452,7 +452,7 @@ where
         let token = frame.stats_reader.read_vint()?;
 
         if (token & 1) == 1 {
-          // singleton run
+          // This term consumes the first singleton. The upper bits count the rest.
           term_state.doc_freq = 1;
           term_state.total_term_freq = 1;
           frame.stats_singleton_run_length = (token as u32 >> 1).try_convert()?;
@@ -467,7 +467,7 @@ where
           }
         }
       }
-      // metadata
+      // Child pointers consume no postings metadata.
       ite
         .fr
         .parent

@@ -59,7 +59,9 @@ pub type QueryComponent2D<G> =
 /// Shared state of a spatial query. Each concrete query owns its base and implements QueryBase.
 #[derive(Clone)]
 pub struct SpatialQuery<G: Geometry> {
+  /// Name of the indexed spatial field.
   field: String,
+  /// Relation the indexed geometry must satisfy with respect to the query geometry.
   query_relation: QueryRelation,
   pub(crate) geometries: Arc<[G]>,
   pub(crate) query_component2d: Arc<QueryComponent2D<G>>,
@@ -101,13 +103,13 @@ pub trait SpatialQueryBase {
 
 /// Visitor used for walking the BKD tree.
 pub trait SpatialVisitor {
-  /// relates a range of points (internal node) to the query
+  /// Classifies the packed bounds of a BKD cell against the query.
   fn relate(&self, min_packed_value: &[u8], max_packed_value: &[u8]) -> Result<Relation>;
 
-  /// intersects predicate. Called when constructing a scorer.
+  /// Tests whether a packed value intersects the query geometry.
   fn intersects(&self, packed_value: &[u8]) -> Result<bool>;
 
-  /// within predicate. Called when constructing a scorer.
+  /// Tests whether a packed value lies within the query geometry.
   fn within(&self, packed_value: &[u8]) -> Result<bool>;
 
   /// Checks performed when the CONTAINS visitor is constructed, before visiting triangles.
@@ -115,7 +117,7 @@ pub trait SpatialVisitor {
     Ok(())
   }
 
-  /// contains function. Called when constructing a scorer.
+  /// Classifies a packed value as a containment candidate, an exclusion or disjoint.
   fn contains(&self, packed_value: &[u8]) -> Result<WithinRelation>;
 
   fn contains_predicate(&self, packed_value: &[u8]) -> Result<bool> {
@@ -264,7 +266,7 @@ impl<G: Geometry> SpatialQuery<G> {
     };
     let field_infos = reader.get_field_infos()?;
     if field_infos.field_info_by_name(field)?.is_none() {
-      // No docs in this segment indexed this field at all.
+      // There is no field metadata for this leaf.
       return Ok(None);
     }
     let query_relation = self.get_query_relation();
@@ -298,12 +300,12 @@ impl<G: Geometry> SpatialQuery<G> {
         && values.get_doc_count()? as usize != values.size()?
         && !has_any_hits(spatial_visitor, query_relation, &values)?
       {
-        // First we check if we have any hits so we are fast in the adversarial case where
-        // the shape does not match any documents and we are in the dense case
+        // No value passed the preliminary test. Avoid building dense bit sets
+        // for a multivalued Within or Disjoint query with no candidates.
         return Ok(None);
       }
 
-      // Walk the tree to get matching documents.
+      // Defer collecting document IDs until the caller requests a scorer.
       Ok(Some(
         Box::new(RelationScorerSupplier::new(
           values,
@@ -336,12 +338,12 @@ impl<G: Geometry> SpatialQuery<G> {
     })
   }
 
-  /// returns the field name
+  /// Borrows the name of the indexed field.
   pub fn get_field(&self) -> &str {
     &self.field
   }
 
-  /// returns the query relation
+  /// Returns the requested spatial relation.
   pub fn get_query_relation(&self) -> QueryRelation {
     self.query_relation
   }
@@ -530,9 +532,8 @@ where
       && self.values.get_doc_count()? as usize == self.values.size()?
       && self.cost_value()? > self.max_doc as i64 / 2
     {
-      // If all docs have exactly one value and the cost is greater
-      // than half the leaf size then maybe we can make things faster
-      // by computing the set of documents that do NOT match the query
+      // For a broad Disjoint query with one value per document, start
+      // with every document and clear the ones that intersect.
       let mut result = FixedBitSet::new(max_doc);
       result.set_with_range(0, max_doc);
       let cost = {
@@ -594,8 +595,8 @@ where
     let mut result = FixedBitSet::new(max_doc);
     let cost;
     if self.values.get_doc_count()? == self.max_doc {
-      // In this case we can spare one visit to the tree, all documents
-      // are potential matches
+      // Every document has a value. Start with all of them so that one
+      // inverse traversal suffices to remove documents with any failing value.
       result.set_with_range(0, max_doc);
       cost = {
         let mut visitor = get_inverse_dense_visitor(
@@ -604,7 +605,7 @@ where
           &mut result,
           self.values.size()? as i64,
         );
-        // Remove false positives
+        // Reject a document as soon as any value fails the relation.
         self.values.intersect(&mut visitor)?;
         visitor.cost
       };
@@ -790,7 +791,7 @@ where
     Ok(self.max_doc as i64)
   }
 }
-/// create a visitor for calculating point count estimates for the provided relation
+/// Classifies cells for cost estimation without decoding individual values.
 fn get_estimate_visitor<V>(
   spatial_visitor: V,
   query_relation: QueryRelation,
@@ -832,8 +833,8 @@ where
       .get_inner_relation(self.query_relation, min_packed_value, max_packed_value)
   }
 }
-/// create a visitor that adds documents that match the query using a sparse bitset.
-/// (Used by INTERSECT when the number of docs <= 4 * number of points )
+/// Adds matching document IDs to a `DocIdSetBuilder`. The builder chooses
+/// its representation and can also consume an entire matching iterator.
 fn get_sparse_visitor<V>(
   spatial_visitor: V,
   query_relation: QueryRelation,
@@ -918,7 +919,9 @@ where
       .get_inner_relation(self.query_relation, min_packed_value, max_packed_value)
   }
 }
-/// Scorer used for INTERSECTS when the number of points > 4 * number of docs
+/// Records intersecting documents in a fixed bit set. This path is selected
+/// when the number of documents with values is less than `point_count >> 2`.
+/// A document that already matched needs no more individual point tests.
 fn get_intersects_dense_visitor<V>(
   spatial_visitor: V,
   query_relation: QueryRelation,
@@ -1003,7 +1006,8 @@ where
       .get_inner_relation(self.query_relation, min_packed_value, max_packed_value)
   }
 }
-/// create a visitor that adds documents that match the query using a dense bitset; used with WITHIN & DISJOINT
+/// Records candidates and exclusions separately for multivalued `Within`
+/// and `Disjoint` queries when some documents have no values.
 fn get_dense_visitor<'a, V>(
   spatial_visitor: V,
   query_relation: QueryRelation,
@@ -1096,7 +1100,9 @@ where
       .get_inner_relation(self.query_relation, min_packed_value, max_packed_value)
   }
 }
-/// create a visitor that adds documents that match the query using a dense bitset; used with CONTAINS
+/// Records `Contains` candidates and exclusions in separate bit sets.
+/// Any `NotWithin` result disqualifies a document even if another triangle
+/// was a candidate.
 fn get_contains_dense_visitor<'a, V: SpatialVisitor>(
   spatial_visitor: V,
   query_relation: QueryRelation,
@@ -1199,7 +1205,8 @@ where
       .get_inner_relation(self.query_relation, min_packed_value, max_packed_value)
   }
 }
-/// create a visitor that clears documents that do not match the polygon query using a dense bitset; used with WITHIN & DISJOINT
+/// Starts with all document IDs set and clears a document when one of
+/// its values fails the `Within` or `Disjoint` predicate.
 fn get_inverse_dense_visitor<V>(
   spatial_visitor: V,
   query_relation: QueryRelation,
@@ -1288,8 +1295,9 @@ where
     ))
   }
 }
-/// Create a visitor that clears documents that do not match the polygon query using a dense bitset; used with WITHIN & DISJOINT.
-/// This visitor only takes into account inner nodes
+/// Clears documents in wholly rejected cells on the second `Within` or
+/// `Disjoint` traversal. The first traversal has already tested individual
+/// packed values in crossing cells.
 fn get_shallow_inverse_dense_visitor<V>(
   spatial_visitor: V,
   query_relation: QueryRelation,
@@ -1421,8 +1429,9 @@ where
   }
 }
 
-/// Returns as soon as the visitor finds one matching document. The visitor
-/// signals success by terminating collection. Other errors propagate.
+/// Stops at the first matching cell or value by terminating collection.
+/// Other errors propagate. A positive result identifies a possible match
+/// only. Another value can still disqualify the same document.
 fn has_any_hits<PV, V>(
   spatial_visitor: &V,
   query_relation: QueryRelation,
@@ -1494,7 +1503,7 @@ impl EncodedRectangle {
       return false;
     }
     if self.wraps_coordinate_system {
-      // crosses dateline
+      // Reject a segment wholly in the gap between the two x intervals.
       if a_x.min(b_x) > self.max_x && a_x.max(b_x) < self.min_x {
         return false;
       }
@@ -1503,7 +1512,7 @@ impl EncodedRectangle {
         return false;
       }
     }
-    // expensive part
+    // Neither endpoint is inside. Check the segment against the box edges.
     self.edge_intersects_query(a_x, a_y, b_x, b_y)
   }
 
@@ -1531,7 +1540,7 @@ impl EncodedRectangle {
     let t_min_x = a_x.min(b_x).min(c_x);
     let t_max_x = a_x.max(b_x).max(c_x);
     if self.wraps_coordinate_system {
-      // wraps coordinate system
+      // A triangle wholly in the gap misses both intervals.
       if t_min_x > self.max_x && t_max_x < self.min_x {
         return false;
       }
@@ -1540,7 +1549,8 @@ impl EncodedRectangle {
         return false;
       }
     }
-    // expensive part
+    // A triangle can surround the box without crossing any of its edges.
+    // Test the lower corner as well as all three triangle edges.
     point_in_triangle(
       t_min_x as f64,
       t_max_x as f64,
@@ -1567,7 +1577,7 @@ impl EncodedRectangle {
     min_y: i32,
     max_y: i32,
   ) -> bool {
-    // simple Y check
+    // A gap on the y axis rules out both ordinary and wrapped boxes.
     if self.min_y > max_y || self.max_y < min_y {
       return false;
     }
@@ -1575,9 +1585,8 @@ impl EncodedRectangle {
     if self.min_x <= max_x {
       // The rectangle reaches the query's minimum x.
       if self.wraps_coordinate_system || self.max_x >= min_x {
-        // This suffices for the high-x interval of a wrapped query. Otherwise
-        // the rectangle must reach the query from the other side too.
-        // the triangle maxX is greater than the query minX
+        // An ordinary box must overlap on both sides. A wrapped box
+        // already overlaps here through its high-x interval.
         return true;
       }
     }
@@ -1596,7 +1605,7 @@ impl EncodedRectangle {
       return false;
     }
     if self.wraps_coordinate_system {
-      // wraps coordinate system
+      // All vertices must lie in the same interval to avoid crossing the gap.
       (a_x >= self.min_x && b_x >= self.min_x) || (a_x <= self.max_x && b_x <= self.max_x)
     } else {
       a_x >= self.min_x && b_x >= self.min_x && a_x <= self.max_x && b_x <= self.max_x
@@ -1623,7 +1632,7 @@ impl EncodedRectangle {
       return false;
     }
     if self.wraps_coordinate_system {
-      // wraps coordinate system
+      // All vertices must lie in the same interval to avoid crossing the gap.
       (a_x >= self.min_x && b_x >= self.min_x && c_x >= self.min_x)
         || (a_x <= self.max_x && b_x <= self.max_x && c_x <= self.max_x)
     } else {
@@ -1636,7 +1645,9 @@ impl EncodedRectangle {
     }
   }
 
-  /// Returns the Within relation to the provided line.
+  /// Tests whether the query box can be within the indexed line. A contained
+  /// endpoint or a crossing boundary edge rules it out. A line cannot supply
+  /// a positive containment candidate.
   pub(crate) fn within_line(
     &self,
     a_x: i32,
@@ -1658,7 +1669,8 @@ impl EncodedRectangle {
     WithinRelation::Disjoint
   }
 
-  /// Returns the Within relation to the provided triangle.
+  /// Tests whether the query box can lie within the indexed shape. A triangle
+  /// may supply a candidate, but another triangle can still rule it out.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn within_triangle(
     &self,
@@ -1687,7 +1699,7 @@ impl EncodedRectangle {
     let t_min_x = a_x.min(b_x).min(c_x);
     let t_max_x = a_x.max(b_x).max(c_x);
     if self.wraps_coordinate_system {
-      // wraps coordinate system
+      // A triangle wholly in the gap misses both intervals.
       if t_min_x > self.max_x && t_max_x < self.min_x {
         return WithinRelation::Disjoint;
       }
@@ -1726,7 +1738,7 @@ impl EncodedRectangle {
         relation = WithinRelation::Candidate;
       }
     }
-    // Check if shape is within the triangle
+    // If no edge supplied a candidate, test the lower corner of the query box.
     if relation == WithinRelation::Candidate
       || point_in_triangle(
         t_min_x as f64,
@@ -1748,7 +1760,7 @@ impl EncodedRectangle {
     relation
   }
 
-  /// Returns true if the edge defined by (aX, aY) and (bX, bY) intersects the query.
+  /// Tests segment AB against the boundary of either part of a wrapped box or the single ordinary box.
   fn edge_intersects_query(&self, a_x: i32, a_y: i32, b_x: i32, b_y: i32) -> bool {
     if self.wraps_coordinate_system {
       return Self::edge_intersects_box(
@@ -1776,7 +1788,7 @@ impl EncodedRectangle {
     )
   }
 
-  /// Returns true if the edge defined by (aX, aY) and (bX, bY) intersects the box.
+  /// Tests segment AB against the four sides of the box, including boundary contact.
   #[allow(clippy::too_many_arguments)]
   fn edge_intersects_box(
     a_x: i32,

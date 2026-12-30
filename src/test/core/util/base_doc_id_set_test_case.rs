@@ -140,6 +140,7 @@ pub trait BaseDocIdSetTestCase {
     R: Rng + ?Sized;
 }
 pub trait BaseDocIdSetTestCaseSupperImpl {
+  /// Checks the document set against a reference bit set using iteration and advance.
   fn assert_equals<R, T>(
     &self,
     random: &mut R,

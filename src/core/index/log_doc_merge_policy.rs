@@ -24,13 +24,14 @@ use crate::core::index::segment_commit_info::SegmentCommitInfo;
 use crate::core::store::directory::Directory;
 use crate::core::util::error::lucene_error::Result;
 
-/// This is a [`LogMergePolicy`] that measures size of a segment as the number of documents (not
-/// taking deletions into account).
+/// Size metric and defaults for logarithmic merges based on document counts.
+/// By default subtract the deletions a merge would reclaim. Disabling calibration
+/// uses the full document count, including deletions.
 #[derive(Clone)]
 pub struct LogDocMergePolicy;
 
 impl LogDocMergePolicy {
-  /// Default minimum segment size. See [`LogMergePolicy::set_min_merge_docs`].
+  /// Default level floor in documents. See [`LogMergePolicy::set_min_merge_docs`].
   pub const DEFAULT_MIN_MERGE_DOCS: i32 = 1000;
 }
 
@@ -50,7 +51,7 @@ impl LogMergePolicyBase for LogDocMergePolicy {
 }
 
 impl LogMergePolicy<LogDocMergePolicy> {
-  /// Creates a new instance with default settings.
+  /// Creates a logarithmic policy with deletion-adjusted document counts.
   pub fn log_doc() -> Self {
     let base = MergePolicyBase::new(DEFAULT_NO_CFS_RATIO, DEFAULT_MAX_CFS_SEGMENT_SIZE);
     let mut mp = LogMergePolicy {
@@ -67,25 +68,21 @@ impl LogMergePolicy<LogDocMergePolicy> {
 
     mp.min_merge_size = LogDocMergePolicy::DEFAULT_MIN_MERGE_DOCS as i64;
 
-    // `LogDocMergePolicy` has no merge size limits. Set `max_merge_size` and
-    // `max_merge_size_for_forced_merge` to `i64::MAX` to disable them.
+    // Disable both general size limits. The separate document-count limit still applies.
     mp.max_merge_size = i64::MAX;
     mp.max_merge_size_for_forced_merge = i64::MAX;
 
     mp
   }
 
-  /// Sets the minimum size for the lowest level segments. Any segments below this size are
-  /// candidates for full-flush merges and merged more aggressively in order to avoid having a long
-  /// tail of small segments. Large values of this parameter increase the merging cost during
-  /// indexing if you flush small segments.
+  /// Sets the level floor in documents. When the largest remaining segment is at or
+  /// below the floor, a wider range of sizes can share a level. Increasing the floor
+  /// can reduce the tail of small segments at the cost of more merges during indexing.
   pub fn set_min_merge_docs(&mut self, min_merge_docs: i32) {
     self.min_merge_size = min_merge_docs as i64;
   }
 
-  /// Get the minimum size for a segment to remain un-merged.
-  ///
-  /// See also [`Self::set_min_merge_docs`].
+  /// Returns the level floor in documents. See [`Self::set_min_merge_docs`].
   pub fn get_min_merge_docs(&self) -> i32 {
     self.min_merge_size as i32
   }

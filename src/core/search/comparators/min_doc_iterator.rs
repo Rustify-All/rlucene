@@ -49,7 +49,7 @@ impl DocIdSetIterator for MinDocIterator {
   fn advance(&mut self, target: i32) -> Result<i32> {
     debug_assert!(target > self.doc);
     if self.doc == -1 {
-      // Skip directly to `min_doc`.
+      // On the first advance, respect both the requested target and the leaf’s lower bound.
       self.doc = target.max(self.segment_min_doc);
     } else {
       self.doc = target;

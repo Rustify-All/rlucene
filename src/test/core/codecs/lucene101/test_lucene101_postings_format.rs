@@ -55,7 +55,7 @@ use rand::{Rng, RngExt};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // The postings tests below share this Lucene test name.
 struct TestLucene101PostingsFormat;
 
 trait BlockTreeStats {
@@ -146,7 +146,7 @@ fn test_vint15() -> Result<()> {
 }
 #[test]
 fn test_vlong15() -> Result<()> {
-  // buffer size should accommodate the largest encoded value
+  // The 15-bit prefix and the remaining VLong fit in nine bytes even for i64::MAX.
   let mut buffer = [0u8; 9];
   let mut out = ByteArrayDataOutput::with_bytes(buffer.as_mut_slice());
   for &i in &[0i64, 1, 127, 128, 32_767, 32_768, i32::MAX as i64, i64::MAX] {
@@ -159,7 +159,8 @@ fn test_vlong15() -> Result<()> {
   }
   Ok(())
 }
-/// Checks that iteration reaches the last postings sub-blocks.
+/// Checks the final block-tree layout after merging terms with the empty
+/// prefix and a shared `z` prefix. Neither block should be a floor block.
 #[test]
 fn test_final_block() -> Result<()> {
   run_case(|_, random| {
@@ -208,16 +209,16 @@ fn test_final_block() -> Result<()> {
 #[test]
 fn test_impact_serialization() -> Result<()> {
   let cases: &[&[Impact]] = &[
-    // Both frequency and norm take their implicit value of one.
+    // Unit increments encode as a zero frequency code with no separate norm delta.
     &[Impact { freq: 1, norm: 1 }],
-    // Only the norm needs an explicit value.
+    // The zero frequency delta carries a flag for the following norm delta.
     &[Impact { freq: 1, norm: 42 }],
-    // Keep the frequency implicit while exercising a large unsigned norm.
+    // Keep the frequency delta at zero while exercising a large unsigned norm.
     &[Impact {
       freq: 1,
       norm: -100,
     }],
-    // Keep the norm implicit with both a small and a larger frequency.
+    // A norm increment of one needs no extra bytes for either frequency.
     &[Impact { freq: 30, norm: 1 }],
     &[Impact { freq: 500, norm: 1 }],
     // Encode a sequence with both frequencies and norms.

@@ -17,25 +17,16 @@
 use std::sync::Arc;
 
 pub(crate) trait IntSet {
-  /// Returns a slice (`&[i32]`) representation of this int set's values.
-  /// Values are valid for indices `[0, size()]`.
-  /// If this is a mutable int set, then changes to the set are not guaranteed
-  /// to be visible in this slice.
-  ///
-  /// Returns:
-  /// - A slice containing the values for this set, guaranteed to have at
-  ///   least [`size()`](Self::size) elements.
+  /// Borrows the shared vector of set members. The first [`Self::size`]
+  /// entries are valid. Cloning the `Arc` retains a snapshot even if the
+  /// mutable set later changes.
   fn get_array(&mut self) -> &Arc<Vec<i32>>;
 
-  /// Returns the number of values in this set.
-  /// Guaranteed to be less than or equal to the length of the slice returned
-  /// by [`get_array`](Self::get_array).
-  ///
-  /// Returns:
-  /// - The number of values in this set.
+  /// Returns the number of distinct members, at most the length of the
+  /// vector returned by [`Self::get_array`].
   fn size(&self) -> usize;
 
-  /// Computes an `i64` hash code for this set.
+  /// Returns the 64-bit hash of the set for tests.
   #[cfg(test)]
   fn long_hash_code(&mut self) -> i64;
 }

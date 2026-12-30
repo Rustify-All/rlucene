@@ -32,8 +32,8 @@ use crate::test_framework::core::util::lucene_test_case::{
 };
 use rand::RngExt;
 
-/// Tests to ensure that codecs won't need to implement all formats when only a small subset of
-/// Lucene's functionality is used.
+/// Checks that writing, merging and reading empty documents needs only a
+/// subset of the codec formats, with or without compound files.
 #[allow(dead_code)] // for quick search
 struct TestMinimalCodec;
 
@@ -59,7 +59,8 @@ fn run_minimal_codec_test(use_compound_file: bool) -> Result<()> {
   }
   writer_config.set_use_compound_file(use_compound_file);
   if !use_compound_file {
-    // Avoid using MockMP as it randomly enables compound file creation
+    // Exclude the random merge policy because it can request compound files.
+    // A zero ratio keeps merged segments compatible with the plain codec.
     writer_config.set_merge_policy(new_merge_policy_with_mock_mp(&mut random, false)?);
     writer_config
       .get_merge_policy_mut()
@@ -74,9 +75,9 @@ fn run_minimal_codec_test(use_compound_file: bool) -> Result<()> {
   let writer = IndexWriter::new(dir.clone(), writer_config)?;
   writer.add_document(basic_document())?;
   writer.flush()?;
-  // create second segment
+  // The explicit flush puts the next empty document in a separate segment.
   writer.add_document(basic_document())?;
-  writer.force_merge(1)?; // test merges
+  writer.force_merge(1)?; // Exercise the minimal codec on the merge path.
   if random.random_bool(0.5) {
     writer.commit()?;
   }
@@ -88,7 +89,7 @@ fn run_minimal_codec_test(use_compound_file: bool) -> Result<()> {
   dir.close()
 }
 
-/// Returns a basic document with no indexed fields.
+/// Returns an empty document with no indexed or stored fields.
 fn basic_document() -> Document {
   Document::new()
 }

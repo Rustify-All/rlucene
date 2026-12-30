@@ -22,17 +22,8 @@ use crate::core::util::error::lucene_error::Result;
 
 /// Collects nearest neighbors and returns their top hits.
 pub trait KnnCollector {
-  /// If search visits too many documents, the results collector will
-  /// terminate early.
-  ///
-  /// Usually, this is due to some restricted filter on the document set.
-  ///
-  /// When collection is early terminated, the results are not a correct
-  /// representation of k nearest neighbors.
-  ///
-  /// # Returns
-  ///
-  /// Whether the current result set is marked as incomplete.
+  /// Reports whether collection stopped early, for example because a restrictive
+  /// filter exhausted the visit budget. The result may then omit nearest neighbors.
   fn early_terminated(&self) -> bool;
 
   /// Increments the visited vector count.
@@ -48,31 +39,17 @@ pub trait KnnCollector {
   /// Returns the visited vector limit.
   fn visit_limit(&self) -> usize;
 
-  /// Returns the expected number of collected results.
+  /// Returns the requested number of neighbors, which can exceed the number found.
   fn k(&self) -> usize;
 
-  /// Collects the provided `doc_id` and includes it in the result set.
-  ///
-  /// # Arguments
-  ///
-  /// * `doc_id` - ID of the vector to collect.
-  /// * `similarity` - its calculated similarity.
-  ///
-  /// # Returns
-  ///
-  /// `true` if the vector is collected.
+  /// Offers a candidate `doc_id` with its computed `similarity`. Returns whether
+  /// collection updated the competitive results. A multi-leaf collector may also
+  /// report an update to shared scores without retaining this hit locally.
   fn collect(&mut self, doc_id: usize, similarity: f32) -> Result<bool>;
 
-  /// This method is utilized during search to ensure only competitive results
-  /// are explored.
-  ///
-  /// If this results collector wants to collect `k` results, this should
-  /// return [`f32::NEG_INFINITY`] when not full. When full, the minimum
-  /// score should be returned.
-  ///
-  /// # Returns
-  ///
-  /// The current minimum competitive similarity in the collection.
+  /// Returns the similarity threshold used to prune candidates. A top-k collector
+  /// returns [`f32::NEG_INFINITY`] until full, then the lowest retained similarity.
+  /// A collector sharing scores across leaves can raise that local threshold.
   fn min_competitive_similarity(&self) -> Result<f32>;
 
   /// This drains the collected nearest kNN results and returns them as a

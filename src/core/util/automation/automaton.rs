@@ -28,34 +28,23 @@ use crate::core::util::in_place_merge_sorter::InPlaceMergeSorter;
 use crate::core::util::ram_usage_estimator::size_of_vec;
 use crate::core::util::{BitSetExt, Sorter, TryIntoInt};
 
-/// Struct representing an automaton and all its states and transitions. States
-/// are integers and must be created using
-/// [`create_state`](Automaton::create_state). Mark a state as an accept state
-/// using [`set_accept`](Automaton::set_accept). Add transitions using
-/// [`add_transition`](Automaton::add_transition).
+/// An automaton with integer states allocated by [`create_state`](Self::create_state).
+/// State zero is the initial state when there are states. Mark accepting states with
+/// [`set_accept`](Self::set_accept) and add edges with [`add_transition`](Self::add_transition).
 ///
-/// Each state must have all of its transitions added at once; if this is too
-/// restrictive, use [`Builder`] instead. State `0` is always the
-/// initial state.
-///
-/// Once a state is finished—either because you've started adding transitions to
-/// another state or you call [`finish_state`](Automaton::finish_state)—then
-/// that state's transitions are:
-/// - sorted (by min, then max, then dest)
-/// - and reduced (transitions with adjacent labels going to the same
-///   destination are combined).
+/// Add all edges from a given source together, or use [`Builder`] for arbitrary
+/// insertion order. Changing sources or calling [`finish_state`](Self::finish_state)
+/// merges overlapping or adjacent ranges with a common destination and sorts the
+/// remaining edges by minimum label, maximum label and destination.
 #[derive(Debug, Clone)]
 // TODO: Consider packing the integer arrays and storing destinations as deltas from the
 // source state.
 pub struct Automaton {
-  /// Index into the `Vec<i32>` state array where we next write; this
-  /// increments by 2 for each added state because we pack a pointer to
-  /// the transitions array and a count of how many transitions
-  /// leave the state.
+  /// Next free index in `states`. Each state uses two integers for the start
+  /// of its transition block and the number of outgoing transitions.
   next_state: usize,
-  /// Index into the `Vec<i32>` transitions array where we next write; this
-  /// increments by 3 for each added transition because we pack `min`,
-  /// `max`, and `dest` in sequence.
+  /// Next free index in `transitions`. Each transition occupies three integers
+  /// in the order `dest`, `min`, `max`.
   next_transition: usize,
   /// The current state to which we are adding transitions. The caller must
   /// add all transitions for this state before moving on to another
@@ -83,6 +72,7 @@ impl Default for Automaton {
 }
 
 impl Automaton {
+  /// Reserves space for two states and two transitions.
   pub fn new() -> Self {
     Self::with_capacity(2, 2)
   }
@@ -153,8 +143,8 @@ impl Automaton {
   pub fn add_transition_label(&mut self, source: i32, dest: i32, label: i32) -> Result<()> {
     self.add_transition(source, dest, label, label)
   }
-  /// Add a new transition with the specified `source`, `dest`, `min`, and
-  /// `max`.
+  /// Adds a transition from `source` to `dest` for all labels in `min..=max`.
+  /// Returning to a previously finished source is an error.
   pub fn add_transition(&mut self, source: i32, dest: i32, min: i32, max: i32) -> Result<()> {
     debug_assert!(self.next_transition.is_multiple_of(3));
     let bounds = (self.next_state / 2) as i32;
@@ -185,10 +175,9 @@ impl Automaton {
     self.states[2 * source + 1] += 1;
     Ok(())
   }
-  /// Add a `virtual` epsilon transition between `source` and `dest`.
-  /// The destination state must already have all transitions added,
-  /// because this method simply copies those same transitions over to the
-  /// source.
+  /// Simulates an epsilon edge by copying all outgoing transitions of `dest`
+  /// to `source` and marking `source` accepting if `dest` accepts. Complete
+  /// `dest` first because later changes do not propagate.
   pub fn add_epsilon(&mut self, source: i32, dest: i32) -> Result<()> {
     let mut t = Transition::default();
     let count = self.init_transition(dest, &mut t);
@@ -230,7 +219,8 @@ impl Automaton {
       state += 1;
     }
 
-    // Bulk copy and then fixup dest for each transition:
+    // Append the transition triples and shift each destination by the number
+    // of states already present.
     let len = self.next_transition + other.next_transition;
     ArrayUtil::grow_capacity(&mut self.transitions, len)?;
     self
@@ -263,7 +253,7 @@ impl Automaton {
     let start_index: usize = start.try_convert()?;
     sort.sort(start_index, (start + num_transitions).try_convert()?)?;
 
-    // merge adjacent transitions
+    // Merge overlapping or adjacent label ranges with the same destination.
     let mut upto = 0;
     let mut min = -1;
     let mut max = -1;
@@ -325,7 +315,7 @@ impl Automaton {
     let mut sort = InPlaceMergeSorter::new(sub);
     sort.sort(start_index, start_index + upto)?;
 
-    // check determinism
+    // An overlap after reduction implies different destinations for the same label.
     if self.deterministic && upto > 1 {
       let mut last_max = self.transitions[offset + 2];
       for i in 1..upto {
@@ -339,8 +329,8 @@ impl Automaton {
     }
     Ok(())
   }
-  /// Returns `true` if this automaton is deterministic (for every state there
-  /// is only one transition for each label).
+  /// After finalization, returns whether each state has at most one outgoing
+  /// transition for any given label.
   pub fn is_deterministic(&self) -> bool {
     self.deterministic
   }
@@ -384,7 +374,7 @@ impl Automaton {
     let upto = t
       .transition_upto
       .ok_or_else(|| LuceneError::illegal_state("transition cursor is not initialized"))?;
-    // Transition isn't initialized yet (this is the first transition)
+    // There is no previous transition to compare with the first one.
     if upto as i32 == self.states[2 * t.source as usize] {
       return Ok(true);
     }
@@ -409,7 +399,8 @@ impl Automaton {
       false
     })
   }
-  /// Returns sorted array of all interval start points.
+  /// Returns sorted, distinct interval starts. Include zero, every minimum
+  /// label and the successor of every maximum below the Unicode limit.
   pub fn get_start_points(&self) -> Vec<i32> {
     // Byte transitions have only 257 possible endpoints, including 255 + 1.
     let mut byte_points = [0_u64; 5];
@@ -479,24 +470,15 @@ impl Automaton {
   pub fn step(&self, state: i32, label: i32) -> i32 {
     self.next_impl(state, 0, label, None)
   }
-  /// Looks for the next transition that matches the provided label, assuming
-  /// determinism.
+  /// Looks up `label` in a deterministic state, starting at the inclusive
+  /// transition ordinal in `transition.transition_upto`. Start with the source
+  /// set and the cursor unset. For nondecreasing labels from the same source,
+  /// reuse the cursor to skip ranges already passed.
   ///
-  /// This method is similar to [`step(state, label)`](Automaton::step), but
-  /// is used more efficiently when iterating over multiple transitions
-  /// from the same source state. It keeps the latest reached transition
-  /// index in `transition.transition_upto`, so the next call to this method
-  /// can continue from there instead of restarting from the first
-  /// transition.
-  ///
-  /// Parameters:
-  /// - `transition`: The transition to start the lookup from (inclusive,
-  ///   using its `source` and `transition_upto`). It is updated with the
-  ///   matched transition; or with `dest = -1` if no match.
-  /// - `label`: The codepoint to look up.
-  ///
-  /// Returns:
-  /// - The destination state, or `-1` if no matching outgoing transition.
+  /// A match fills the label bounds and destination and saves the matching
+  /// ordinal. A miss sets `dest` to `-1` and saves the insertion point. The
+  /// return value is the new `dest`. The sequential transition iterator uses
+  /// an absolute array offset, so its cursor cannot be reused here.
   pub fn next(&self, transition: &mut Transition, label: i32) -> i32 {
     self.next_impl(
       transition.source,
@@ -510,8 +492,7 @@ impl Automaton {
   ///
   /// Parameters:
   /// - `state`: The source state
-  /// - `from_transition_index`: The transition index to start the lookup from
-  ///   (inclusive); negative values are interpreted as `0`
+  /// - `from_transition_idx` is the first transition to examine. Negative values start at zero.
   /// - `label`: The codepoint to look up
   /// - `transition`: The output transition to update with the matching
   ///   transition, or `None` for no update
@@ -656,6 +637,7 @@ impl Default for Builder {
 }
 
 impl Builder {
+  /// Reserves space for 16 states and 16 transitions.
   pub fn new() -> Self {
     Self::with_capacity(16, 16)
   }
@@ -691,9 +673,8 @@ impl Builder {
     self.next_transition = new_len;
     Ok(())
   }
-  /// Add a `virtual` epsilon transition between source and dest. Dest state
-  /// must already have all transitions added because this method simply
-  /// copies those same transitions over to source.
+  /// Simulates an epsilon edge from `source` to a distinct, completed `dest`.
+  /// Copy its outgoing transitions to `source` and propagate acceptance.
   pub fn add_epsilon(&mut self, source: i32, dest: i32) -> Result<()> {
     let mut upto = 0;
     while upto < self.next_transition {
@@ -726,6 +707,7 @@ impl Builder {
       a.create_state()?;
       a.set_accept(state, self.is_accept(state));
     }
+    // Group the pending edges by source before emitting them into the automaton.
     let sub = InPlaceMergeSorterImpl {
       transitions: &mut self.transitions,
     };
@@ -807,6 +789,7 @@ impl Builder {
   }
 }
 
+/// Orders pending transitions by source, minimum label, maximum label and destination.
 pub struct InPlaceMergeSorterImpl<'a> {
   transitions: &'a mut [i32],
 }
@@ -934,6 +917,7 @@ impl Sorter for MinMaxDestSorter<'_> {
 /// Sorts transitions by destination (ascending), then by minimum label
 /// (ascending), then by maximum label (ascending).
 pub struct DestMinMaxSorter<'a> {
+  /// Packed triples of destination state, minimum label and maximum label.
   transitions: &'a mut [i32],
 }
 impl<'a> DestMinMaxSorter<'a> {

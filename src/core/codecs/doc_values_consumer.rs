@@ -294,7 +294,9 @@ pub trait DocValuesConsumer: Closeable {
     }
 
     let num_readers = to_merge.len();
-    // step 1: iterate thru each sub and mark terms still in use
+    // With a live-docs mask, retain only ordinals referenced by surviving
+    // documents. Without one, use the entire dictionary. Weight each
+    // segment by the number of distinct terms it contributes.
     let mut live_terms = Vec::with_capacity(num_readers);
     let mut weights = smallvec::SmallVec::<i64, 4>::with_capacity(num_readers);
 
@@ -336,7 +338,7 @@ pub trait DocValuesConsumer: Closeable {
       }
       sub += 1;
     }
-    // step 2: create ordinal map (this conceptually does the "merging")
+    // Map the retained segment ordinals into one ordered dictionary for the field.
     let ordinal_map = OrdinalMap::build(None, live_terms, &weights, PackedInts::COMPACT)?;
     // Write the field with live terms remapped to their merged ordinals.
     let producer = EmptyDocValuesProducerMerge4 {
@@ -382,7 +384,9 @@ pub trait DocValuesConsumer: Closeable {
       to_merge.push(values);
     }
 
-    // step 1: iterate thru each sub and mark terms still in use
+    // With a live-docs mask, retain only ordinals referenced by surviving
+    // documents. Without one, use the entire dictionary. Weight each
+    // segment by the number of distinct terms it contributes.
     let num_readers = to_merge.len();
     let mut live_terms = Vec::with_capacity(num_readers);
     let mut weights = smallvec::SmallVec::<i64, 4>::with_capacity(num_readers);
@@ -424,7 +428,7 @@ pub trait DocValuesConsumer: Closeable {
       }
     }
 
-    // step 2: create ordinal map (this conceptually does the "merging")
+    // Map the retained segment ordinals into one ordered dictionary for the field.
     let ordinal_map = OrdinalMap::build(None, live_terms, &weights, PackedInts::COMPACT)?;
     // Write the sorted sets using the new shared ordinal space.
     let v = EmptyDocValuesProducerMerge5 {
@@ -984,7 +988,7 @@ where
     if !Arc::ptr_eq(field_info, self.merge_field_info) {
       return Err(LuceneError::illegal_argument("wrong FieldInfo"));
     }
-    // We must make new iterators + DocIDMerger for each iterator:
+    // Each pass over the field needs fresh segment cursors and independent merge state.
     let mut subs = Vec::with_capacity(self.merge_state.doc_values_producers().len());
     let mut cost = 0;
     let mut all_singletons = true;
@@ -1125,7 +1129,7 @@ where
       return Err(LuceneError::illegal_argument("wrong FieldInfo"));
     }
 
-    // We must make new iterators + DocIDMerger for each iterator:
+    // Each pass over the field needs fresh segment cursors and independent merge state.
     let mut subs = Vec::with_capacity(self.merge_state.doc_values_producers().len());
 
     for i in 0..self.merge_state.doc_values_producers().len() {
@@ -1454,7 +1458,7 @@ where
     map,
   })
 }
-// 4. SortedSetDocValues
+// 5. SortedSetDocValues
 struct SortedSetDocValuesSub<S, DM> {
   values: S,
   doc_map: SharedDocMap<DM>,
@@ -1664,7 +1668,7 @@ where
       return Err(LuceneError::illegal_argument("wrong FieldInfo"));
     }
 
-    // We must make new iterators + DocIDMerger for each iterator:
+    // Each pass over the field needs fresh segment cursors and independent merge state.
     let mut subs = Vec::with_capacity(self.merge_state.doc_values_producers().len());
     let mut to_merge = Vec::with_capacity(self.merge_state.doc_values_producers().len());
     let mut cost = 0;

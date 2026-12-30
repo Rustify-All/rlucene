@@ -27,14 +27,11 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::fmt::{Display, Formatter};
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Marker for locating the nearest-neighbor implementation by name.
 pub(crate) struct NearestNeighbor;
-/// # Parameters
-///
-/// - `distance_sort_key`: The closest distance from a point in this cell to the query point,
-///   computed as a sort key through [`SloppyMath::haversin_sort_key`]. Note that this is an
-///   approximation to the closest distance, and there could be a point in the cell that is
-///   closer.
+/// A queued point-tree cursor, its leaf index and its packed bounds.
+/// The haversine sort key estimates the distance to the nearest point
+/// in the cell. It orders the queue but may overestimate that distance.
 #[derive(Clone)]
 pub(crate) struct Cell<PT> {
   index: PT,
@@ -145,7 +142,7 @@ where
   min_lat: f64,
   max_lat: f64,
 
-  // second set of longitude ranges to check (for cross-dateline case)
+  // Lower bound of the second longitude interval for a box crossing the dateline.
   min_lon2: f64,
 }
 
@@ -176,6 +173,9 @@ where
   }
 
   fn maybe_update_bbox(&mut self) -> Result<()> {
+    // Rebuild the box on the first 1,024 replacements and every 64th
+    // replacement thereafter. An older box can admit extra points, which
+    // are still compared with the worst hit currently in the heap.
     if self.set_bottom_counter < 1024 || (self.set_bottom_counter & 0x3F) == 0x3F {
       let hit = self
         .hit_queue
@@ -227,7 +227,7 @@ where
     let doc_longitude =
       GeoEncodingUtils::decode_longitude_from_bytes(packed_value, BitUtil::INT_BYTES);
 
-    // test bounding box
+    // Reject points outside both longitude intervals or outside the latitude range.
     if doc_latitude < self.min_lat || doc_latitude > self.max_lat {
       return Ok(());
     }
@@ -245,13 +245,14 @@ where
     let full_doc_id = self.cur_doc_base + doc_id;
 
     if self.hit_queue.len() == self.top_n {
-      // queue already full
+      // The heap is full. Compare with its most distant hit.
       let hit = self
         .hit_queue
         .peek()
         .ok_or_else(|| LuceneError::unsupported_operation("hitQueue is empty"))?;
 
-      // we don't collect docs in order here, so we must also test the tie-break case ourselves:
+      // Cells arrive out of document order. Break distance ties using
+      // the global document ID, preferring the smaller ID.
       if CoreHelper::compare_f64(distance_sort_key, hit.distance_sort_key).is_lt()
         || (CoreHelper::compare_f64(distance_sort_key, hit.distance_sort_key).is_eq()
           && full_doc_id < hit.doc_id)
@@ -289,13 +290,18 @@ where
       || ((cell_max_lon < self.min_lon || self.max_lon < cell_min_lon)
         && cell_max_lon < self.min_lon2)
     {
-      // this cell is outside our search bbox; don't bother exploring any more
+      // No point in this cell can fall inside the current search box.
       return Ok(Relation::CellOutsideQuery);
     }
 
     Ok(Relation::CellCrossesQuery)
   }
 }
+/// Visits cells from all point trees in order of estimated distance.
+/// The live-doc mask and document base at each index belong to the reader
+/// at that index. Supply a positive `n`. The result contains at most `n`
+/// live points sorted by distance, then global document ID. Multiple points
+/// from one document can occupy separate slots.
 pub fn nearest<PV, B>(
   point_lat: f64,
   point_lon: f64,
@@ -316,7 +322,7 @@ where
   let mut hit_queue = BinaryHeap::new();
   let mut visitor = NearestVisitor::new(&mut hit_queue, n, point_lat, point_lon);
 
-  // Add root cell for each reader into the queue:
+  // Start with one root cell per reader.
   for (i, reader) in readers.iter().enumerate() {
     let min_packed_value = reader
       .get_min_packed_value()?
@@ -350,14 +356,14 @@ where
     // TODO: With an exact minimum distance for each cell, stop when even the closest remaining
     // cell is outside the hit queue's radius.
     if !cell.index.move_to_child()? {
-      // Leaf block: visit all points and possibly collect them:
+      // Apply this leaf’s live-doc mask and document base while visiting its points.
       visitor.cur_doc_base = doc_bases[cell.reader_index];
       visitor.cur_live_docs = live_docs[cell.reader_index].as_ref();
       cell.index.visit_doc_values(&mut visitor)?;
     } else {
-      // Non-leaf block: split into two cells and put them back into the queue:
+      // Queue the first child and its sibling, if present.
 
-      // we must clone the index so that we can recurse left and right "concurrently":
+      // Preserve the first child’s cursor before moving the original to its sibling.
       let new_index = cell.index.try_clone()?;
 
       let min_pv = new_index.get_min_packed_value()?.into_owned();
@@ -409,7 +415,8 @@ where
   Ok(hits)
 }
 
-// NOTE: incoming args never cross the dateline, since they are a BKD cell
+// Decode latitude followed by longitude in each packed corner.
+// A BKD cell always spans a single longitude interval.
 fn approx_best_distance_from_packed(
   min_packed_value: &[u8],
   max_packed_value: &[u8],
@@ -422,7 +429,9 @@ fn approx_best_distance_from_packed(
   let max_lon = GeoEncodingUtils::decode_longitude_from_bytes(max_packed_value, BitUtil::INT_BYTES);
   approx_best_distance(min_lat, max_lat, min_lon, max_lon, point_lat, point_lon)
 }
-// NOTE: incoming args never cross the dateline, since they are a BKD cell
+// The cell cannot cross the dateline. Use zero inside it and the least
+// of the four corner distance keys outside it. An edge can be closer than
+// any corner, so this estimate orders cells but cannot safely prune them.
 fn approx_best_distance(
   min_lat: f64,
   max_lat: f64,
@@ -434,7 +443,7 @@ fn approx_best_distance(
   // TODO: Compute the true minimum distance to any point in the box so uncompetitive cells can
   // be omitted from the queue.
   if point_lat >= min_lat && point_lat <= max_lat && point_lon >= min_lon && point_lon <= max_lon {
-    // point is inside the cell!
+    // The query point itself is inside the cell bounds.
     return 0.0;
   }
 

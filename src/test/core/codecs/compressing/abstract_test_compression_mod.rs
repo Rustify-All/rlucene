@@ -82,7 +82,7 @@ pub(crate) trait AbstractTestCompressionMode {
     T: Compressor,
   {
     let compressed_len = len * 3 + 16;
-    let compressed = vec![0; compressed_len]; // should be enough
+    let compressed = vec![0; compressed_len]; // Leave room for expansion and truncate to the actual output length.
     let mut input = ByteBuffersDataInput::new(vec![Cursor::new(decompressed)], decompressed.len())?
       .slice(off, len)?;
     let mut out = ByteArrayDataOutput::with_bytes(compressed);
@@ -264,7 +264,7 @@ pub(crate) trait AbstractTestCompressionMode {
   }
 
   fn test_extremely_large_input(&self) -> crate::core::util::error::lucene_error::Result<()> {
-    let limit = 1 << 24; // 16MB
+    let limit = 1 << 24; // 16 MiB of repeating four-bit values.
     let mut decompressed = vec![0u8; limit];
     for (i, byte) in decompressed.iter_mut().enumerate() {
       *byte = (i & 0x0F) as u8

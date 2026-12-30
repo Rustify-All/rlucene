@@ -17,16 +17,14 @@
 use crate::core::search::query::Query;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
-/// An iterator over match positions (and optionally offsets) for a single document and field.
+/// Iterates over matches in one document and field. Read positions or offsets
+/// only after [`Self::next`] returns `Ok(true)`. Matches can overlap and are ordered
+/// by start and then end position. When positions are unavailable, disjunctions
+/// can order matches by offset.
 ///
-/// To iterate over the matches, call [`MatchesIterator::next`] until it returns `false`,
-/// retrieving positions and/or offsets after each call. You should not call the position
-/// or offset methods before `next()` has been called, or after `next()` has returned `false`.
-///
-/// Matches from some queries may span multiple positions. You can retrieve the positions of
-/// individual matching terms on the current match by calling [`MatchesIterator::get_sub_matches`].
-///
-/// Matches are ordered by start position, and then by end position. Match intervals may overlap.
+/// A match may span multiple positions. [`Self::get_sub_matches`] can expose
+/// individual terms when the implementation provides them. Phrase matches, for
+/// example, are treated as leaves here.
 pub trait MatchesIterator {
   type SubMatches<'a>: MatchesIterator
   where
@@ -66,14 +64,10 @@ pub trait MatchesIterator {
   /// Should only be called after [`MatchesIterator::next`] has returned `true`.
   fn get_sub_matches(&mut self) -> Result<Option<Self::SubMatches<'_>>>;
 
-  /// Returns the [`Query`] causing the current match.
-  ///
-  /// If this [`MatchesIterator`] has been returned from a [`MatchesIterator::get_sub_matches`] call,
-  /// then returns a [`TermQuery`](crate::core::search::term_query::TermQuery) equivalent to the current match.
-  ///
-  /// Should only be called after [`MatchesIterator::next`] has returned `true`.
-  /// The returned query is borrowed from the iterator. Clone the `Arc` to retain
-  /// it independently, including across a subsequent call to `next`.
+  /// Borrows the [`Query`] for the current match after [`Self::next`] returns `Ok(true)`.
+  /// A term-level submatch can identify the corresponding
+  /// [`TermQuery`](crate::core::search::term_query::TermQuery). Clone the `Arc` to keep
+  /// the query independently of the iterator, including across the next advance.
   fn get_query(&self) -> Result<&Arc<Query>>;
 }
 

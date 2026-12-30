@@ -207,6 +207,8 @@ where
     T: NormsProducer,
   {
     let mut num_docs_with_value = 0;
+    // Scan once for the count and signed bounds. Later passes reopen the
+    // iterator only if a document set or individual values must be written.
     let mut min = i64::MAX;
     let mut max = i64::MIN;
     {
@@ -225,10 +227,10 @@ where
     self.meta.write_int(field.number)?;
 
     if num_docs_with_value == 0 {
-      self.meta.write_long(-2)?; // docsWithFieldOffset
-      self.meta.write_long(0)?; // docsWithFieldLength
-      self.meta.write_short(-1)?; // jumpTableEntryCount
-      self.meta.write_byte(-1i8 as u8)?; // denseRankPower
+      self.meta.write_long(-2)?; // Document-ID data offset or field marker.
+      self.meta.write_long(0)?; // Document-ID data length in bytes.
+      self.meta.write_short(-1)?; // No jump table.
+      self.meta.write_byte(-1i8 as u8)?; // No dense rank index.
     } else if num_docs_with_value == self.max_doc {
       // All documents have norms. Write the dense offset marker, zero bitset length,
       // and -1 for both the jump table entry count and the dense rank power.
@@ -238,7 +240,7 @@ where
       self.meta.write_byte(-1i8 as u8)?;
     } else {
       let offset = self.data.get_file_pointer()?;
-      self.meta.write_long(offset as i64)?; // docsWithFieldOffset
+      self.meta.write_long(offset as i64)?; // Document-ID data offset or field marker.
 
       let jump_table_entry_count;
       {
@@ -251,7 +253,7 @@ where
       }
       self
         .meta
-        .write_long((self.data.get_file_pointer()? - offset) as i64)?; // docsWithFieldLength
+        .write_long((self.data.get_file_pointer()? - offset) as i64)?; // Document-ID data length in bytes.
       self.meta.write_short(jump_table_entry_count)?;
       self.meta.write_byte(DEFAULT_DENSE_RANK_POWER as u8)?;
     }
@@ -261,6 +263,8 @@ where
     self.meta.write_byte(num_bytes_per_value)?;
 
     if num_bytes_per_value == 0 {
+      // A constant norm fits in this slot. For an empty field the reader
+      // ignores the slot because the document-set marker is -2.
       self.meta.write_long(min)?;
     } else {
       // For varying norms, this metadata slot holds the offset of the values in the data file.

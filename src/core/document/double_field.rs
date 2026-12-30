@@ -39,6 +39,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::sync::LazyLock;
 
+/// Indexes a one-dimensional point and sorted numeric doc values without a stored field.
 pub static FIELD_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = FieldType::new();
   expect_invariant!(
@@ -53,7 +54,7 @@ pub static FIELD_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   ft
 });
 
-/// Indexed as SortedNumeric DocValue, and stored.
+/// Indexes a one-dimensional point and sorted numeric doc values, and stores the original value.
 pub static FIELD_TYPE_STORED: LazyLock<FieldType> = LazyLock::new(|| {
   let mut ft = expect_invariant!(
     FieldType::from_ref(&*FIELD_TYPE),
@@ -125,12 +126,9 @@ impl DoubleField {
     }
   }
 
-  /// Create a query for matching an exact `f64` value.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `value` - Exact value.
+  /// Matches a one-dimensional value by using identical inclusive bounds.
+  /// The encoding distinguishes `-0.0` from `+0.0` and maps all NaNs to one
+  /// value.
   pub fn new_exact_query<T>(field: T, value: f64) -> Result<IndexOrDocValuesQuery>
   where
     T: Into<String>,
@@ -138,18 +136,14 @@ impl DoubleField {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a range query for `f64` values.
+  /// Matches the inclusive range using either the point index or sorted
+  /// numeric doc values. Both use sortable integer encodings. Negative
+  /// zero precedes positive zero, and all NaNs sort after positive infinity.
   ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value = f64::NEG_INFINITY` or `upper_value = f64::INFINITY`.
-  ///
-  /// Range comparisons are consistent with `f64` comparison.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
+  /// Use `f64::NEG_INFINITY` and `f64::INFINITY` for the outer bounds
+  /// of the non-NaN values. For an exclusive finite bound, use
+  /// [`DoublePoint::next_up`] on the lower bound or [`DoublePoint::next_down`]
+  /// on the upper bound.
   pub fn new_range_query<T>(
     field: T,
     lower_value: f64,

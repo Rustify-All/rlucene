@@ -22,20 +22,19 @@ use crate::core::search::sorted_set_sort_field::SetProvider;
 use crate::core::store::{DataInput, DataOutput};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Reads or writes a named [`SortFieldEnum`] from a segment info file, used
-/// to record index sorts.
+/// Reads and writes the provider-specific representation of an index sort field in segment info.
 pub trait SortFieldProvider {
   /// Reads a [`SortFieldEnum`] from serialized bytes.
   fn read_sort_field<DI>(&self, data_input: &mut DI) -> Result<SortFieldEnum>
   where
     DI: DataInput;
-  /// Writes a [`SortFieldEnum`] to a [`DataOutput`].
-  /// This is used to record index sort information in segment headers
+  /// Writes the sort field payload to the segment info output. The caller records the provider name.
   fn write_sort_field<DO>(&self, sf: &SortFieldEnum, output: &mut DO) -> Result<()>
   where
     DO: DataOutput;
 }
-/// Writes a [`SortFieldEnum`] to a [`DataOutput`].
+/// Selects the provider named by the index sorter and writes its sort field payload.
+/// Returns an error if the field has no index sorter or its provider is unknown.
 pub fn write<DO>(sf: &SortFieldEnum, output: &mut DO) -> Result<()>
 where
   DO: DataOutput,
@@ -50,7 +49,7 @@ where
   }
   Ok(())
 }
-/// Looks up a [SortFieldProvider] by name.
+/// Resolves the built-in sort field, sorted numeric or sorted set provider by name.
 pub fn for_name(name: &str) -> Result<SortFieldProviderEnum> {
   match name {
     NumericProvider::NAME => Ok(SortFieldProviderEnum::SortedNumericProvider(

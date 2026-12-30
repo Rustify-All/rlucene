@@ -48,15 +48,16 @@ use std::borrow::Cow;
 use std::fmt::{Debug, Display, Formatter};
 use std::hash::{Hash, Hasher};
 
-/// A query that wraps another query and simply returns a constant score equal to 1 for every document that matches the query.
-/// It therefore simply strips of all scores and always returns 1.
+/// Preserves the wrapped query’s matches and replaces their scores with a constant.
+/// The unboosted score is `1.0`. When scores are requested, the outer boost supplies the
+/// constant returned for each match.
 #[derive(Debug, Clone)]
 pub struct ConstantScoreQuery {
   pub(super) id: Identity,
   pub(super) query: Box<Query>,
 }
 impl ConstantScoreQuery {
-  /// Strips off scores from the passed in Query. The hits will get a constant score of 1.
+  /// Wraps a query so its individual scores can be discarded.
   pub fn new<T>(query: T) -> Self
   where
     T: IntoBoxQuery,
@@ -68,10 +69,12 @@ impl ConstantScoreQuery {
     }
   }
 
+  /// Borrows the wrapped query whose matches receive a constant score.
   pub fn get_query(&self) -> &Query {
     &self.query
   }
 
+  /// Consumes the wrapper and returns the original query.
   pub fn into_inner(self) -> Query {
     *self.query
   }
@@ -89,8 +92,8 @@ impl ConstantScoreQuery {
       None => Cow::Borrowed(query),
     };
 
-    // Do some extra simplifications that are legal since scores are not needed on the wrapped
-    // query.
+    // Strip inner boosts and redundant constant-score wrappers. For a Boolean child,
+    // apply the simplifications that preserve membership when scoring is disabled.
     let rewritten = match rewritten {
       Cow::Owned(Query::Boost(boost_query)) => Cow::Owned(boost_query.into_inner()),
       Cow::Borrowed(Query::Boost(boost_query)) => Cow::Borrowed(boost_query.get_query()),
@@ -114,7 +117,7 @@ impl ConstantScoreQuery {
     };
 
     if matches!(rewritten.as_ref(), Query::MatchNoDocs(_)) {
-      // bubble up MatchNoDocsQuery
+      // A no-match query needs no score wrapper.
       return Ok(Some(rewritten.into_owned()));
     }
 
@@ -433,7 +436,8 @@ where
     self.inner_scorer_supplier.cost(context, searcher)
   }
 }
-/// We return this as our BulkScorer so that if the CSQ wraps a query with its own optimized top-level scorer (e.g. BooleanScorer) we can use that top-level scorer.
+/// Reuses the wrapped query’s bulk scorer, including a specialized implementation such
+/// as `BooleanScorer`. The collector sees the constant score for each hit.
 pub struct ConstantBulkScorer<BS> {
   pub(crate) bulk_scorer: BS,
   pub(crate) the_score: f32,
@@ -587,7 +591,8 @@ impl crate::core::util::accountable::Accountable for ConstantScoreQuery {
   }
 }
 
-/// Weight returned by the actual branches of this query factory.
+/// Uses the inner weight directly when scores are unnecessary. Otherwise the scoring
+/// variant applies the constant boost to the inner weight’s matches.
 pub enum ConstantScoreQueryWeightResult<
   IRC: IndexReaderContext + 'static,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,

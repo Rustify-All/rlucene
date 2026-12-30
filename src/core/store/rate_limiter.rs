@@ -21,28 +21,23 @@ use std::time::{Duration, Instant};
 
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Limits the I/O rate. Inputs and outputs involved in a merge typically share
-/// one limiter. Each calls [`RateLimiter::pause`] after reading or writing more
-/// than [`RateLimiter::get_min_pause_check_bytes`] bytes.
+/// Coordinates the I/O rate across callers sharing a limiter. Merge outputs
+/// charge requested bytes and call [`RateLimiter::pause`] once the accumulated
+/// count exceeds [`RateLimiter::get_min_pause_check_bytes`].
 pub trait RateLimiter: Send + Sync {
-  /// Sets an updated MB-per-second rate limit. An implementation may dynamically update
-  /// the rate limit during use.
+  /// Updates the target rate in MiB per second. The rate may change during use.
   fn set_mb_per_sec(&self, mb_per_sec: f64) -> Result<()>;
 
-  /// The current MB per second rate limit.
+  /// Returns the current target rate in MiB per second.
   fn get_mb_per_sec(&self) -> f64;
 
-  /// Pauses, if necessary, to keep the instantaneous IO rate at or below the target.
-  ///
-  /// Note: the implementation is thread-safe.
-  ///
-  /// Returns the pause time in nanoseconds.
+  /// Accounts for `bytes` and waits if necessary to meet the target rate.
+  /// Returns the pause duration in nanoseconds. Callers may share a limiter.
   fn pause(&self, bytes: i64) -> Result<i64>;
 
-  /// How many bytes caller should add up itself before invoking [`RateLimiter::pause`]. NOTE: The value
-  /// returned by this method may change over time and is not guaranteed to be constant throughout
-  /// the lifetime of the RateLimiter. Users are advised to refresh their local values with calls to
-  /// this method to ensure consistency.
+  /// Returns the byte threshold for the next pause check. The threshold may
+  /// change with the rate. Refresh a cached threshold after calling
+  /// [`RateLimiter::pause`].
   fn get_min_pause_check_bytes(&self) -> i64;
 }
 
@@ -78,7 +73,7 @@ pub struct SimpleRateLimiter {
 }
 
 impl SimpleRateLimiter {
-  /// `mb_per_sec` is the maximum I/O rate in MB/s.
+  /// Sets the initial I/O rate in MiB per second.
   pub fn new(mb_per_sec: f64) -> Self {
     let limiter = Self {
       mb_per_sec: AtomicU64::new(0),
@@ -86,14 +81,16 @@ impl SimpleRateLimiter {
       time_origin: Instant::now(),
       last_ns: Mutex::new(1),
     };
-    // Safe: initialized with a valid MB-per-second rate; ignore the error.
+    // The setter stores the supplied bits and computes the threshold without
+    // validating the rate. It currently always succeeds.
     let _ = limiter.set_mb_per_sec(mb_per_sec);
     limiter
   }
 }
 
 impl RateLimiter for SimpleRateLimiter {
-  /// Sets an updated mb per second rate limit.
+  /// Stores the new rate and computes the byte threshold for five milliseconds
+  /// of I/O at that rate.
   fn set_mb_per_sec(&self, mb_per_sec: f64) -> Result<()> {
     self
       .mb_per_sec
@@ -110,16 +107,15 @@ impl RateLimiter for SimpleRateLimiter {
     self.min_pause_check_bytes.load(Ordering::SeqCst)
   }
 
-  /// The current mb per second rate limit.
+  /// Returns the current rate in MiB per second.
   fn get_mb_per_sec(&self) -> f64 {
     f64::from_bits(self.mb_per_sec.load(Ordering::SeqCst))
   }
 
-  /// Pauses, if necessary, to keep the instantaneous IO rate at or below the target. Be sure to
-  /// call this method only when `bytes` exceeds [`RateLimiter::get_min_pause_check_bytes`]
-  /// to avoid waiting too long.
-  ///
-  /// Returns the pause time in nanoseconds.
+  /// Reserves time for `bytes` against a shared deadline, then sleeps outside
+  /// the lock until that deadline. Batch more than the minimum byte threshold
+  /// between checks to limit scheduling overhead. Returns elapsed nanoseconds
+  /// for a wait, or zero when the deadline has already passed.
   fn pause(&self, bytes: i64) -> Result<i64> {
     // Use a signed nanosecond clock to retain saturating conversion and wrapping arithmetic
     // for NaN, negative rates and infinite pause lengths. The clock origin is arbitrary;
@@ -137,8 +133,8 @@ impl RateLimiter for SimpleRateLimiter {
         .lock()
         .map_err(|_| LuceneError::illegal_state("rate limiter state lock is poisoned"))?;
 
-      // Add this batch's time to the previous deadline to enforce the instantaneous
-      // limit. A possible alternative would weight recent history more heavily.
+      // Reserve this batch’s duration after the last deadline so concurrent
+      // callers account for one another’s traffic.
       target_ns = last.wrapping_add((1_000_000_000.0 * seconds_to_pause) as i64);
 
       if start_ns >= target_ns {

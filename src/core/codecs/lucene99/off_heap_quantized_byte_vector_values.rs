@@ -1324,7 +1324,7 @@ where
   }
 }
 
-#[allow(clippy::large_enum_variant)] // Keep vector scoring allocation-free.
+#[allow(clippy::large_enum_variant)] // Store each scorer inline to avoid a separate box.
 pub enum VectorScorerEnum<I, F>
 where
   I: IndexInput + Clone,

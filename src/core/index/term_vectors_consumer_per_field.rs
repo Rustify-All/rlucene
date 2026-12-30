@@ -62,7 +62,7 @@ pub(crate) struct TermVectorsConsumerPerField {
   do_vector_offsets: bool,
   do_vector_payloads: bool,
   term_byte_pool: BytesRefBlockPool,
-  // Set only if payloads are enabled and we have seen at least one for this field.
+  // True once this field has written a nonempty payload for the current document.
   has_payloads: bool,
   base: Option<Box<TermsHashPerField<TermVectorsPostingsArray>>>,
 }
@@ -200,10 +200,8 @@ impl TermVectorsConsumerPerField {
       base.reset(byte_pool);
     }
   }
-  // Secondary entry point (for 2nd & subsequent TermsHash),
-  // because token text has already been "interned" into
-  // text_start, so we hash by text_start.  term vectors use
-  // this API.
+  // Adds a term to the secondary hash for term vectors. The postings writer has already
+  // interned the bytes, so use their pool offset as the hash key.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn add_with_text_start<AS>(
     &mut self,
@@ -228,8 +226,7 @@ impl TermVectorsConsumerPerField {
       .add_by_pool_offset(text_start, term_byte_pool)?;
     if term_id >= 0 {
       let term_id = term_id as usize;
-      // First time we are seeing this token since we last
-      // flushed the hash.
+      // The first occurrence since the vector hash was reset needs new stream slices.
       base.init_stream_slices(term_id, doc_id, int_pool, byte_pool)?;
       self.new_term(
         term_id,
@@ -266,7 +263,7 @@ impl TermVectorsConsumerPerField {
       if let Some(base) = self.base.as_deref_mut()
         && base.get_num_terms() != 0
       {
-        // The previous document hit a non-aborting error writing these vectors.
+        // A non-aborting error may have left buffered terms from the previous document.
         base.reset(byte_pool);
       }
 
@@ -281,8 +278,7 @@ impl TermVectorsConsumerPerField {
           self.base = Some(Self::new_postings_state(field_info, bytes_used)?);
         }
         self.do_vector_positions = options.positions;
-        // Somewhat confusingly, unlike postings, you are
-        // allowed to index TV offsets without TV positions:
+        // Term vectors allow offsets without positions. Payloads still require positions.
         self.do_vector_offsets = options.offsets;
 
         if self.do_vector_positions {
@@ -370,6 +366,8 @@ impl TermVectorsConsumerPerField {
       let start = attribute_source.start_offset()?;
       let end = attribute_source.end_offset()?;
 
+      // Stream 1 stores the start relative to this term’s previous end, then the token length.
+      // Stream 0 independently tracks position deltas and optional payloads.
       let start_offset = field_state.offset + start;
       let end_offset = field_state.offset + end;
 
@@ -386,7 +384,8 @@ impl TermVectorsConsumerPerField {
     if self.do_vector_positions {
       let pos = field_state.position - postings.term_data[term_id][2];
 
-      // A token may have no payload even when the field stores payloads.
+      // The low bit of the position delta signals a nonempty payload for this token.
+      // Only then do its length and bytes follow, even when payloads are enabled.
       if self.do_vector_payloads
         && let Some(payload) = attribute_source.get_payload()?
       {
@@ -525,7 +524,7 @@ impl TermsHashPerFieldBase for TermVectorsConsumerPerField {
 }
 
 pub(crate) struct TermVectorsPostingsArray {
-  // Per-term [frequency, last offset, last position], without element padding.
+  // Each term stores three consecutive i32 values for frequency, last end offset and last position.
   term_data: Vec<[i32; 3]>,
   pub(crate) parent: ParallelPostingsArray,
 }

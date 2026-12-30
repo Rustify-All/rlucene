@@ -36,7 +36,9 @@ impl SpoonFeedMaxCharsReaderWrapper {
 }
 
 impl Reader for SpoonFeedMaxCharsReaderWrapper {
-  /// Reads up to the configured number of characters when available.
+  /// Requests at most `max_chars` Unicode scalars from the underlying reader.
+  /// A supplementary character occupies one slot in `buf` and cannot be split
+  /// across reads as a UTF-16 surrogate pair could be.
   fn read_range(&mut self, buf: &mut [char], off: usize, len: usize) -> Result<i32> {
     self.input.read_range(buf, off, self.max_chars.min(len))
   }

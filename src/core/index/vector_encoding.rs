@@ -21,25 +21,22 @@ use std::fmt::{Debug, Formatter};
 use strum::EnumCount;
 use strum_macros::{Display, EnumCount};
 
-/// The numeric datatype of the vector values.
+/// Storage format of one vector component.
 #[derive(Clone, Copy, EnumCount, Display)]
 #[repr(u8)]
 pub enum VectorEncoding {
-  /// Encodes vector using 8 bits of precision per sample. Values provided
-  /// with higher precision (e.g., queries provided as float) *must*
-  /// be in the range [-128, 127]. NOTE: this can enable significant
-  /// storage savings and faster searches, at the cost of some possible
-  /// loss of precision.
+  /// Stores one signed 8-bit component per byte. Rust buffers hold the raw bits in `u8`.
+  /// Higher-precision inputs must fit the signed range `-128..=127` before conversion.
+  /// This can reduce storage and speed up search at the cost of precision.
   BYTE(usize),
 
-  /// Encodes vector using 32 bits of precision per sample in IEEE floating
-  /// point format.
+  /// Stores each component as an IEEE 754 binary32 value (`f32`).
   FLOAT32(usize),
 }
 
 impl VectorEncoding {
-  /// The number of bytes required to encode a scalar in this format.
-  /// A vector will nominally require dimension * `byte_size` bytes of storage.
+  /// Returns the width of one component, determined by the variant. A dense vector’s
+  /// raw data occupies `dimension * byte_size` bytes before any codec overhead.
   pub const fn byte_size(&self) -> usize {
     match self {
       VectorEncoding::BYTE(_) => 1,

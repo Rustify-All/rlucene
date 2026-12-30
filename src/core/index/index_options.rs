@@ -19,31 +19,26 @@ use strum_macros::{Display, EnumCount, FromRepr};
 
 // Keep variants ordered by increasing indexing detail. Callers compare options using the
 // derived ordering.
-/// Controls how much information is stored in the postings lists.
-///
-/// # Experimental
+/// Experimental choice of the information to store in postings.
 #[derive(
   Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd, FromRepr, Hash, EnumCount, Display,
 )]
 #[repr(u8)]
 pub enum IndexOptions {
-  /// Not indexed
+  /// No postings are indexed for this field.
   None,
-  /// Only documents are indexed: term frequencies and positions are omitted.
-  /// Phrase and other positional queries on the field will return an
-  /// error, and scoring will behave as if any term in the document
-  /// appears only once.
+  /// Stores only document IDs. Scoring treats the term frequency as one per
+  /// matching document. Queries that need positions, such as a multi-term
+  /// phrase query, cannot run on these postings.
   Docs,
-  /// Only documents and term frequencies are indexed: positions are omitted.
-  /// This enables normal scoring, but Phrase and other positional queries
-  /// will return an Error.
+  /// Stores document IDs and frequencies for scoring. Queries that require
+  /// positions cannot run on these postings.
   DocsAndFreqs,
-  /// Indexes documents, frequencies, and positions.
-  /// This is the typical default for full-text search: full scoring is
-  /// enabled, and positional queries are supported.
+  /// Stores document IDs, frequencies and positions. This is the usual choice
+  /// for full-text fields supporting scoring and phrase queries.
   DocsAndFreqsAndPositions,
-  /// Indexes documents, frequencies, positions, and offsets.
-  /// Character offsets are encoded alongside the positions.
+  /// Also stores the start and end offsets supplied during inversion alongside
+  /// each position. The offset units depend on the token source.
   DocsAndFreqsAndPositionsAndOffsets,
 }
 impl IndexOptions {
@@ -51,7 +46,7 @@ impl IndexOptions {
     (0..Self::COUNT).filter_map(|v| Self::from_repr(v as u8))
   }
 }
-/// Use Default for padding
+/// Use the unindexed variant for default and padding entries.
 impl Default for IndexOptions {
   fn default() -> Self {
     IndexOptions::None

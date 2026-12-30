@@ -29,15 +29,12 @@ use crate::core::search::weight::Weight;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use std::fmt::{Display, Formatter};
 
-/// A [`Collector`] which allows running a search with several [`Collector`]s.
+/// Runs several collectors in one search. [`wrap`] filters out absent collectors
+/// and avoids a combined collector if only one remains.
 ///
-/// This module offers a [`wrap`] function which accepts a list of collectors and wraps them with
-/// [`MultiCollector`], while filtering out the `None` ones.
-///
-/// **Note:** When mixing collectors that want to skip low-scoring hits
-/// ([`ScoreMode::TopScores`]) with ones that require seeing all hits, such as mixing a
-/// `TopScoreDocCollector` and a [`TotalHitCountCollector`](crate::core::search::total_hit_count_collector::TotalHitCountCollector), it should be faster to run the query
-/// twice, once for each collector, rather than using this wrapper on a single search.
+/// Mixing [`ScoreMode::TopScores`] with a collector that must see every hit, such
+/// as a [`TotalHitCountCollector`](crate::core::search::total_hit_count_collector::TotalHitCountCollector),
+/// prevents skipping low scores. Running separate searches can be faster.
 pub struct MultiCollector<C> {
   cache_scores: bool,
   collectors: Vec<C>,
@@ -47,6 +44,9 @@ impl<C> MultiCollector<C>
 where
   C: Collector,
 {
+  /// Stores the collectors in iteration order. An empty input is an error.
+  /// When at least two collectors need scores, enable score caching on
+  /// the combined leaf collector so they can share each document's score.
   pub fn new<I>(collectors: I) -> Result<Self>
   where
     I: IntoIterator<Item = C>,
@@ -99,9 +99,8 @@ where
   C: Collector,
   I: IntoIterator<Item = Option<C>>,
 {
-  // For the user's convenience, we allow None collectors to be passed.
-  // However, to improve performance, these None collectors are found
-  // and dropped from the array we save for actual collection time.
+  // Discard absent inputs once. Leaf collectors that terminate later are
+  // tracked separately.
   let mut collectors = collectors.into_iter().flatten();
   let first = collectors
     .next()
@@ -431,7 +430,8 @@ where
     Ok(())
   }
 
-  // Forward individual document IDs because a DocIdStream can only be consumed once.
+  // Forward each document to the active collectors. The default stream
+  // consumer traverses the stream only once.
   fn collect<SC: Scorable + ?Sized>(&mut self, doc: i32, scorer: &mut SC) -> Result<()> {
     if let Some(min_scores) = self.min_scores.as_mut() {
       let collectors = &mut self.collectors;

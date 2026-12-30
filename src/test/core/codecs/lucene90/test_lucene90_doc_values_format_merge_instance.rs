@@ -27,7 +27,7 @@ use rand::Rng;
 use rand::prelude::StdRng;
 
 /// Tests Lucene90DocValuesFormat's merge instance.
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Runs shared checks on the merge reader.
 pub struct TestLucene90DocValuesFormatMergeInstance;
 
 impl BaseIndexFileFormatTestCase for TestLucene90DocValuesFormatMergeInstance {

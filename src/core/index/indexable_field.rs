@@ -33,10 +33,11 @@ use parking_lot::{ArcMutexGuard, RawMutex};
 use std::borrow::{Borrow, Cow};
 use std::fmt::Display;
 
-/// Represents a single field for indexing. [`IndexWriter`](crate::core::index::index_writer::IndexWriter)
-/// consumes a fallible iterator of [`Fields`](crate::core::document::fields::Fields) as a document.
+/// Experimental interface for one indexable field. A document can supply owned
+/// [`Fields`](crate::core::document::fields::Fields) through a fallible iterator
+/// or lend its fields to [`IndexWriter`](crate::core::index::index_writer::IndexWriter).
 pub trait IndexableField: Display {
-  /// Field name
+  /// Borrows the field name.
   fn name(&self) -> &str;
 
   /// [`IndexableFieldType`] describing the properties of this field.
@@ -45,22 +46,13 @@ pub trait IndexableField: Display {
     Self: 'a;
   /// Describes how this field is indexed, stored and represented in doc values.
   fn field_type(&self) -> Self::FieldType<'_>;
-  /// Creates the TokenStream used for indexing this field. If appropriate,
-  /// implementations should use the given Analyzer to create the
-  /// TokenStreams.
+  /// Supplies a stream for token-based inversion, using `analyzer` when analysis
+  /// is required. The result can hold an analyzer guard or borrow a field-owned
+  /// or reusable stream. Token-based inversion requires `Some`. A field without
+  /// postings can return `None`. Direct binary inversion bypasses this method.
   ///
-  /// * `analyzer` - Analyzer that should be used to create the TokenStreams
-  ///   from
-  /// * `reuse` - TokenStream for a previous instance of this field **name**.
-  ///   This allows custom field types (like StringField and NumericField)
-  ///   that do not use the analyzer to still have good performance. Note: the
-  ///   passed-in type may be inappropriate, for example if you mix up
-  ///   different types of Fields for the same field name. So it's the
-  ///   responsibility of the implementation to check.
-  ///
-  /// # Returns
-  /// TokenStream value for indexing the document. Should always return a
-  /// present value if the field is to be indexed.
+  /// A previous field with the same name may have supplied `reuse_token_stream`.
+  /// Check the variant before reuse because the field implementation can differ.
   fn token_stream<'a, A>(
     &'a mut self,
     analyzer: &'a A,
@@ -68,23 +60,29 @@ pub trait IndexableField: Display {
   ) -> Result<IndexingTokenStream<'a>>
   where
     A: Analyzer;
-  /// present if this field has a binary value.
+  /// Returns a binary view or encoding when available, without consuming the field.
   fn binary_value(&self) -> Result<Option<BinaryValueEnum<'_>>>;
+  /// Returns an owned binary value when available. Implementations can move the
+  /// bytes out of the field. Use [`Self::binary_value`] for non-consuming access.
   fn take_binary_value(&mut self) -> Result<Option<BytesRef<Vec<u8>>>>;
 
   /// Returns a borrowed string slice when the field owns text, or an owned
   /// string when conversion is required (for example, a numeric value).
   fn string_value(&self) -> Result<Option<Cow<'_, str>>>;
+  /// Returns owned text when available. This can consume the original field value.
+  /// Use [`Self::string_value`] to read without taking it.
   fn take_string_value(&mut self) -> Result<Option<String>>;
-  /// present if this field has a string value.
+  /// Returns text when available. The default delegates to [`Self::string_value`]
+  /// and can therefore include formatted numbers.
   fn get_char_sequence_value(&self) -> Result<Option<Cow<'_, str>>> {
     self.string_value()
   }
 
-  /// present if this field has a Reader value.
+  /// Takes the input reader, if present. Supply a new reader before indexing
+  /// that field again.
   fn take_reader_value(&mut self) -> Result<Option<ReaderEnum>>;
 
-  /// present if this field has a numeric value.
+  /// Returns the numeric value when present, preserving its number type.
   fn numeric_value(&self) -> Result<Option<Number>>;
 
   /// Storage returned for a stored field, either borrowed or independently owned.
@@ -92,24 +90,25 @@ pub trait IndexableField: Display {
   where
     Self: 'a;
 
-  /// Stored value. This method is called to populate stored fields and must
-  /// return a present value if the field is stored.
+  /// Supplies the data for stored-field output. A field marked as stored must
+  /// provide a value that can be borrowed as `FieldDataEnum`.
   fn stored_value(&self) -> Result<Option<Self::StoredValue<'_>>>;
 
-  /// Describes how this field should be inverted. This must return a present
-  /// value if the field indexes terms and postings.
+  /// Selects the inversion path for fields with postings. The indexing chain
+  /// either consumes a token stream or indexes a single binary term directly.
   fn invertable_type(&self) -> &InvertableType;
 
+  /// Returns whether this field is reserved for internal use by the writer.
   fn is_reserved(&self) -> bool {
     false
   }
 
-  /// Returns the floating-point vector without erasing its element type.
+  /// Borrows a floating-point vector. The default reports an unsupported operation.
   fn float_vector_value(&self) -> Result<&[f32]> {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  /// Returns the byte vector without erasing its element type.
+  /// Borrows a byte vector. The default reports an unsupported operation.
   fn byte_vector_value(&self) -> Result<&[u8]> {
     Err(LuceneError::unsupported_operation(""))
   }
@@ -176,11 +175,9 @@ impl<'a>
   }
 }
 
-/// Binary value returned by an indexable field.
-///
-/// Borrowed values reuse existing Vec-backed storage, slice values borrow external
-/// bytes, and owned values avoid wrapping a newly allocated BytesRef in a Cow.
-/// Inline values hold small encodings directly in the result.
+/// Binary field value. `Borrowed` references an existing vector-backed `BytesRef`,
+/// `Slice` borrows a byte range and `Owned` carries its own vector. `Inline` keeps
+/// a small encoding directly in the result.
 #[derive(Debug, PartialEq, Eq)]
 pub enum BinaryValueEnum<'a> {
   Borrowed(&'a BytesRef<Vec<u8>>),
@@ -273,7 +270,8 @@ impl<'a, const N: usize> From<&'a [u8; N]> for BinaryValueEnum<'a> {
 }
 
 impl<'a> BinaryValueEnum<'a> {
-  /// Adapt to an API requiring Vec-backed BytesRef, copying slice and inline values.
+  /// Adapts the value to a vector-backed `BytesRef`. Existing vector storage stays
+  /// borrowed or owned. Slice and inline encodings are copied.
   pub fn into_cow(self) -> Cow<'a, BytesRef<Vec<u8>>> {
     match self {
       Self::Borrowed(value) => Cow::Borrowed(value),
@@ -283,7 +281,8 @@ impl<'a> BinaryValueEnum<'a> {
     }
   }
 
-  /// Move owned storage, or provide owned storage when the caller requires it.
+  /// Moves an owned value, clones a borrowed vector-backed value or copies the
+  /// selected bytes of a slice or inline encoding.
   pub fn into_owned(self) -> BytesRef<Vec<u8>> {
     match self {
       Self::Borrowed(value) => value.clone(),

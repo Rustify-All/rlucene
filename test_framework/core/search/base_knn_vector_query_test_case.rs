@@ -1253,6 +1253,7 @@ pub trait BaseKnnVectorQueryTestCase {
     Ok(())
   }
 
+  /// Indexes the supplied vectors in a new directory using Euclidean similarity.
   fn get_index_store<R>(
     &self,
     random: &mut R,

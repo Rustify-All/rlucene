@@ -19,9 +19,9 @@ use crate::core::search::multi_collector::{MultiCollector, OneOrMultiCollector};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use smallvec::SmallVec;
 
-/// A [`CollectorManager`] implementation which wraps a set of [`CollectorManager`]s as
-/// [`MultiCollector`] acts for
-/// [`Collector`](crate::core::search::collector::Collector).
+/// Runs a nonempty list of [`CollectorManager`] values together. Regroup each
+/// slice’s collectors by manager before reduction, then return the results in
+/// the original manager order.
 pub struct MultiCollectorManager<M> {
   collector_managers: Vec<M>,
 }
@@ -64,7 +64,8 @@ where
 
   fn reduce(&self, reducable_collectors: Vec<Self::C>) -> Result<Self::T> {
     let size = reducable_collectors.len();
-    // A single manager needs only one inline Vec descriptor; collectors keep their own buffers.
+    // A single manager needs only one inline Vec descriptor. Its elements
+    // still use the vector’s own buffer.
     let mut reducable_collectors_by_manager: SmallVec<Vec<M::C>, 1> =
       SmallVec::with_capacity(self.collector_managers.len());
     reducable_collectors_by_manager
@@ -72,8 +73,7 @@ where
 
     for collector in reducable_collectors {
       let collectors = match collector {
-        // With a single child the collector is returned directly, without a multi-collector
-        // wrapper.
+        // The single-manager path stores its collector directly in the One variant.
         OneOrMultiCollector::One(collector) => {
           if self.collector_managers.len() != 1 {
             return Err(LuceneError::illegal_state(format!(

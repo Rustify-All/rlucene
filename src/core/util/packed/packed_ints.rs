@@ -470,19 +470,14 @@ pub struct FormatAndBits {
   pub format: Format,
   pub bits_per_value: i32,
 }
-/// Find the fastest [`Format`] and `bits_per_value` that would restore from
-/// disk with overhead less than the specified acceptable overhead ratio.
+/// Selects a packed width for `bits_per_value` within the requested
+/// overhead budget. Clamp `acceptable_overhead_ratio` to the supported
+/// range and round up to 8, 16, 32 or 64 bits when the extra bits fit.
+/// Otherwise retain the requested width.
 ///
-/// # Arguments
-///
-/// * `value_count` - The number of values to write. Use `usize::MAX` if
-///   unknown.
-/// * `bits_per_value` - The number of bits per value.
-/// * `acceptable_overhead_ratio` - The acceptable overhead ratio.
-///
-/// # Returns
-///
-/// A [`FormatAndBits`] struct containing the selected format and bits per value.
+/// The value count is accepted for compatibility. This implementation
+/// always chooses the packed format and bases its decision on the
+/// per-value overhead alone.
 pub fn fastest_format_and_bits(
   // TODO
   _value_count: i32,
@@ -771,6 +766,7 @@ pub trait ReaderIterator: Display {
 }
 /// A base implementation of the [`ReaderIterator`] trait.
 pub struct ReaderIteratorImpl<C> {
+  /// Bit width used to decode each packed value.
   bits_per_value: i32,
   value_count: i32,
   sub_reader: C,

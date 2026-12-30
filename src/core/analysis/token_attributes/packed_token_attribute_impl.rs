@@ -48,14 +48,11 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 pub type PackedTokenAttribute = CharTermAttributeImpl<PackedTokenAttributeImpl>;
-/// Default implementation of the common attributes used by Lucene:
-///
-/// - [`CharTermAttribute`]
-/// - [`TypeAttribute`]
-/// - [`PositionIncrementAttribute`]
-/// - [`PositionLengthAttribute`]
-/// - [`OffsetAttribute`]
-/// - [`TermFrequencyAttribute`]
+/// Metadata for [`PackedTokenAttribute`]. This struct implements
+/// [`TypeAttribute`], [`PositionIncrementAttribute`],
+/// [`PositionLengthAttribute`], [`OffsetAttribute`] and
+/// [`TermFrequencyAttribute`]. The enclosing [`CharTermAttributeImpl`]
+/// supplies [`CharTermAttribute`] and converts the text to term bytes.
 pub struct PackedTokenAttributeImpl {
   start_offset: i32,
   end_offset: i32,
@@ -72,9 +69,9 @@ pub struct PackedTokenAttributeImpl {
 }
 
 impl PackedTokenAttributeImpl {
-  /// Constructs the packed attribute implementation.
+  /// Creates an empty character term with the default packed metadata.
   pub fn new() -> Result<CharTermAttributeImpl<Self>> {
-    // TODO is there a better way to do this?
+    // TODO: Can the debug attribute names be derived from the trait bindings?
     #[cfg(any(test, debug_assertions))]
     let mut attribute = HashSet::new();
     #[cfg(any(test, debug_assertions))]
@@ -118,7 +115,7 @@ impl Attribute for PackedTokenAttributeImpl {
 }
 
 impl TypeAttribute for PackedTokenAttributeImpl {
-  /// Returns this Token's lexical type. Defaults to "word".
+  /// Returns the current token's lexical type. Defaults to `"word"`.
   /// See [`TypeAttribute`].
   fn type_(&self) -> &str {
     self.type_.as_ref()
@@ -146,14 +143,14 @@ impl PositionIncrementAttribute for PackedTokenAttributeImpl {
     Ok(())
   }
 
-  /// Returns the position increment of this Token.
+  /// Returns the position increment of the current token.
   /// See [`PositionIncrementAttribute`].
   fn get_position_increment(&self) -> i32 {
     self.position_increment
   }
 }
 impl PositionLengthAttribute for PackedTokenAttributeImpl {
-  /// Set the position length of this Token.
+  /// Set the position length of the current token.
   /// See [`PositionLengthAttribute`]. The default is one. Nonpositive lengths return an error.
   fn set_position_length(&mut self, position_length: i32) -> Result<()> {
     if position_length < 1 {
@@ -165,17 +162,16 @@ impl PositionLengthAttribute for PackedTokenAttributeImpl {
     Ok(())
   }
 
-  /// Returns the position length of this Token.
+  /// Returns the position length of the current token.
   /// See [`PositionLengthAttribute`].
   fn get_position_length(&self) -> i32 {
     self.position_length
   }
 }
 impl OffsetAttribute for PackedTokenAttributeImpl {
-  /// Returns the position of the first character of this token in the source text.
-  ///
-  /// A stemmer or another filter may alter the term text, so
-  /// [`Self::end_offset`] minus `start_offset()` may differ from the term length.
+  /// Returns the inclusive source offset. The span up to
+  /// [`Self::end_offset`] may differ from the term's character count
+  /// because of UTF-16 offsets or a filter such as a stemmer.
   /// See [`OffsetAttribute`].
   fn start_offset(&self) -> i32 {
     self.start_offset
@@ -192,9 +188,8 @@ impl OffsetAttribute for PackedTokenAttributeImpl {
     self.end_offset = end_offset;
     Ok(())
   }
-  /// Returns the offset immediately after the last character of this token in the source text.
-  /// The length of the token in the source text is `(end_offset() - start_offset())`.
-  /// See [`OffsetAttribute`].
+  /// Returns the exclusive source offset. Subtract [`Self::start_offset`]
+  /// to get the original span in source offset units. See [`OffsetAttribute`].
   fn end_offset(&self) -> i32 {
     self.end_offset
   }
@@ -234,7 +229,8 @@ impl Clone for PackedTokenAttributeImpl {
 }
 
 impl AttributeImpl for PackedTokenAttributeImpl {
-  /// Resets the attributes
+  /// Resets offsets to zero, the type to `"word"`, and the position
+  /// increment, position length and term frequency to one.
   #[inline]
   fn clear(&mut self) {
     self.position_increment = 1;
@@ -249,7 +245,8 @@ impl AttributeImpl for PackedTokenAttributeImpl {
     self.token.clear()
   }
 
-  /// Resets the attributes at end
+  /// Sets the final position increment to zero after the enclosing
+  /// character term has cleared the other attributes.
   fn end(&mut self) {
     // The enclosing CharTermAttributeImpl has already called clear.
     // Only adjust values that differ at the end of the stream.

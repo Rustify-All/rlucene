@@ -31,12 +31,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// [`DocumentsWriterPerThreadPool`] controls [`DocumentsWriterPerThread`] instances and their thread assignments during indexing.
-/// Each [`DocumentsWriterPerThread`] is obtained from the pool and exclusively used for indexing a single document or list of documents by the obtaining thread.
-/// Each indexing thread must obtain such a [`DocumentsWriterPerThread`] to make progress. Depending on the [`DocumentsWriterPerThreadPool`] implementation, [`DocumentsWriterPerThread`]
-/// assignments might differ from document to document.
+/// Assigns per-thread writers to indexing operations. Each caller holds one
+/// [`DocumentsWriterPerThread`] exclusively while adding a document or block.
+/// The next operation on the same thread can receive a different writer.
 ///
-/// Once a [`DocumentsWriterPerThread`] is selected for flush, it will be checked out of the thread pool and won’t be reused for indexing. See [`checkout`](DocumentsWriterPerThreadPool::checkout)
+/// A writer removed by [`Self::checkout`] for flushing leaves the pool permanently
+/// and cannot be reused for indexing.
 pub(crate) struct DocumentsWriterPerThreadPool<D>
 where
   D: Directory,
@@ -52,7 +52,8 @@ where
 {
   pub(crate) dwpts: HashMap<Arc<str>, Arc<DwptWrapper<D>>>,
   taken_writer_permits: i32,
-  // Rust has no Thread.State.WAITING; tests inspect this under inner's mutex after wait releases it.
+  // Tests inspect this counter under the pool mutex while a creator has released
+  // that mutex to wait on the condition variable.
   #[cfg(test)]
   pub(crate) waiting_new_writers: usize,
 }
@@ -75,18 +76,16 @@ where
       closed: AtomicBool::new(false),
     })
   }
-  /// Returns the active number of [`DocumentsWriterPerThread`] instances.
+  /// Returns the number of registered writers, including those on the free list.
   pub(crate) fn size(&self) -> usize {
     let inner = self.inner.lock();
     inner.dwpts.len()
   }
 
   pub(crate) fn lock_new_writers(&self) {
-    // this is similar to a semaphore - we need to acquire all permits ie. taken_writer_permits must
-    // be == 0
-    // A call to `lock_new_writers` must be followed by `unlock_new_writers` or we will
-    // deadlock at some
-    // point
+    // Blocks creation of new writers. Calls may nest. Pair every call with
+    // [`Self::unlock_new_writers`] so waiting creators can proceed when the count
+    // returns to zero. Existing free writers remain available.
     let mut inner = self.inner.lock();
     debug_assert!(inner.taken_writer_permits >= 0);
     inner.taken_writer_permits += 1;
@@ -118,7 +117,7 @@ where
     )?;
     Ok(Arc::new(DwptWrapper::new(dwpt)))
   }
-  /// Returns a new already locked [`DocumentsWriterPerThread`]
+  /// Creates, locks and registers a writer after any creation restrictions are lifted.
   pub(crate) fn new_writer<F>(
     &self,
     writer: &IndexWriter<D>,
@@ -141,12 +140,8 @@ where
         inner.waiting_new_writers -= 1;
       }
     }
-    // we must check if we are closed since this might happen while we are waiting for the writer
-    // permit
-    // and if we miss that we might release a new DWPT even though the pool is closed. Yet, that
-    // wouldn't be the
-    // end of the world it's violating the contract that we don't release any new DWPT after this
-    // pool is closed
+    // Waiting for a permit releases the lock. Recheck the pool state so
+    // that a concurrent close cannot be followed by a new checkout.
     self.ensure_open()?;
     let delete_queue = delete_queue_supplier();
     let dwpt = Self::new_dwpt(writer, delete_queue)?;
@@ -156,8 +151,8 @@ where
     inner.dwpts.insert(Arc::clone(&dwpt.state.id), dwpt.clone());
     Ok(dwpt)
   }
-  /// This method is used by `DocumentsWriter`/`FlushControl` to obtain a DWPT to do an indexing
-  /// operation (add/updateDocument).
+  /// Locks an available writer for indexing or creates one. The writer stays
+  /// registered in the pool while the caller uses it.
   pub(crate) fn get_and_lock<F>(
     &self,
     writer: &IndexWriter<D>,
@@ -171,10 +166,8 @@ where
     if let Some(dwpt) = self.free_list.lock_and_poll() {
       return Ok(dwpt);
     }
-    // `new_writer` adds the DWPT to `dwpts`. It enters `free_list` only after
-    // `DocumentsWriter` has indexed a
-    // document into this DWPT and then gives it back to the pool by calling
-    // `marks_as_free_and_unlock`.
+    // A new writer is registered but stays off the free list until the caller
+    // returns it through mark_as_free_and_unlock.
     self.new_writer(writer, delete_queue_supplier)
   }
 
@@ -222,8 +215,9 @@ where
     snapshot
   }
 
-  /// Filters all `DocumentsWriterPerThread`s that the given predicate applies to and that can be checked out of the pool via [`checkout`](Self::checkout).
-  /// All returned DWPTs are already locked, and [`is_registered`](Self::is_registered) will return `true` for each one.
+  /// Filters a snapshot of registered writers, locks each match and rechecks its
+  /// registration. The returned writers are still locked and registered, ready
+  /// for [`Self::checkout`].
   pub(crate) fn filter_and_lock<F1>(
     &self,
     predicate: F1,
@@ -246,11 +240,8 @@ where
     }
     Ok(list)
   }
-  /// Removes the given DWPT from the pool unless it has already been removed.
-  ///
-  /// # Returns
-  ///
-  /// `true` if the DWPT was removed; `false` otherwise.
+  /// Removes a locked writer from the registry and free list. Returns its shared
+  /// handle if present or `None` if another caller already removed it.
   pub(crate) fn checkout(
     &self,
     per_thread: &MutexGuard<'_, DocumentsWriterPerThread<D>>,
@@ -269,7 +260,7 @@ where
       },
     }
   }
-  ///  Returns `true` if this DWPT is still part of the pool
+  /// Returns whether the writer ID is still registered in this pool.
   pub(crate) fn is_registered(&self, per_thread: &str) -> bool {
     let inner = self.inner.lock();
     self.is_registered_with_state(per_thread, Some(&inner))

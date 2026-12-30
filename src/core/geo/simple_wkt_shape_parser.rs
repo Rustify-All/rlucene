@@ -82,7 +82,8 @@ impl SimpleWKTShapeParser {
     })
   }
 
-  /// Parses a point as a pair of doubles.
+  /// Reads a raw `[longitude, latitude]` pair of `f64` values. An optional
+  /// third ordinate is consumed and discarded. `EMPTY` returns `None`.
   fn parse_point(stream: &mut StreamTokenizer<'_>) -> Result<Option<[f64; 2]>> {
     if Self::next_empty_or_open(stream)? == Self::EMPTY {
       return Ok(None);
@@ -144,7 +145,8 @@ impl SimpleWKTShapeParser {
     Ok(())
   }
 
-  /// Parses a single coordinate with an optional third dimension.
+  /// Reads longitude before latitude into the respective vectors. Consume
+  /// an optional third ordinate without storing it.
   fn parse_coordinate(
     stream: &mut StreamTokenizer<'_>,
     lats: &mut Vec<f64>,
@@ -239,7 +241,9 @@ impl SimpleWKTShapeParser {
     Ok(Some(polygons))
   }
 
-  /// Parses an ENVELOPE.
+  /// Reads `ENVELOPE` or `BBOX` bounds in the order minimum longitude,
+  /// maximum longitude, maximum latitude, minimum latitude. Reorder them
+  /// for the rectangle constructor.
   fn parse_bbox(stream: &mut StreamTokenizer<'_>) -> Result<Option<Rectangle>> {
     if Self::next_empty_or_open(stream)? == Self::EMPTY {
       return Ok(None);
@@ -272,7 +276,7 @@ impl SimpleWKTShapeParser {
     Ok(Some(geometries))
   }
 
-  /// Returns the next word in the stream.
+  /// Reads a word, parenthesis or comma. Normalizes the case of `EMPTY`.
   fn next_word<'a>(stream: &mut StreamTokenizer<'a>) -> Result<&'a str> {
     match stream.next_token() {
       Token::Word(word) => Ok(if word.eq_ignore_ascii_case(Self::EMPTY) {
@@ -320,7 +324,8 @@ impl SimpleWKTShapeParser {
     }
   }
 
-  /// Checks if the next token is a number without consuming it.
+  /// Peeks for a word token and pushes it back. Numeric validation happens
+  /// when `next_number` consumes the word.
   fn is_number_next(stream: &mut StreamTokenizer<'_>) -> bool {
     let token = stream.next_token();
     stream.push_back();
@@ -481,8 +486,11 @@ impl fmt::Display for ShapeType {
   }
 }
 
-/// A parsed WKT geometry. Empty geometries, including empty collection members, are `None`.
-/// Point coordinates are raw `[longitude, latitude]` pairs.
+/// A parsed WKT geometry. An `EMPTY` geometry is returned as `None`.
+/// Multi-line, multi-polygon and geometry collections preserve empty
+/// members as `None`. Points and multipoints store raw `[longitude, latitude]`
+/// pairs without the coordinate validation performed by line and polygon
+/// constructors.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WKTShape {
   Point([f64; 2]),
@@ -561,7 +569,8 @@ impl<'a> StreamTokenizer<'a> {
   }
 
   fn is_word_char(ch: char) -> bool {
-    // StreamTokenizer treats characters above its 256-entry syntax table as word characters.
+    // The configured word range starts at U+00A0 for non-ASCII input.
+    // Characters beyond the Java tokenizer's 256-entry table also form words.
     ch.is_ascii_alphanumeric() || matches!(ch, '-' | '+' | '.') || ch >= '\u{a0}'
   }
 

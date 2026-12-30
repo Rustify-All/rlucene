@@ -104,8 +104,8 @@ where
   word_index: i32,
   // number of one bits encountered so far, including those of `word`
   number_of_ones: i32,
-  // Used with rank for jumps inside of DENSE as they are absolute instead of
-  // relative
+  // Documents preceding this block. Add this count to a block-local
+  // rank to recover the count across all blocks.
   dense_origo_index: i32,
   // ALL variables
   gap: i32,
@@ -235,13 +235,12 @@ where
 
   fn advance_block(&mut self, target_block: i32) -> Result<()> {
     let block_index = target_block >> 16;
-    // If the destination block is 2 blocks or more ahead, we use the
-    // jump-table.
+    // Use an available jump table when the target is at least two
+    // logical blocks ahead. Otherwise follow the block headers.
     if let Some(jump_table) = &self.jump_table
       && block_index >= (self.block >> 16) + 2
     {
-      // If the jump_table_entry_count is exceeded, there are no further
-      // bits. Last entry is always NO_MORE_DOCS
+      // Clamp a target beyond the table to the entry for NO_MORE_DOCS.
       let in_range_block_index = if block_index < self.jump_table_entry_count {
         block_index
       } else {
@@ -252,7 +251,8 @@ where
       let entry = jump_table.read_long(jump_pos)?;
       let index = entry as i32;
       let offset = (entry >> 32) as i32;
-      // -1 to compensate for the always-added 1 in read_block_header
+      // The entry counts all earlier documents. The block header expects
+      // the ordinal just before this block's first document.
       self.next_block_index = index - 1;
       self.slice.seek(offset as usize)?;
       self.read_block_header()?;
@@ -295,17 +295,10 @@ where
           slice.get_file_pointer()? + self.dense_rank_table.as_ref().map(|v| v.len()).unwrap_or(0);
         self.dense_bitmap_offset = Some(dense_bitmap_offset);
         self.block_end = dense_bitmap_offset + (1 << 13);
-        // Performance consideration: All rank (default 128 * 16 bits) are
-        // loaded up front. This should be fast with the
-        // reusable byte buffer, but it is still wasted if the DENSE block
-        // is iterated in small steps.
-        // If this results in too great a performance regression, a
-        // heuristic strategy might work where the rank data
-        // are loaded on first in-block advance, if said advance is > X
-        // docIDs. The hope being that a small first
-        // advance means that subsequent advances will be small too.
-        // Another alternative is to maintain an extra slice for DENSE rank,
-        // but IndexedDISI is already slice-heavy.
+        // Read all enabled ranks into the reusable buffer (256 bytes by
+        // default). Short advances may never use them. Deferring this read
+        // until a long advance would require a seek back to the ranks or
+        // another input slice.
         if self.dense_rank_power != -1 {
           let rank_table = self
             .dense_rank_table
@@ -567,6 +560,8 @@ impl MethodBehavior for SparseMethod {
         disi.next_exist_doc_in_block = doc;
 
         if doc != target_in_block {
+          // The first larger ID belongs to a later request. Undo the
+          // ordinal increment and put the input back before that ID.
           disi.index -= 1;
           let fp = disi.slice.get_file_pointer()?;
           disi.slice.seek(fp - BitUtil::SHORT_BYTES)?;
@@ -602,9 +597,9 @@ impl MethodBehavior for DenseMethod {
       return Ok(true);
     }
 
-    // If possible, skip ahead using the rank cache
-    // If the distance between the current position and the target is <
-    // rank-longs there is no sense in using rank
+    // Compare word indices. Use a rank only when at least one full
+    // interval separates the two words. With ranks disabled the
+    // threshold exceeds the largest possible in-block distance.
     if target_word_index - disi.word_index >= disi.dense_rank_words {
       rank_skip(disi, target_in_block)?;
     }
@@ -654,9 +649,9 @@ impl MethodBehavior for DenseMethod {
     let target_in_block = target & 0xFFFF;
     let target_word_index = ((target_in_block as u32) >> 6) as i32;
 
-    // If possible, skip ahead using the rank cache
-    // If the distance between the current position and the target is <
-    // rank-longs there is no sense in using rank
+    // Compare word indices. Use a rank only when at least one full
+    // interval separates the two words. With ranks disabled the
+    // threshold exceeds the largest possible in-block distance.
     if target_word_index - disi.word_index >= disi.dense_rank_words {
       rank_skip(disi, target_in_block)?;
     }
@@ -1139,13 +1134,9 @@ where
   } else {
     prev_block as usize
   };
-  // There will always be at least 1 block (NO_MORE_DOCS)
-  // Last entry is a SPARSE with blockIndex == 32767 and the single entry
-  // 65535, which becomes the doc ID NO_MORE_DOCS
-  // To avoid creating 65K jump-table entries, only a single entry is
-  // created pointing to the offset of the
-  // NO_MORE_DOCS block, with the jumpBlockIndex set to the logical EMPTY
-  // block after all real blocks.
+  // Always append a sparse sentinel block. Block 32767 and low bits
+  // 65535 reconstruct NO_MORE_DOCS. One jump entry just beyond the last
+  // real range suffices because out-of-range lookups clamp to this slot.
   add_jumps(
     &mut jumps,
     out.get_file_pointer()? - origo,
@@ -1331,10 +1322,9 @@ where
   Ok(())
 }
 
-// Creates a DENSE rank-entry (the number of set bits up to a given point)
-// for the buffer. One rank entry for every `2^dense_rank_power`
-// bits, with each rank entry using 2 bytes. Represented as bytes for
-// fast flushing and mirroring of the retrieval representation.
+// For each interval of 2^dense_rank_power bits, store the number of
+// set bits strictly before it. Each count occupies two bytes, high byte
+// first, so the reader can use the serialized table directly.
 fn create_rank(buffer: &FixedBitSet, dense_rank_power: u8) -> ([u8; DENSE_BLOCK_LONGS], usize) {
   let longs_per_rank = 1 << (dense_rank_power - 6);
   let rank_mark = longs_per_rank - 1;
@@ -1482,7 +1472,8 @@ where
       rank = ((high << 8) | low) as i32;
     },
   }
-  // Position the counting logic just after the rank point
+  // Read the first word of this interval. The running count includes
+  // that word as well as the earlier blocks and the preceding rank.
   let rank_aligned_word_index = (rank_index << disi.dense_rank_power) >> 6;
   let offset = disi
     .dense_bitmap_offset

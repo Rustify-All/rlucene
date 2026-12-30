@@ -26,7 +26,7 @@ pub trait PositionLengthAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
 
-  /// Set the position length of this Token.
+  /// Set the position length of the current token.
   ///
   /// The default value is `1`.
   ///
@@ -43,7 +43,7 @@ pub trait PositionLengthAttribute: Attribute {
   /// [`get_position_length`](PositionLengthAttribute::get_position_length)
   fn set_position_length(&mut self, position_length: i32) -> Result<()>;
 
-  /// Returns the position length of this Token.
+  /// Returns the position length of the current token.
   ///
   /// # See
   ///

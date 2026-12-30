@@ -87,6 +87,8 @@ pub fn with_pos_inc(
   Ok(base)
 }
 
+/// Constructs a token with explicit text, source offsets, position increment
+/// and position length. The length specifies how many positions the token spans.
 pub fn with_all(
   text: &str,
   pos_inc: i32,

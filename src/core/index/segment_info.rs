@@ -35,7 +35,7 @@ use crate::core::util::version::Version;
 pub struct SegmentInfo<D> {
   /// Unique segment name in the directory.
   pub(crate) name: Arc<str>,
-  max_doc: i32, // number of docs in seg
+  max_doc: i32, // Includes deletions. A value of -1 means unset.
   /// Where this segment resides.
   pub(crate) dir: Arc<D>,
   is_compound_file: bool,
@@ -48,27 +48,23 @@ pub struct SegmentInfo<D> {
   diagnostics: HashMap<String, String>,
   attributes: HashMap<String, String>,
   pub(crate) index_sort: Option<Arc<Sort>>,
-  /// Tracks the Lucene version this segment was created with, since 3.1.
-  /// A missing version (`None`) indicates a pre-3.0 index and is used to
-  /// detect an index that is too old. Older indices used an `x.y` version
-  /// or omitted it. Later indices use versions such as `3.0.0` and `3.1.0`.
-  /// See [`Version`] for details.
+  /// Version that wrote this segment. The regular constructor requires a version.
+  /// Placeholders may leave it unset and display a question mark.
   pub(crate) version: Option<Version>,
-  /// Tracks the minimum version that contributed documents to a segment.
-  /// For flush segments, that is the version that wrote it.
-  /// For merged segments, this is the minimum `min_version` of all the
-  /// segments that have been merged into this segment.
+  /// Oldest version contributing documents, if known. A flush uses the writing
+  /// version. A merge can preserve the oldest contributing version from its inputs.
   pub(crate) min_version: Option<Version>,
   has_blocks: bool,
-  /// The SegmentCommitInfo wraps a SegmentInfo inside an Rc,
-  /// but sometimes we need to modify the set_files of the SegmentInfo contained within the SegmentCommitInfo,
+  /// Clones share a snapshot of the segment's files. Adding files uses
+  /// `Arc::make_mut` so that earlier snapshots keep their original contents.
+  /// `None` means the file set has not been initialized or has been taken.
   set_files: Option<Arc<HashSet<String>>>,
 }
 
 static EMPTY_SEGMENT_FILES: std::sync::LazyLock<Arc<HashSet<String>>> =
   std::sync::LazyLock::new(Arc::default);
 
-// padding using
+// Tests can use an uninitialized segment with a dummy directory and no file set.
 #[cfg(test)]
 impl Default for SegmentInfo<DummyDirectory> {
   fn default() -> Self {
@@ -94,30 +90,21 @@ impl Default for SegmentInfo<DummyDirectory> {
   }
 }
 
-/// Used by some member fields to mean not present (e.g., norms, deletions).
-pub const NO: i32 = -1; // e.g. no norms; no deletes;
-/// Used by some member fields to mean present (e.g., norms, deletions).
-pub const YES: i32 = 1; // e.g. have norms; have deletes;
+/// Negative marker for a disabled segment flag.
+pub const NO: i32 = -1; // Written as 0xff in byte flags.
+/// Positive marker for an enabled segment flag.
+pub const YES: i32 = 1; // Written as 0x01 in byte flags.
 impl<D> SegmentInfo<D> {
-  /// Constructs a new complete [`SegmentInfo`] instance from input.
+  /// Constructs segment metadata. The file set is initialized separately.
   ///
-  /// # Arguments
-  ///
-  /// * `dir` - Directory where this segment resides.
-  /// * `version` - The Lucene version this segment was created with.
-  /// * `min_version` - The minimum version that contributed documents to this
-  ///   segment.
-  /// * `name` - Unique segment name.
-  /// * `max_doc` - Number of documents in the segment.
-  /// * `is_compound_file` - Indicates if this segment uses a compound file
-  ///   format.
-  /// * `has_blocks` - Indicates if the segment has blocks.
-  /// * `codec` - Codec that wrote this segment, or `None` while reading the
-  ///   segment info file before [`SegmentInfos`](crate::core::index::segment_infos::SegmentInfos) fills it in.
-  /// * `diagnostics` - Diagnostic information related to the segment.
-  /// * `id` - Unique identifier for this segment.
-  /// * `attributes` - Additional attributes for the segment.
-  /// * `index_sort` - The sort order of the index, if any.
+  /// * `dir` and `name` identify the segment within its directory.
+  /// * `version` must be present. `min_version` is the oldest contributing version, if known.
+  /// * `max_doc` includes deletions. Use `-1` while the document count is unknown.
+  /// * `is_compound_file` and `has_blocks` describe the file layout and document blocks.
+  /// * `codec` can be absent until [`SegmentInfos`](crate::core::index::segment_infos::SegmentInfos)
+  ///   supplies it after reading the segment metadata.
+  /// * `diagnostics` and `attributes` provide diagnostic data and codec metadata.
+  /// * `id` is the segment’s persistent identifier. `index_sort` is its optional sort order.
   #[allow(clippy::too_many_arguments)]
   pub fn new<N: Into<Arc<str>>>(
     dir: Arc<D>,
@@ -201,7 +188,7 @@ impl<D> SegmentInfo<D> {
     self.diagnostics.extend(diagnostics);
   }
 
-  /// Can only be called once.
+  /// Installs the codec if one was not supplied earlier. Replacing a codec is an error.
   pub fn set_codec<C>(&mut self, codec: C) -> Result<()>
   where
     C: Into<Codecs>,
@@ -213,7 +200,8 @@ impl<D> SegmentInfo<D> {
     Ok(())
   }
 
-  /// Return the [`Codec`](crate::core::codecs::Codec) that wrote this segment.
+  /// Borrows the [`Codec`](crate::core::codecs::Codec) for this segment or returns an
+  /// error if it has not been set.
   pub fn get_codec(&self) -> Result<&Codecs> {
     self
       .codec
@@ -221,8 +209,7 @@ impl<D> SegmentInfo<D> {
       .ok_or_else(|| LuceneError::illegal_state("segment codec is not set"))
   }
 
-  /// Returns diagnostics saved into the segment when it was written.
-  /// The map is immutable.
+  /// Borrows the current diagnostic entries without permitting changes through the returned map.
   pub fn get_diagnostics(&self) -> &HashMap<String, String> {
     &self.diagnostics
   }
@@ -249,13 +236,11 @@ impl<D> SegmentInfo<D> {
     self.has_blocks
   }
 
-  /// Sets the `has_blocks` property to `true`. This setting is viral and
-  /// can't be unset.
+  /// Records that this segment has document blocks. There is no corresponding reset.
   pub(crate) fn set_has_blocks(&mut self) {
     self.has_blocks = true;
   }
-  /// Returns the number of documents in this segment (deletions are not taken
-  /// into account)
+  /// Returns the document count including deletions, or an error if still unset.
   pub fn max_doc(&self) -> Result<i32> {
     if self.max_doc == -1 {
       return Err(LuceneError::illegal_state("maxDoc isn't set yet"));
@@ -263,7 +248,7 @@ impl<D> SegmentInfo<D> {
     Ok(self.max_doc)
   }
 
-  /// Sets the max_doc value, can only be called once
+  /// Sets the document count while the stored value is `-1`.
   pub(crate) fn set_max_doc(&mut self, max_doc: i32) -> Result<()> {
     if self.max_doc != -1 {
       return Err(LuceneError::illegal_state(format!(
@@ -275,7 +260,8 @@ impl<D> SegmentInfo<D> {
     Ok(())
   }
 
-  /// Returns all files referenced by this SegmentInfo
+  /// Borrows the base segment file set. Returns an error before initialization
+  /// or after the file set has been taken.
   pub fn files(&self) -> Result<&HashSet<String>> {
     self.files_snapshot().map(Arc::as_ref)
   }
@@ -299,7 +285,7 @@ impl<D> SegmentInfo<D> {
     }
   }
 
-  /// Sets the files written for this segment.
+  /// Clears the file set and adds the supplied names after validation and normalization.
   pub fn set_files<I, S>(&mut self, files: I) -> Result<()>
   where
     I: IntoIterator<Item = S>,
@@ -321,7 +307,8 @@ impl<D> SegmentInfo<D> {
     Ok(())
   }
 
-  /// Replaces the files written for this segment.
+  /// Replaces the file set. Reuse the supplied set if all names already refer to
+  /// this segment. Otherwise rewrite their segment prefixes.
   pub(crate) fn replace_files(&mut self, files: HashSet<String>) -> Result<()> {
     self.set_files = Some(Arc::clone(&EMPTY_SEGMENT_FILES));
     self.check_file_names(&files)?;
@@ -349,16 +336,17 @@ impl<D> SegmentInfo<D> {
   ///
   /// # Format
   ///
-  /// `_a(3.1):c45/4:[sorter=<long: "timestamp">!]`
+  /// `_a(10.1.0):c45/4:[indexSort=<long: "timestamp">!]`
   ///
   /// - `_a`: The segment's name.
-  /// - `(3.1)`: Lucene version used to create the segment (`?` if unknown).
+  /// - `(10.1.0)`: Lucene version used to create the segment (`?` if unknown).
   /// - `c`: Indicates the compound file format (`C` if not compound).
   /// - `45`: Number of documents in the segment.
   /// - `/4`: Number of deletions (only present if deletions exist).
-  /// - `[sorter=<long: "timestamp">!]`: Indicates the segment is sorted by
+  /// - `[indexSort=<long: "timestamp">!]`: Indicates the segment is sorted by
   ///   the `timestamp` field in descending order (optional, omitted for
   ///   unsorted segments).
+  /// - Nonempty diagnostics and attributes follow the sort description, in that order.
   pub fn to_string(&self, del_count: i32) -> std::result::Result<String, std::fmt::Error> {
     let mut description = String::new();
     self.write_description(&mut description, del_count)?;
@@ -411,10 +399,12 @@ impl<D> SegmentInfo<D> {
     self.min_version.as_ref().cloned()
   }
 
-  /// Returns the id that uniquely identifies this segment.
+  /// Borrows the persistent segment ID, which is distinct from the lookup key.
   pub fn get_id(&self) -> &[u8; StringHelper::ID_LENGTH] {
     &self.id
   }
+  /// Returns the in-memory key used to look up this segment. Construction generates
+  /// a fresh key even for a segment loaded with a known persistent ID.
   pub fn get_id_key(&self) -> &str {
     &self.id_key
   }
@@ -464,7 +454,7 @@ impl<D> SegmentInfo<D> {
   {
     for file in files {
       let file = file.as_ref();
-      // Check if the file name matches the codec file pattern
+      // Validate codec file names and reject temporary files regardless of extension case.
       if !CODEC_FILE_PATTERN.is_match(file) {
         return Err(LuceneError::illegal_argument(format!(
           "Invalid codec filename '{}', must match: {}",
@@ -483,19 +473,12 @@ impl<D> SegmentInfo<D> {
     Ok(())
   }
 
-  /// Get a codec attribute value, or None if it does not exist.
+  /// Borrows a codec attribute value, or returns `None` if the key is absent.
   pub fn get_attribute(&self, key: &str) -> Option<&str> {
     self.attributes.get(key).map(|v| v.as_str())
   }
-  /// Puts a codec attribute value.
-  ///
-  /// This is a key-value mapping for the field that the codec can use to
-  /// store additional metadata, and will be available to the codec when
-  /// reading the segment via `get_attribute`.
-  ///
-  /// If a value already exists for the field, it will be replaced with the
-  /// new value. This method ensures thread safety by making a
-  /// copy-on-write for every attribute change.
+  /// Inserts or replaces a segment-level codec attribute and returns its former
+  /// value, if any. The codec can retrieve the new value with [`Self::get_attribute`].
   pub fn put_attribute<K, V>(&mut self, key: K, value: V) -> Option<String>
   where
     K: Into<String>,
@@ -503,19 +486,15 @@ impl<D> SegmentInfo<D> {
   {
     let value = value.into();
     let key = key.into();
-    // This needs to be thread-safe because multiple threads may be updating
-    // (different) attributes at the same time due to concurrent
-    // merging, while other threads may be formatting
-    // segment info while other threads are updating attributes.
+    // The exclusive borrow allows direct mutation of the attribute map.
     self.attributes.insert(key, value)
   }
-  /// Returns the internal codec attributes map.
+  /// Borrows the segment’s codec attributes.
   pub fn get_attributes(&self) -> Result<&HashMap<String, String>> {
     Ok(&self.attributes)
   }
 
-  /// Returns the sort order of this segment, or None if the index has no
-  /// sort.
+  /// Clones the shared sort handle, or returns `None` for an unsorted segment.
   pub fn get_index_sort(&self) -> Option<Arc<Sort>> {
     self.index_sort.as_ref().cloned()
   }
@@ -532,7 +511,7 @@ impl<D> SegmentInfo<D> {
     Ok(mirror)
   }
 
-  // padding using
+  /// Creates a placeholder with the supplied directory and name but no files or documents.
   pub(crate) fn dummy(dir: Arc<D>, name: Arc<str>) -> Self {
     let id = [0u8; StringHelper::ID_LENGTH];
     static DUMMY_ID: std::sync::LazyLock<Arc<str>> = std::sync::LazyLock::new(|| Arc::from("0"));

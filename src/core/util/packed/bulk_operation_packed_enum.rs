@@ -44,6 +44,9 @@ use crate::core::util::packed::bulk_operation_packed23::BulkOperationPacked23;
 use crate::core::util::packed::bulk_operation_packed24::BulkOperationPacked24;
 use crate::core::util::packed::{Decoder, Encoder};
 
+/// Dispatches bulk encoding and decoding to the selected packed layout.
+/// Widths 1 through 24 have specialized variants. The generic packed and
+/// single-block implementations handle their respective layouts.
 pub(crate) enum BulkOperationPackedEnum {
   Packed1(BulkOperationPacked1),
   Packed2(BulkOperationPacked2),

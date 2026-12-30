@@ -115,7 +115,9 @@ use std::sync::Arc;
 ///    and is stored as a variable-length long giving the excess over `DocFreq`
 ///    when frequencies are indexed. A statistics token is a variable-length
 ///    integer containing either `DocFreq << 1` or a run of singleton terms
-///    encoded as `((run_length - 1) << 1) | 1`.
+///    encoded as `((run_length - 1) << 1) | 1`. Only terms with one
+///    document and, when frequencies are indexed, one occurrence join
+///    the run. They have no separate frequency delta.
 /// 5. A variable-length byte count precedes the postings metadata. The selected
 ///    postings writer and reader define its encoding, typically including
 ///    pointers to the term's postings in the inverted index.
@@ -160,6 +162,12 @@ use std::sync::Arc;
 /// output stores its first suffix byte, the file pointer relative to the
 /// first block and a flag indicating whether it contains terms.
 /// A seek can use the next byte of the target to choose a block directly.
+///
+/// For the current format the leading block pointer and its two flags
+/// use most-significant-group-first encoding to share output prefixes.
+/// The low bit marks a floor group and the next bit indicates terms in
+/// the first block. Later blocks use ordinary VLong deltas with the
+/// has-terms flag in the low bit.
 ///
 /// This API is experimental.
 ///

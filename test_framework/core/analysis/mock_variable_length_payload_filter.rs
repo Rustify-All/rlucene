@@ -26,7 +26,8 @@ use std::sync::Arc;
 
 const MAX_LENGTH: usize = 129;
 
-/// TokenFilter that adds random variable-length payloads.
+/// Assigns each token a random byte payload of length 0 through 128.
+/// Even a zero-length payload is present.
 pub struct MockVariableLengthPayloadFilter<TS, R>
 where
   TS: TokenStream,

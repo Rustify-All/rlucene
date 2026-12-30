@@ -19,11 +19,10 @@ use crate::core::util::automation::levenshtein_automata::{
   ParametricDescription, ParametricDescriptionBase,
 };
 
-// The following code was generated with the moman/finenight pkg
-// This package is available under the MIT License, see NOTICE.txt
-// for more details.
-// This source file is auto-generated, Please do not modify it directly.
-// The transition tables come from the upstream gradle/generation/moman/createAutomata.py generator.
+// The transition tables were generated with the MIT-licensed moman/finenight
+// package. See NOTICE.txt for attribution. Regenerate the tables with the
+// upstream gradle/generation/moman/createAutomata.py script instead of editing
+// them directly.
 
 /*
  Parametric transitions for LEV1.
@@ -115,7 +114,7 @@ impl ParametricDescriptionBase for Lev1ParametricDescription {
   }
 }
 
-/// 1 vector; 2 states per vector; array length = 2
+/// 1 vector with 2 states, for 2 packed entries.
 /// Parametric transitions for LEV1  (position = w)
 /// ┏━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┓
 /// ┃ char vector ┃ State 0 ┃ State 1 ┃
@@ -127,7 +126,7 @@ const TO_STATES_0: [i64; 1] = [0x2];
 /// 1 bit per value.
 const OFFSET_INCRS_0: [i64; 1] = [0x0];
 
-/// 2 vectors; 3 states per vector; array length = 6
+/// 2 vectors with 3 states each, for 6 packed entries.
 /// Parametric transitions for LEV1 (position = w-1)
 /// ┏━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┓
 /// ┃ char vector ┃ State 0 ┃ State 1 ┃ State 2 ┃
@@ -140,7 +139,7 @@ const TO_STATES_1: [i64; 1] = [0xa43];
 /// 1 bit per value.
 const OFFSET_INCRS_1: [i64; 1] = [0x38];
 
-/// 4 vectors; 5 states per vector; array length = 20
+/// 4 vectors with 5 states each, for 20 packed entries.
 /// Parametric transitions for LEV1 ( position == w-2 )
 /// ┏━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┓
 /// ┃ char vector ┃ State 0 ┃ State 1 ┃ State 2 ┃ State 3 ┃ State 4 ┃
@@ -155,7 +154,7 @@ const TO_STATES_2: [i64; 1] = [0x4da292442420003];
 /// 2 bits per value.
 const OFFSET_INCRS_2: [i64; 1] = [0x5555528000];
 
-/// 8 vectors; 5 states per vector; array length = 40
+/// 8 vectors with 5 states each, for 40 packed entries.
 /// Parametric transitions for LEV1 (0 <= position <= w-3 )
 /// ┏━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┓
 /// ┃ char vector ┃ State 0 ┃ State 1 ┃ State 2 ┃ State 3 ┃ State 4 ┃

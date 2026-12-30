@@ -27,13 +27,9 @@ use crate::core::util::packed::PackedInts;
 use crate::core::util::packed::packed_long_values::PackedLongValues;
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use crate::core::util::{LUCENE_10_0_0, ToInt};
-/// Does a merge sort of the leaves of the incoming readers, returning
-/// [`DocMap`](crate::core::index::sorter::DocMap) implementations
-/// to map each leaf's documents into the merged segment.
-///
-/// The documents for each incoming leaf reader must already be sorted by the same
-/// sort. Returns `None` if the merge sort is not needed (segments are already in
-/// index sort order).
+/// Merge-sorts already sorted leaves into the order requested for the new segment.
+/// The resulting document maps use the merged segment’s numbering and mark
+/// deleted documents with `-1`.
 pub struct MultiSorter;
 impl MultiSorter {
   /// Merge-sorts leaves that are each already sorted by `sort`. The resulting
@@ -111,7 +107,8 @@ impl MultiSorter {
         PackedInts::COMPACT,
       )?);
     }
-    // merge sort
+    // Merge the current heads of the leaves. Record an entry for every input ID,
+    // but reserve an output ID only for a live document.
     let mut mapped_doc_id = 0;
     let mut last_reader_index = 0;
     let mut is_sorted = true;
@@ -122,7 +119,7 @@ impl MultiSorter {
         .ok_or_else(|| LuceneError::illegal_state("no top available"))?;
 
       if last_reader_index > top.reader_index {
-        // merge sort is needed
+        // Returning to an earlier leaf means concatenation would break the sort order.
         is_sorted = false;
       }
       last_reader_index = top.reader_index;
@@ -182,6 +179,8 @@ impl MultiSorter {
           "index sorter did not return a comparable provider for reader {j}"
         ))
       })?;
+      // Use the next parent’s key for every member of a block so the block stays
+      // together. From creation major 10 onward, sorted blocks require a parent field.
       let parents = if meta.get_has_blocks() {
         match field_infos.get_parent_field() {
           Some(parent_field) => {
@@ -345,7 +344,7 @@ where
         }
       }
     }
-    // tie-break by doc ID natural order:
+    // For equal sort keys, preserve reader order and then local document order.
     if a.reader_index != b.reader_index {
       return Ok(a.reader_index < b.reader_index);
     }

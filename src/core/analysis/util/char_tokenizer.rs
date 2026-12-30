@@ -139,7 +139,8 @@ impl<S: CharTokenizerBase> CharTokenizerState<S> {
         // Read complete code points, including supplementary characters.
         CharacterUtils::fill(&mut self.io_buffer, input)?;
         if self.io_buffer.get_length() == 0 {
-          // Leave an empty buffer so the next refill cannot move the offset backwards.
+          // Mark the buffer empty. If a token was in progress, emit it
+          // now. The next call records the final corrected input offset.
           self.data_len = 0;
           if length > 0 {
             break;
@@ -166,7 +167,8 @@ impl<S: CharTokenizerBase> CharTokenizerState<S> {
           start = self.offset - char_count;
           end = start;
         } else if length >= buffer.len() - 1 {
-          // Keep Lucene's two-slot margin for a supplementary character.
+          // Keep Lucene's two-slot growth margin, even though a whole
+          // supplementary character fits in a single Rust char.
           buffer = att.resize_buffer(2 + length)?;
         }
 

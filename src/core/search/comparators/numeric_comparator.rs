@@ -108,7 +108,8 @@ impl<V> NumericComparator<V> {
     }
   }
 
-  // All three competitive-iterator updates use the same lazy reader lookup.
+  // Provides the same on-demand lookup for changes to the scorer, queue bottom or hit
+  // threshold.
   pub(crate) fn doc_values_supplier<LR: LeafReader>(
     reader: Option<&LR>,
   ) -> impl FnOnce(&Self) -> Result<NumericLeafComparatorDocValues<LR>> {
@@ -173,7 +174,9 @@ impl<V> NumericComparator<V> {
   }
 }
 
-// Keep the shared cursor preparation in the concrete constructors that consume it.
+// Keep separate cursors for comparison and skipping. Use the supplied pair together.
+// Otherwise defer opening the second cursor when a cloned reader is available and
+// open it immediately when the context cannot supply one.
 macro_rules! prepare_numeric_doc_values {
   ($parent:expr, $context:expr, $doc_values:expr, $candidate:expr) => {{
     match ($doc_values, $candidate) {
@@ -232,7 +235,7 @@ where
   point_values: Option<PV>,
   // Only competitive-range rebuilds need this cursor.
   point_tree: Option<Box<PV::PointTree>>,
-  // if skipping functionality should be enabled on this segment
+  // Whether this leaf has compatible points and pruning is enabled.
   enable_skipping: bool,
   max_doc: i32,
   // The top value is set before creating a leaf comparator and stays fixed.
@@ -244,9 +247,10 @@ where
   max_doc_visited: i32,
   update_counter: i32,
   current_skip_interval: i32,
-  // helps to be conservative about increasing the sampling interval
+  // Count failed rebuild attempts before increasing the sampling interval.
   try_update_fail_count: i32,
-  // An explicit cursor supplied by a caller. Reader-based comparators open it on demand.
+  // Separate cursor for skipping. It may be supplied explicitly or opened eagerly when
+  // the leaf reader cannot be retained for a later lookup.
   skip_doc_values: Option<Box<C>>,
   convert: T,
 }
@@ -282,7 +286,7 @@ where
     LR: LeafReader<PointValues = PV>,
   {
     let point_values = parent.get_point_values(context)?;
-    // Point-based skipping is available only on leaves with indexed points.
+    // Pruning needs indexed points with one dimension of the expected byte width.
     let (enable_skipping, max_doc, competitive_iterator) = if point_values.is_some() {
       let max_doc = context.reader().max_doc()?;
       let competitive_iterator = Some(CompetitiveIterator::new(CompetitiveIteratorType::A(
@@ -317,8 +321,8 @@ where
     }
     Ok(v)
   }
-  // Restrict iteration to documents that can still enter the queue, subject to the search-after
-  // bound.
+  // Narrow the competitive iterator once the hit threshold has been reached and either
+  // the previous page’s last value or a full queue supplies a bound.
   fn update_competitive_iterator(
     &mut self,
     bottom: T::V,
@@ -338,12 +342,13 @@ where
       && pv.get_doc_count()? < self.max_doc
       && self.is_missing_value_competitive(bottom, top, comparator)
     {
-      return Ok(()); // we can't filter out documents, as documents with missing values are competitive
+      return Ok(()); // A point-only iterator would omit competitive missing values.
     }
 
     self.update_counter += 1;
 
-    // Start sampling if we get called too much
+    // Check every eligible update through 256. Then sample the last update of each
+    // power-of-two interval.
     if self.update_counter > 256
       && (self.update_counter & (self.current_skip_interval - 1)) != self.current_skip_interval - 1
     {
@@ -399,8 +404,8 @@ where
         .as_deref_mut()
         .ok_or_else(|| LuceneError::illegal_state("point tree is not initialized"))?;
       if is_estimated_point_count_greater_than_or_equal_to(&visitor, point_tree, threshold)? {
-        // the new range is not selective enough to be worth materializing, it doesn't reduce number
-        // of docs at least 8x
+        // Materialize only if the estimated point count is strictly below one eighth
+        // of the current cost, rounded down. Equality also fails the test.
         self.update_skip_interval(false);
 
         let pv = self
@@ -408,8 +413,8 @@ where
           .as_ref()
           .ok_or_else(|| LuceneError::illegal_state("point values are not initialized"))?;
         if (pv.get_doc_count()? as i64) < self.iterator_cost {
-          // Keep the candidate in its existing box when it becomes competitive.
-          // The all-docs iterator does not need space for a DocValues cursor.
+          // If fewer documents have points than the current cost, drive iteration with
+          // the DocValues cursor instead. Reuse its box or open it on demand.
           let skip_doc_values = match self.skip_doc_values.take() {
             Some(doc_values) => doc_values,
             None => Box::new(open_doc_values(comparator)?),
@@ -431,6 +436,8 @@ where
     self.update_skip_interval(true);
     Ok(())
   }
+  // After sampling begins, halve the interval on success. Double it only on the fourth
+  // consecutive failure, keeping the result within the configured bounds.
   fn update_skip_interval(&mut self, success: bool) {
     if self.update_counter > 256 {
       if success {
@@ -444,27 +451,27 @@ where
       }
     }
   }
-  /// Encodes the queue's bottom value as a competitive bound. With ascending
-  /// order and `Pruning::GreaterThanOrEqualTo`, a bottom of 5 allows only
-  /// values in `[i64::MIN, 4]`.
+  /// Turns the queue bottom into an inclusive bound in sortable `i64` space. With ascending
+  /// order and `Pruning::GreaterThanOrEqualTo`, a bottom of 5 limits values to
+  /// `[i64::MIN, 4]`. At an integer extreme, keep the bound to avoid overflow.
   fn encode_bottom(&mut self, bottom: T::V, comparator: &mut NumericComparator<T::V>) {
     if !comparator.reverse {
-      // ascending order
+      // Ascending order limits the largest competitive value.
       self.max_value_as_long = self.convert.value_to_long(bottom);
       if comparator.pruning == Pruning::GreaterThanOrEqualTo && self.max_value_as_long != i64::MIN {
         self.max_value_as_long -= 1;
       }
     } else {
-      // descending order
+      // Descending order limits the smallest competitive value.
       self.min_value_as_long = self.convert.value_to_long(bottom);
       if comparator.pruning == Pruning::GreaterThanOrEqualTo && self.min_value_as_long != i64::MAX {
         self.min_value_as_long += 1;
       }
     }
   }
-  /// Encodes the previous page's last value. For a single ascending sort
-  /// with a full queue and `Pruning::GreaterThanOrEqualTo`, a top value of
-  /// 3 limits candidates to `[4, i64::MAX]`.
+  /// Encodes the previous page’s last value at leaf creation. For a single ascending sort
+  /// with a full queue and `Pruning::GreaterThanOrEqualTo`, an encoded top of 3 limits
+  /// candidates to `[4, i64::MAX]`. Keep ties when later comparators may decide them.
   fn encode_top(&mut self, top: T::V, comparator: &mut NumericComparator<T::V>) {
     if !comparator.reverse {
       self.min_value_as_long = self.convert.value_to_long(top);
@@ -476,7 +483,7 @@ where
         self.min_value_as_long += 1;
       }
     } else {
-      // descending order
+      // In descending order the previous page sets an upper bound.
       self.max_value_as_long = self.convert.value_to_long(top);
       if comparator.single_sort
         && comparator.pruning == Pruning::GreaterThanOrEqualTo
@@ -535,7 +542,7 @@ where
         result >= 0
       };
     }
-    // by default competitive
+    // The missing value survived every applicable bound.
     true
   }
 
@@ -546,8 +553,8 @@ where
     comparator: &mut NumericComparator<T::V>,
     open_doc_values: impl FnOnce(&NumericComparator<T::V>) -> Result<C>,
   ) -> Result<()> {
-    comparator.queue_full = true; // if we are setting bottom, it means that we have collected enough hits
-    self.update_competitive_iterator(bottom, top, comparator, open_doc_values)?; // update an iterator if we set a new bottom
+    comparator.queue_full = true; // A bottom slot exists once the queue is full.
+    self.update_competitive_iterator(bottom, top, comparator, open_doc_values)?; // Reconsider the competitive range.
     Ok(())
   }
 
@@ -564,8 +571,8 @@ where
     comparator: &mut NumericComparator<T::V>,
     open_doc_values: impl FnOnce(&NumericComparator<T::V>) -> Result<C>,
   ) -> Result<()> {
-    // Start with the scorer's cost on this leaf. If unavailable, assume every document is a
-    // candidate.
+    // Use the scorer’s cost unless it explicitly reports an unsupported operation. In
+    // that case assume every document is a candidate. Propagate other errors.
     match cost {
       Ok(c) => self.iterator_cost = c,
       Err(e) => match e.kind() {
@@ -695,10 +702,9 @@ where
     let max = self.as_long.bytes_to_long(max_packed_value);
 
     if min > self.max_value_as_long || max < self.min_value_as_long {
-      // On an ascending sort with `cmp == 0` and `Pruning::GreaterThanOrEqualTo`,
-      // `max_value_as_long` is immediately below the bottom value.
-      // With `Pruning::GreaterThan`, `max_value_as_long` equals the bottom value,
-      // which can still compete when there are multiple comparators.
+      // The cell is disjoint from the inclusive competitive range. For an ascending
+      // sort, GreaterThanOrEqualTo normally sets the upper bound one below bottom.
+      // GreaterThan keeps ties at bottom for later comparators to resolve.
       Ok(Relation::CellOutsideQuery)
     } else if min < self.min_value_as_long || max > self.max_value_as_long {
       Ok(Relation::CellCrossesQuery)

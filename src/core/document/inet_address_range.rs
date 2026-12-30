@@ -58,13 +58,8 @@ impl InetAddressRange {
   /// The number of bytes per dimension: sync with InetAddressPoint.
   pub const BYTES: usize = 16;
 
-  /// Create a new [`InetAddressRange`] from minimum and maximum values.
-  ///
-  /// # Arguments
-  ///
-  /// - `name` - Field name.
-  /// - `min` - Range minimum value, represented as an [`IpAddr`].
-  /// - `max` - Range maximum value, represented as an [`IpAddr`].
+  /// Indexes the inclusive range from `min` to `max` under `name`. Returns
+  /// an error if the encoded lower endpoint sorts after the upper endpoint.
   pub fn new<T>(name: T, min: IpAddr, max: IpAddr) -> Result<Self>
   where
     T: Into<Cow<'static, str>>,
@@ -80,12 +75,8 @@ impl InetAddressRange {
     ft.freeze();
     Ok(ft)
   }
-  /// Change (or set) the min/max values of the field.
-  ///
-  /// # Arguments
-  ///
-  /// - `min` - Range minimum value, represented as an [`IpAddr`].
-  /// - `max` - Range maximum value, represented as an [`IpAddr`].
+  /// Replaces both endpoints in the existing buffer. If `min` sorts after
+  /// `max` in the 16-byte index order, neither endpoint is overwritten.
   pub fn set_range_values(&mut self, min: IpAddr, max: IpAddr) -> Result<()> {
     Self::set_range_values_internal(&mut self.parent_field, min, max)
   }
@@ -108,21 +99,9 @@ impl InetAddressRange {
     encode_range(min, max, bytes)
   }
 
-  /// Create a query for matching indexed ip ranges that `INTERSECT` the defined range.
-  ///
-  /// # Arguments
-  ///
-  /// - `field` - Field name.
-  /// - `min` - Range minimum value, provided as an [`IpAddr`].
-  /// - `max` - Range maximum value, provided as an [`IpAddr`].
-  ///
-  /// # Returns
-  ///
-  /// Query for matching intersecting ranges (overlap, within, crosses, or contains).
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `min` or `max` is invalid.
+  /// Matches indexed ranges that share at least one address with the query range.
+  /// Both endpoints are inclusive. Returns an error if `min` sorts after
+  /// `max` in the shared IPv4 and IPv6 index order.
   pub fn new_intersects_query<T>(field: T, min: IpAddr, max: IpAddr) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -130,21 +109,9 @@ impl InetAddressRange {
     Self::new_relation_query(field, min, max, QueryType::Intersects)
   }
 
-  /// Create a query for matching indexed ip ranges that `CONTAINS` the defined range.
-  ///
-  /// # Arguments
-  ///
-  /// - `field` - Field name.
-  /// - `min` - Range minimum value, provided as an [`IpAddr`].
-  /// - `max` - Range maximum value, provided as an [`IpAddr`].
-  ///
-  /// # Returns
-  ///
-  /// Query for matching intersecting ranges (overlap, within, crosses, or contains).
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `min` or `max` is invalid.
+  /// Matches indexed ranges that cover every address in the query range.
+  /// Both endpoints are inclusive. Returns an error if `min` sorts after
+  /// `max` in the shared IPv4 and IPv6 index order.
   pub fn new_contains_query<T>(field: T, min: IpAddr, max: IpAddr) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -152,42 +119,19 @@ impl InetAddressRange {
     Self::new_relation_query(field, min, max, QueryType::Contains)
   }
 
-  /// Create a query for matching indexed ip ranges that are `WITHIN` the defined range.
-  ///
-  /// # Arguments
-  ///
-  /// - `field` - Field name.
-  /// - `min` - Range minimum value, provided as an [`IpAddr`].
-  /// - `max` - Range maximum value, provided as an [`IpAddr`].
-  ///
-  /// # Returns
-  ///
-  /// Query for matching intersecting ranges (overlap, within, crosses, or contains).
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `min` or `max` is invalid.
+  /// Matches indexed ranges that lie entirely inside the query range.
+  /// Both endpoints are inclusive. Returns an error if `min` sorts after
+  /// `max` in the shared IPv4 and IPv6 index order.
   pub fn new_within_query<T>(field: T, min: IpAddr, max: IpAddr) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
   {
     Self::new_relation_query(field, min, max, QueryType::Within)
   }
-  /// Create a query for matching indexed ip ranges that `CROSS` the defined range.
-  ///
-  /// # Arguments
-  ///
-  /// - `field` - Field name.
-  /// - `min` - Range minimum value, provided as an [`IpAddr`].
-  /// - `max` - Range maximum value, provided as an [`IpAddr`].
-  ///
-  /// # Returns
-  ///
-  /// Query for matching intersecting ranges (overlap, within, crosses, or contains).
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `min` or `max` is invalid.
+  /// Matches indexed ranges that intersect the query range and extend outside it.
+  /// A range strictly containing the query range also crosses it.
+  /// Both endpoints are inclusive. Returns an error if `min` sorts after
+  /// `max` in the shared IPv4 and IPv6 index order.
   pub fn new_crosses_query<T>(field: T, min: IpAddr, max: IpAddr) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -312,12 +256,14 @@ fn encode_range(min: IpAddr, max: IpAddr, bytes: &mut [u8]) -> Result<()> {
   Ok(())
 }
 
+/// Encodes the lower and upper addresses consecutively in one packed range.
 pub(crate) fn encode(min: IpAddr, max: IpAddr) -> Result<Vec<u8>> {
   let mut bytes = vec![0u8; InetAddressRange::BYTES * 2];
   encode_range(min, max, &mut bytes)?;
   Ok(bytes)
 }
 
+/// Formats the lower and upper addresses of a one-dimensional IP range.
 fn to_string(ranges: &[u8], _dimension: usize) -> String {
   let min = inet_address_point::decode_address(&ranges[..InetAddressRange::BYTES]);
   let max = inet_address_point::decode_address(

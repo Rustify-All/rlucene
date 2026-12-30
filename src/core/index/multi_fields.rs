@@ -23,15 +23,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Provides a single [`Fields`] term index view over an [`IndexReader`](crate::core::index::index_reader::IndexReader).
-///
-/// This is useful when interacting with an [`IndexReader`](crate::core::index::index_reader::IndexReader) implementation that consists of
-/// sequential sub-readers (for example, [`DirectoryReader`](crate::core::index::directory_reader::DirectoryReader) or [`MultiReader`](crate::core::index::multi_reader::MultiReader)) and you must treat it
-/// as a [`LeafReader`](crate::core::index::leaf_reader::LeafReader).
-///
-/// **NOTE**: For composite readers, you will generally get better performance by gathering the
-/// sub-readers via `IndexReader::get_context()` to obtain the atomic leaves and then operating
-/// per-[`LeafReader`](crate::core::index::leaf_reader::LeafReader), instead of using this type.
+/// Combines field dictionaries from sequential readers into one [`Fields`] view.
+/// Use this to enumerate fields or access terms across the leaves of a composite
+/// reader. For faster local access, obtain the leaves from `IndexReader::get_context`
+/// and query each leaf directly.
 pub struct MultiFields<F>
 where
   F: Fields,
@@ -45,7 +40,7 @@ impl<F> MultiFields<F>
 where
   F: Fields,
 {
-  /// Creates a new instance.
+  /// Pairs each input field dictionary with its slice of the composite reader.
   pub fn new(subs: Vec<F>, sub_slices: Vec<ReaderSlice>) -> Self {
     Self {
       subs: subs.into_boxed_slice(),
@@ -79,10 +74,10 @@ where
       return Ok(Some(v.clone()));
     }
 
-    // Lazy init: first time this field is requested
+    // Build a merged dictionary on a cache miss. Only successful lookups are cached.
     let mut subs2 = Vec::with_capacity(self.subs.len());
     let mut slices2 = Vec::with_capacity(self.subs.len());
-    // Gather all sub-readers that share this field
+    // Keep the terms and slice in step, omitting readers without this field.
     for i in 0..self.subs.len() {
       if let Some(terms) = self.subs[i].terms(field)? {
         subs2.push(terms);

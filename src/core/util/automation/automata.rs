@@ -58,9 +58,8 @@ use std::borrow::Borrow;
 /// Construction of basic automata.
 pub struct Automata;
 impl Automata {
-  /// [`make_string_union`](Self::make_string_union) limits terms to this
-  /// maximum length to ensure the stack doesn't overflow while building,
-  /// since the algorithm currently relies on recursion.
+  /// Maximum input length in bytes per term for the string and binary union
+  /// builders. This bounds the recursion depth when registering suffixes.
   pub const MAX_STRING_UNION_TERM_LENGTH: i32 = 1000;
   /// Returns a new (deterministic) automaton with the empty language.
   pub fn make_empty() -> Result<Automaton> {
@@ -137,8 +136,8 @@ impl Automata {
     a.add_transition(state, new_state, c, c)?;
     Ok(new_state)
   }
-  /// Returns a new (deterministic) automaton that accepts a single codepoint
-  /// within the given range [min, max].
+  /// Accepts one code point in the inclusive range `min..=max`. If `min > max`,
+  /// the resulting automaton accepts nothing.
   pub fn make_char_range(min: i32, max: i32) -> Result<Automaton> {
     if min > max {
       return Self::make_empty();
@@ -151,8 +150,8 @@ impl Automata {
     a.finish_state()?;
     Ok(a)
   }
-  /// Constructs sub-automaton corresponding to decimal numbers of length
-  /// x.substring(n).length().
+  /// Builds a chain accepting exactly `x.len() - n` decimal digits. Each
+  /// transition accepts any ASCII digit and only the last state accepts.
   fn any_of_right_length(builder: &mut Builder, x: &str, n: usize) -> Result<i32> {
     let s = builder.create_state();
     if x.len() == n {
@@ -253,15 +252,15 @@ impl Automata {
     }
     true
   }
-  /// Creates a new deterministic, minimal automaton accepting all binary
-  /// terms in the specified interval.
+  /// Builds a deterministic automaton for a lexicographic interval of byte strings.
+  /// Each endpoint has its own inclusion flag. An absent endpoint must be
+  /// inclusive and denotes the empty lower bound or an unbounded upper end.
   ///
-  /// Note that unlike [`make_decimal_interval`](Self::make_decimal_interval),
-  /// the returned automaton is infinite, because terms behave like
-  /// floating point numbers leading with a decimal point.
-  ///
-  /// However, in the special case where `min == max`, and both are inclusive,
-  /// the automaton will be finite and accept exactly one term.
+  /// Equal, inclusive bounds accept just that term. Reversing the bounds or
+  /// excluding either of two equal bounds yields the empty language. If the
+  /// upper term extends the lower one with only zero bytes, a finite chain
+  /// suffices. Otherwise a prefix strictly inside the interval can have an
+  /// arbitrary suffix, so the language is infinite.
   pub fn make_binary_interval(
     min: Option<&BytesRef<Vec<u8>>>,
     mut min_inclusive: bool,
@@ -360,7 +359,7 @@ impl Automata {
       return Ok(a);
     }
 
-    // General case:
+    // Build paths along both bounds and share a sink for unrestricted suffixes.
     let mut a = Automaton::new();
     let start_state = a.create_state()?;
     // Once a prefix is strictly between the bounds, this state accepts every suffix.
@@ -479,20 +478,12 @@ impl Automata {
 
     Ok(a)
   }
-  /// Returns a new automaton that accepts strings representing decimal (base
-  /// 10) non-negative integers in the given interval.
+  /// Accepts decimal representations of nonnegative integers in `min..=max`.
+  /// With `digits > 0` each input must have exactly that many digits, padded
+  /// on the left with zeros as needed. Otherwise any number of leading zeros
+  /// is allowed.
   ///
-  /// Parameters:
-  /// - `min`: minimal value of the interval
-  /// - `max`: maximal value of the interval (both endpoints are included in
-  ///   the interval)
-  /// - `digits`: if greater than `0`, use a fixed number of digits (strings
-  ///   must be prefixed by `0`s to obtain the right length); otherwise, the
-  ///   number of digits is not fixed (any number of leading `0`s is accepted)
-  ///
-  /// Errors:
-  /// - Returns an error if `min > max` or if numbers in the interval cannot
-  ///   be expressed with the given fixed number of digits.
+  /// Returns an error if `min > max` or `max` does not fit the fixed width.
   pub fn make_decimal_interval(min: i32, max: i32, digits: i32) -> Result<Automaton> {
     let mut x = min.to_string();
     let mut y = max.to_string();
@@ -544,12 +535,12 @@ impl Automata {
 
     Ok(a1)
   }
-  /// Returns a new (deterministic) automaton that accepts exactly the given
-  /// UTF-8 string.
+  /// Accepts exactly `s`, with one transition per Unicode scalar value.
   pub fn make_string(s: &str) -> Result<Automaton> {
     let length = s.chars().count();
     let max_length = ArrayUtil::MAX_ARRAY_LENGTH.min(isize::MAX as usize / size_of::<i32>()) / 3;
-    // Keep the original growth checks for oversized inputs.
+    // Reserve space for the entire chain when its packed triples fit. For
+    // larger inputs let the growth checks run as each state and edge is added.
     let mut a = if length <= max_length {
       Automaton::with_capacity(length + 1, length)
     } else {
@@ -682,18 +673,9 @@ impl Automata {
   {
     StringsToAutomaton::build_from_iterator(utf8_strings, false)
   }
-  /// Returns a new (deterministic and minimal) automaton that accepts the
-  /// union of the given iterator of [`BytesRef`]s representing UTF-8
-  /// encoded strings. The resulting automaton will be built in a binary
-  /// representation.
-  ///
-  /// Parameters:
-  /// - `utf8_strings`: The input strings, UTF-8 encoded. The iterator must be
-  ///   in sorted order.
-  ///
-  /// Returns:
-  /// - An [`Automaton`] accepting all input strings. The resulting automaton
-  ///   is binary-based (UTF-8 encoded byte transition labels).
+  /// Builds a deterministic, minimal automaton for the byte strings yielded
+  /// by `utf8_strings` in sorted byte order. Each label is a byte, so the
+  /// terms may contain arbitrary binary data.
   pub fn make_binary_string_union_from_iter<B>(utf8_strings: &mut B) -> Result<Automaton>
   where
     B: BytesRefIterator,

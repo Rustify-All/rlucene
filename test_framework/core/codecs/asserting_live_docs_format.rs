@@ -26,7 +26,8 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::util::test_util::{DefaultLiveDocsFormat, TestUtil};
 use std::collections::HashSet;
 
-/// Just like the default live docs format but with additional asserts.
+/// Checks the live bit set length and deletion count against the segment
+/// on both read and write. The write check includes newly deleted documents.
 pub struct AssertingLiveDocsFormat {
   in_: DefaultLiveDocsFormat,
 }
@@ -116,7 +117,7 @@ where
   B: Bits,
 {
   fn new(in_: B) -> Self {
-    // Do a simple check on initialization.
+    // Exercise the length accessor as soon as the bit set is wrapped.
     let _ = in_.length();
     Self {
       in_,

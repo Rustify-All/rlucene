@@ -30,7 +30,10 @@ use crate::core::search::similarities_impl::similarities::Similarity;
 use crate::core::util::error::lucene_error::Result;
 use std::fmt::{self, Display};
 
-/// Reads the values of a feature from a [`FeatureField`] for each document.
+/// Reads a [`FeatureField`] from its term frequencies without using scores.
+/// A leaf without the term yields `None`. Within a leaf, request documents
+/// in nondecreasing order and check `advance_exact` before reading a value.
+/// The decoded `f32` is widened to `f64`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct FeatureDoubleValuesSource {
   feature_name: BytesRef<Vec<u8>>,

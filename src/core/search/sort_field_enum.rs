@@ -50,6 +50,8 @@ use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
 
+/// A sort criterion. Delegates comparison and rewriting to the concrete
+/// field, including distance, function and block-join sorts.
 #[derive(Clone, PartialEq, Eq)]
 pub enum SortFieldEnum {
   SortedNumeric(SortedNumericSortField),
@@ -367,6 +369,8 @@ impl_from_for_enum!(
     Geo3DPointSortField=> Geo3DPoint,
     Geo3DPointOutsideSortField=> Geo3DPointOutside,
 );
+/// Per-leaf providers that map a document ID to a comparable integer key
+/// for sorting documents across segments.
 pub enum CPType<LR>
 where
   LR: LeafReader,
@@ -389,6 +393,8 @@ where
     }
   }
 }
+/// Index sorters for plain fields and fields that select a single value
+/// from sorted numeric or sorted set doc values.
 pub enum IndexSortEnum {
   SortedNumeric(IndexSorterNumeric),
   SortedSet(StringSorter<SProviderImpl1>),

@@ -22,7 +22,9 @@ use crate::core::util::TryIntoInt;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::math_util::MathUtil;
 
-/// A Scorer for OR like queries, counterpart of [`ConjunctionScorer`](crate::core::search::conjunction_scorer::ConjunctionScorer).
+/// Sums the scores of all matching disjuncts in `f64` and returns the result as `f32`.
+/// Unlike a [conjunction](crate::core::search::conjunction_scorer::ConjunctionScorer),
+/// a single matching child suffices.
 #[derive(Default)]
 pub struct DisjunctionSumScorer;
 impl DisjunctionScorerBase for DisjunctionSumScorer {

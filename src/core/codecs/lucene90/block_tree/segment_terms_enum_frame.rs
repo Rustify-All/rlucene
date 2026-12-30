@@ -65,7 +65,7 @@ pub struct SegmentTermsEnumFrame<S = TermStateEnum> {
   // Index of the next entry, or -1 if the block has not been loaded.
   pub(crate) next_ent: i32,
 
-  // True if this block is either not a floor block, or it's the last sub-block of a floor block
+  // True for an ordinary block or the last block in a floor group.
   pub(crate) is_last_in_floor: bool,
 
   // True if all entries are terms
@@ -80,14 +80,14 @@ pub struct SegmentTermsEnumFrame<S = TermStateEnum> {
   pub(crate) next_floor_label: i32,
   pub(crate) num_follow_floor_blocks: i32,
 
-  // Next term whose metadata has not been decoded. Defer decoding while
-  // scanning and read the metadata only if the caller requests statistics
-  // or postings for a matching term.
+  // Number of terms whose metadata has been decoded in this block.
+  // Scanning suffixes can advance the term ordinal without changing
+  // this count. A statistics or postings request closes the gap.
   pub(crate) meta_data_upto: i32,
 
   pub(crate) state: S,
 
-  // metadata buffer
+  // Postings metadata, consumed in term order independently of the suffixes.
   pub(crate) bytes_reader: ByteArrayDataInput<Vec<u8>>,
 
   start_byte_pos: usize,
@@ -781,8 +781,9 @@ where
     BS: ByteSource,
   {
     let frame = &mut ste.stack[frame_idx];
-    // The prefix already matches. Fixed-length suffixes allow direct binary search in a leaf,
-    // while variable lengths and child blocks require scanning.
+    // The prefix already matches. Binary search requires a leaf whose
+    // length stream uses the repeated-byte encoding. Scan other leaves
+    // and all blocks containing child pointers in entry order.
     if frame.is_leaf_block {
       if frame.all_equal {
         Self::binary_search_term_leaf(frame_idx, target, exact_only, ste)
@@ -793,7 +794,8 @@ where
       Self::scan_to_term_non_leaf(frame_idx, target, exact_only, ste)
     }
   }
-  /// Scans variable-length suffixes in a leaf whose prefix matches the target.
+  /// Scans a leaf with a matching prefix when the suffix lengths are
+  /// stored explicitly. Even equal lengths can use multiple VInt bytes.
   pub fn scan_to_term_leaf<I, P, BS>(
     frame_idx: usize,
     target: &BytesRef<BS>,

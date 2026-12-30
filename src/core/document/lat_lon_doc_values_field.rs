@@ -71,7 +71,8 @@ pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
 /// - [`new_distance_sort`](Self::new_distance_sort) for ordering documents by distance from a specified
 ///   location.
 ///
-/// If you also need query operations, you should add a separate [`LatLonPoint`](crate::core::document::lat_lon_point::LatLonPoint) instance. If you
+/// The slow query constructors verify points from doc values. For indexed
+/// filtering, add a separate [`LatLonPoint`](crate::core::document::lat_lon_point::LatLonPoint) instance. If you
 /// also need to store the value, you should add a separate [`StoredField`](crate::core::document::stored_field::StoredField) instance.
 ///
 /// **WARNING**: Values are indexed with some loss of precision from the original `f64` values
@@ -271,25 +272,15 @@ impl LatLonDocValuesField {
   {
     Self::new_slow_geometry_query(field, QueryRelation::Intersects, polygons)
   }
-  /// Create a query for matching one or more geometries against the provided
-  /// [`QueryRelation`]. Line geometries are not supported for the `WITHIN` relationship.
-  /// This query is usually slow as it does not use an index structure and needs to verify documents
-  /// one-by-one in order to know whether they match. It is best used wrapped in an
-  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery) alongside a [`LatLonPoint::new_geometry_query`](crate::core::document::lat_lon_point::LatLonPoint::new_geometry_query).
+  /// Tests the document's points against the supplied geometries using
+  /// `query_relation`. This checks doc values for each candidate. Pair it with
+  /// [`LatLonPoint::new_geometry_query`](crate::core::document::lat_lon_point::LatLonPoint::new_geometry_query)
+  /// in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery)
+  /// when the field also has indexed points.
   ///
-  /// # Parameters
-  ///
-  /// - `field`: field name.
-  /// - `query_relation`: relation the points must satisfy with the provided geometries.
-  /// - `lat_lon_geometries`: array of [`LatLonGeometry`] values. must not be empty.
-  ///
-  /// # Returns
-  ///
-  /// A query matching points within the given polygons.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `lat_lon_geometries` is empty or contains an unsupported line geometry.
+  /// An intersection with a single rectangle uses the box query. A point
+  /// cannot contain a non-point geometry, so that case matches no documents.
+  /// An empty collection or a `Within` query with a line returns an error.
   pub fn new_slow_geometry_query<T, I>(
     field: &str,
     query_relation: QueryRelation,

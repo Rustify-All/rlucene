@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-/// Marker for a numeric doc values wrapper that forwards operations to its input.
+/// Marker for numeric doc values filters. Concrete wrappers provide the delegate
+/// and implement the operations they forward or change.
 #[allow(dead_code)]
 pub struct FilterNumericDocValues;

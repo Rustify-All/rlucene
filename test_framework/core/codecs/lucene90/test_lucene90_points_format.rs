@@ -27,7 +27,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::util::test_util::DefaultCodec;
 use std::fmt::{Display, Formatter};
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Customizes the points writer for the leaf-size tests.
 struct TestLucene90PointsFormat;
 
 #[derive(Clone)]

@@ -25,10 +25,12 @@ use crate::core::index::point_values::Relation;
 use crate::core::util::error::lucene_error::Result;
 use smallvec::SmallVec;
 
-/// 2D geo line implementation represented as a balanced interval tree of edges.
+/// A geographic or Cartesian line represented by a balanced interval tree
+/// of edges. Building the tree takes `O(n log n)` time. [`Self::relate`] may
+/// visit all edges in the worst case but can skip disjoint subtrees.
 ///
-/// [`Line2D`] construction takes `O(n log n)` time for sorting and tree construction.
-/// [`Self::relate`] is `O(n)`, but for most practical lines is much faster than brute force.
+/// The point test includes points on any segment. The segment and triangle
+/// containment methods currently return `false`.
 pub struct Line2D {
   /// Minimum Y of this geometry's bounding box area.
   min_y: f64,
@@ -318,11 +320,12 @@ impl Component2D for Line2D {
   }
 }
 
-/// create a Line2D from the provided LatLon Linestring
+/// Builds the edge tree with longitude as x and latitude as y.
 pub(crate) fn create_from_line(line: &Line) -> Result<Line2D> {
   Line2D::from_line(line)
 }
-/// create a Line2D from the provided XY Linestring
+/// Widens the Cartesian coordinates to `f64` for the edge tree. Temporary
+/// coordinate arrays of up to 16 vertices fit inline.
 pub(crate) fn create_from_xy_line(xy_line: &XYLine) -> Result<Line2D> {
   Line2D::from_xy_line(xy_line)
 }

@@ -24,7 +24,12 @@ use crate::core::store::{IndexInput, IndexOutput};
 use crate::core::util::HasIdentity;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
-/// Encodes/decodes terms, postings, and proximity data.
+/// Reads and writes the terms, postings and proximity data of a segment.
+/// The concrete input and output types follow the directory used to open it.
+///
+/// The format name identifies the reader for previously written fields.
+/// A new choice of format for future segments must still allow older
+/// segments to be read by name through [`Self::for_name`].
 pub trait PostingsFormat: HasIdentity {
   /// Returns this postings format's name.
   fn get_name(&self) -> &str;
@@ -39,11 +44,13 @@ pub trait PostingsFormat: HasIdentity {
   where
     D1: Directory;
   type FieldsProducer<T: IndexInput>: FieldsProducer;
-  /// Reads a segment. **NOTE**: by the time this call returns, it must hold open any files it will need
-  /// to use; else, those files may be deleted. Additionally, required files may be deleted during
-  /// the execution of this call before there is a chance to open them. Under these circumstances,
-  /// the implementation should return an I/O error. I/O errors are expected and will
-  /// automatically cause a retry of the segment opening logic with the newly revised segments.
+  /// Opens a [`FieldsProducer`] for the segment's postings.
+  ///
+  /// Keep all required files open on return. If a file disappears before it
+  /// can be opened, propagate the I/O error. When opening the latest commit,
+  /// segment discovery retries the open only if it finds a newer segments
+  /// generation. Otherwise it returns the original I/O error. Opening a
+  /// specific commit does not follow newer generations.
   fn fields_producer<D1, D2>(
     &self,
     state: &SegmentReadState<D1>,

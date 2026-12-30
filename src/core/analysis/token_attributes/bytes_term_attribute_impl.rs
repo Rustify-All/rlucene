@@ -53,14 +53,14 @@ impl CheckClearAttributesAttribute for BytesTermAttributeImpl {
 impl BytesTermAttributeImpl {
   /// Initializes the attribute without any term bytes.
   pub fn new() -> Self {
-    // TODO is there a better way to do this?
+    // TODO: Can the debug attribute names be derived from the trait bindings?
     #[cfg(any(test, debug_assertions))]
     let mut attribute = HashSet::new();
     #[cfg(any(test, debug_assertions))]
     {
       attribute.insert(<Self as BytesTermAttribute>::ATTRIBUTE_NAME.to_string());
-      // Register the required byte-conversion trait explicitly even though
-      // it is a supertrait of BytesTermAttribute.
+      // Record the byte-conversion trait's name explicitly. Naming
+      // BytesTermAttribute does not include its supertrait in this set.
       attribute.insert(<Self as TermToBytesRefAttribute>::ATTRIBUTE_NAME.to_string());
     }
     Self {

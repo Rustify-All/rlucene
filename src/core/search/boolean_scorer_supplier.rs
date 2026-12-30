@@ -193,7 +193,7 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // three cases: conjunction, disjunction, or mix
+    // Cap the lead cost before choosing a conjunction, a disjunction or a mixture.
     lead_cost = std::cmp::min(lead_cost, self.cost(context, searcher)?);
     let should_empty = self
       .subs
@@ -213,7 +213,7 @@ where
       .map(|v| v.is_empty())
       .unwrap_or(true);
 
-    // pure conjunction
+    // Intersect required clauses, then exclude prohibited matches.
     if should_empty {
       let [filter_v, must_v] = self.subs.get_disjoint_mut([&Occur::Filter, &Occur::Must]);
 
@@ -246,7 +246,7 @@ where
       return Ok(v);
     }
 
-    // pure disjunction
+    // Combine optional clauses under the configured minimum, then apply exclusions.
     if filter_empty && must_empty {
       let opt = Self::opt(
         self
@@ -274,11 +274,8 @@ where
       )?;
       return Ok(v);
     }
-    //
-    // // conjunction-disjunction mix:
-    // // we create the required and optional pieces, and then
-    // Combine the two: if `min_should_match > 0`, use a conjunction because the
-    // // optional side must match. otherwise it's required + optional
+    // For a mix, apply exclusions to the required side. A positive optional minimum makes
+    // both sides mandatory, so intersect them. Otherwise the optional side only adds score.
     let [should_v, must_v, filter_v, must_not_v] = self.subs.get_disjoint_mut([
       &Occur::Should,
       &Occur::Must,
@@ -398,15 +395,12 @@ where
       // TODO: Revisit the density heuristic, including whether sparse disjunctions would benefit
       // from the regular scorer.
       let cost_threshold: i64 = if self.min_should_match <= 1 {
-        // when all clauses are optional, use BooleanScorer aggressively
+        // A single optional match suffices. Try bulk scoring regardless of estimated density.
         -1
       } else {
-        // when a minimum number of clauses should match, BooleanScorer is
-        // going to score all windows that have at least `min_should_match`
-        // matches in the window. But there is no way to know if there is
-        // an intersection (all clauses might match a different doc ID and
-        // there will be no matches in the end) so we should only use
-        // BooleanScorer if matches are very dense
+        // Scorers present in the same window may all match different documents. When
+        // several matches are required, only try bulk scoring at an estimated cost of at
+        // least max_doc / 3 to limit the work spent on empty intersections.
         (self.max_doc as i64) / 3
       };
 
@@ -718,7 +712,8 @@ where
     }
     match self.subs.get_mut(&Occur::Filter) {
       Some(v) if !v.is_empty() => {
-        // Lucene uses the FILTER minimum instead of the MUST minimum when filters exist.
+        // When filters are present, restart the minimum over filters alone. Their minimum
+        // cost replaces the one computed for scoring MUST clauses.
         lead_cost = i64::MAX;
         for ss in v.iter_mut() {
           lead_cost = lead_cost.min(ss.cost(context, searcher)?);
@@ -763,7 +758,7 @@ where
       }
 
       if all_no_scoring_no_two_phase && all_scoring_no_two_phase {
-        // Turn all filters into scoring clauses with a score of zero
+        // Include the filters in the conjunction with zero score. They still constrain matches.
         for filter_scorer in required_no_scoring {
           required_scoring.push(QueryWeightSsScorer::<IRC, SIM>::new(
             ConstantScoreScorer::from_disi(0.0, ScoreMode::Complete, filter_scorer),
@@ -895,9 +890,8 @@ where
       }
 
       if required_scoring.is_empty() {
-        // Scores are needed but we only have a filter clause
-        // BooleanWeight expects that calling score() is ok so we need to wrap
-        // to prevent score() from being propagated
+        // The only required clause is a filter. Return zero when BooleanWeight asks for a
+        // score without attempting to score the underlying filter.
         return Ok(QueryWeightSsScorer::<IRC, SIM>::new(FilterScorerImpl::new(
           req,
         )));
@@ -1012,13 +1006,9 @@ where
     for supplier in optional.iter_mut() {
       optional_scorers.push(supplier.get(lead_cost, context, searcher)?);
     }
-    // Technically speaking, WANDScorer should be able to handle the following 3 conditions now
-    // 1. Any ScoreMode (with scoring or not)
-    // 2. Any minimum competitive score (>= 0).
-    // 3. Any minimum number of optional matches (>= 0).
-    //
-    // However, as WANDScorer uses more complex algorithm and data structure, we would like to
-    // still use DisjunctionSumScorer to handle exhaustive pure disjunctions, which may be faster
+    // Use WAND for top-level top-score collection or when more than one optional clause
+    // must match. It can also handle exhaustive disjunctions, but the simpler sum scorer
+    // avoids WAND’s extra data structures when a single match suffices.
     if (score_mode == ScoreMode::TopScores && top_level_scoring_clause) || min_should_match > 1 {
       if score_mode == ScoreMode::TopScores {
         Ok(QueryWeightSsScorer::<IRC, SIM>::new(
@@ -1051,7 +1041,7 @@ where
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
 {
-  // type Scorer = GetType<SsScorer<LR>>;
+  // Both associated types retain the concrete reader context and similarity.
   type Scorer = QueryWeightSsScorer<IRC, SIM>;
   type BulkScorer = QueryWeightSsBulkScorer<IRC, SIM>;
 
@@ -1079,8 +1069,8 @@ where
         .unwrap_or(true);
 
       if should_empty && must_empty {
-        // no scoring clauses but scores are needed so we wrap the scorer in
-        // a constant score in order to allow early termination
+        // For top scores with only filters and exclusions, expose a constant zero score so
+        // collection can terminate early. Preserve two-phase verification when present.
         if scorer.has_two_phase_iterator() == crate::core::search::scorer::TwoPhaseState::Yes {
           let tpi = scorer;
           return Ok(QueryWeightSsScorer::<IRC, SIM>::new(

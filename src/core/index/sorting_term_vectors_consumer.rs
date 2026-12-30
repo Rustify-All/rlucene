@@ -98,8 +98,8 @@ where
 
     let mut num_fields = vectors.size()?;
     if num_fields == -1 {
-      // The field count is unknown. This loop increments the initial value of -1 for each field
-      // returned by the iterator.
+      // The field count is unknown. This loop starts from the -1 sentinel, so it passes one
+      // less than the number of fields to start_document.
       // TODO: Could we require an accurate field count up front and avoid this extra pass?
       let mut iter = vectors.iterator()?;
       while iter.has_next()? {
@@ -149,8 +149,8 @@ where
 
           let mut num_terms = terms.size()?;
           if num_terms == -1 {
-            // count manually because `Terms::size` is optional.
-            // function
+            // Terms::size is optional. Count terms from zero with a separate iterator before
+            // starting the field, then fetch a fresh iterator to write them.
             num_terms = 0;
             terms_enum = terms.iterator()?;
             while terms_enum.next()?.is_some() {
@@ -240,9 +240,8 @@ where
       state.field_infos.clone(),
       IO_CONTEXT_DEFAULT.as_ref().map_err(Clone::clone)?,
     )?;
-    // Don't pull a merge instance, since merge instances optimize for
-    // sequential access while term vectors will likely be accessed in random
-    // order here.
+    // Read term vectors by original ID in the new document order. A merge instance is
+    // optimized for sequential reads and this order may require random access.
     let mut writer =
       codec
         .term_vectors_format()

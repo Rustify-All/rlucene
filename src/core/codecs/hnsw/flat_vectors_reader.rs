@@ -23,14 +23,12 @@ use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::hnsw::random_vector_scorer::RandomVectorScorer;
 
-/// Reads vectors from an index. When searching this reader, it iterates every vector in the index
-/// and scores them
+/// Provides access to flat vector values and scorers. A caller can score
+/// every vector for a small field or use a separate index such as HNSW
+/// to select the ordinals to score.
 ///
-/// This trait is useful when:
-///
-/// * the number of vectors is small
-/// * when used along side some additional indexing structure that can be used to better search
-///   the vectors (like HNSW).
+/// The default search methods leave the collector unchanged. They do not
+/// initiate a scan of the stored vectors.
 pub trait FlatVectorsReader: KnnVectorsReader + Accountable {
   type FlatVectorsScorer: FlatVectorsScorer;
 
@@ -49,7 +47,7 @@ pub trait FlatVectorsReader: KnnVectorsReader + Accountable {
     B: Bits,
     K: KnnCollector,
   {
-    // don't scan stored field data. If we didn't index it, produce no search results
+    // Leave candidate selection to the search implementation that uses this reader.
     Ok(())
   }
 
@@ -65,22 +63,15 @@ pub trait FlatVectorsReader: KnnVectorsReader + Accountable {
     B: Bits,
     K: KnnCollector,
   {
-    // don't scan stored field data. If we didn't index it, produce no search results
+    // Leave candidate selection to the search implementation that uses this reader.
     Ok(())
   }
 
   type RandomVectorScorerF32<Sim: VectorSimilarity>: RandomVectorScorer;
-  /// Returns a `RandomVectorScorer` for the given field and target vector.
-  ///
-  /// # Arguments
-  /// * `field` - the field to search
-  /// * `target` - the target vector
-  ///
-  /// # Returns
-  /// a `RandomVectorScorer` for the given field and target vector.
-  ///
-  /// # Errors
-  /// if an I/O error occurs when reading from the index.
+  /// Creates a scorer for floating-point vectors in `field`. It compares
+  /// the supplied `target` with a vector selected by ordinal using `similarity`.
+  /// The target must have the field's dimension. Opening the values or
+  /// constructing the scorer may fail.
   fn get_random_vector_scorer_f32<TV, Sim: VectorSimilarity>(
     &self,
     field: &str,
@@ -91,17 +82,10 @@ pub trait FlatVectorsReader: KnnVectorsReader + Accountable {
     TV: Into<Vec<f32>>;
 
   type RandomVectorScorerU8<Sim: VectorSimilarity>: RandomVectorScorer;
-  /// Returns a `RandomVectorScorer` for the given field and target vector.
-  ///
-  /// # Arguments
-  /// * `field` - the field to search
-  /// * `target` - the target vector
-  ///
-  /// # Returns
-  /// a `RandomVectorScorer` for the given field and target vector.
-  ///
-  /// # Errors
-  /// if an I/O error occurs when reading from the index.
+  /// Creates a scorer for byte vectors in `field`. It compares
+  /// the supplied `target` with a vector selected by ordinal using `similarity`.
+  /// The target must have the field's dimension. Opening the values or
+  /// constructing the scorer may fail.
   fn get_random_vector_scorer_u8<TV, Sim: VectorSimilarity>(
     &self,
     field: &str,
@@ -111,10 +95,8 @@ pub trait FlatVectorsReader: KnnVectorsReader + Accountable {
   where
     TV: Into<Vec<u8>>;
 
-  /// Returns an instance optimized for merging. This instance may only be consumed in the thread
-  /// that called `get_merge_instance`.
-  ///
-  /// The default implementation returns `self`
+  /// Returns a reader optimized for merging. Use it only on the thread that requested it.
+  /// The default returns `Ok(None)`, so the caller keeps using the original reader.
   fn get_merge_instance(&self) -> Result<Option<Self>>
   where
     Self: Sized,

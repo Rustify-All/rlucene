@@ -113,6 +113,8 @@ macro_rules! sort_fields {
   }};
 }
 
+/// Marks an unreachable operation on a placeholder implementation. Such types
+/// satisfy generic bounds on paths that never use the corresponding operation.
 #[macro_export]
 macro_rules! dummy_unreachable {
   () => {

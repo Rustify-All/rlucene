@@ -20,7 +20,8 @@ use crate::core::search::query::Query;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// A [`MatchesIterator`] over a single term's postings list
+/// Iterates over the occurrences of a single term in the current document.
+/// Each occurrence spans one position and takes its offsets from the postings.
 pub struct TermMatchesIterator<PE> {
   upto: i32,
   pos: i32,
@@ -31,7 +32,8 @@ impl<PE> TermMatchesIterator<PE>
 where
   PE: PostingsEnum,
 {
-  /// Create a new [`TermMatchesIterator`] for the given term and postings list.
+  /// Takes a postings iterator positioned on a matching document. Its frequency
+  /// determines how many positions to read. Each match refers to `query`.
   pub fn new(mut pe: PE, query: Arc<Query>) -> Result<Self> {
     Ok(TermMatchesIterator {
       upto: pe.freq()?,

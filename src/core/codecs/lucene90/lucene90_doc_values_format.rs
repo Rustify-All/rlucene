@@ -30,112 +30,102 @@ use crate::core::store::{IndexInput, IndexOutput};
 use crate::core::util::HasIdentity;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Lucene 9.0 DocValues format.
+/// Lucene 9.0 doc values format. The `.dvd` file holds data and the `.dvm`
+/// file describes each field's encoding and the locations of its streams.
+/// Each file has its own header and checksum footer.
 ///
-/// Documents that have a value for the field are encoded in a way that it is
-/// always possible to know the ordinal of the current document in the set of
-/// documents that have a value. For instance, say the set of documents that
-/// have a value for the field is `{1, 5, 6, 11}`. When the
-/// iterator is on `6`, it knows that this is the 3rd item of the
-/// set. This way, values can be stored densely and accessed based on their
-/// index at search time. If all documents in a segment have a value for the
-/// field, the index is the same as the doc ID, so this case is encoded
-/// implicitly and is very fast at query time. On the other hand if some
-/// documents are missing a value for the field then the set of documents that
-/// have a value is encoded into blocks. All doc IDs that share the same upper
-/// 16 bits are encoded into the same block with the following strategies:
+/// # Documents with values
 ///
-/// - SPARSE: This strategy is used when a block contains at most 4095
-///   documents. The lower 16 bits of doc IDs are stored as
-///   [`DataOutput::write_short`](crate::core::store::DataOutput::write_short) while
-///   the upper 16 bits are given by the block ID.
-/// - DENSE: This strategy is used when a block contains between 4096 and 65535
-///   documents. The lower bits of doc IDs are stored in a bit set. Advancing <
-///   512 documents is performed using `trailing_zeros` operations while the
-///   index is computed by accumulating the `bitCount` of the visited longs.
-///   Advancing \>= 512 documents is performed by skipping to the start of the
-///   needed 512 document sub-block and iterating to the specific document
-///   within that block. The index for the sub-block that is skipped to is
-///   retrieved from a rank-table positioned before the bit set. The rank-table
-///   holds the origo index numbers for all 512 documents sub-blocks,
-///   represented as an unsigned short for each 128 blocks.
-/// - ALL: This strategy is used when a block contains exactly 65536 documents, meaning that the
-///   block is full. In that case doc IDs do not need to be stored explicitly. This is typically
-///   faster than both SPARSE and DENSE which is a reason why it is preferable to have all
-///   documents that have a value for a field using contiguous doc IDs, for instance by using
-///   `set_index_sort` with a sort.
+/// Values are stored consecutively for the documents that have them.
+/// For document IDs `{1, 5, 6, 11}`, document 6 has zero-based index 2.
+/// The document-set offset in the metadata is `-2` for an empty field
+/// and `-1` when every document has a value. In the latter case the
+/// index is simply the document ID. Neither case needs a stored set.
 ///
-/// Skipping blocks to arrive at a wanted document is either done on an
-/// iterative basis or by using the jump-table stored at the end of the chain of
-/// blocks. The jump-table holds the offset as well as the index for all blocks,
-/// packed in a single long per block.
+/// Other fields use [`IndexedDISI`](super::indexed_disi::IndexedDISI).
+/// The upper 16 bits of a document ID identify a range of 65,536 IDs.
+/// Empty ranges have no block. Each nonempty block uses one of three forms.
 ///
-/// Then the five per-document value types
-/// (Numeric,Binary,Sorted,SortedSet,SortedNumeric) are encoded using the
-/// following strategies:
+/// * **Sparse** stores up to 4,095 low 16-bit IDs in ascending order.
+/// * **Dense** stores 4,096 through 65,535 IDs in a bitmap. With the
+///   default rank power, 128 two-byte counts precede the bitmap. Each
+///   counts the bits set before an interval of 512 IDs. When advancing by
+///   at least eight 64-bit words, the reader can resume at the target
+///   interval's rank. Shorter advances count bits as they read the words.
+///   Trailing zeros locate the next set bit.
+/// * **All** needs just the header. Every ID in the range has a value.
+///   Grouping documents with values through index sorting can make
+///   complete ranges more common.
 ///
-/// [`DocValuesType::Numeric`](crate::core::index::doc_values_type::DocValuesType::Numeric):
+/// An optional jump table follows the sentinel block. Each entry stores a
+/// 32-bit count of preceding documents and a 32-bit relative byte offset.
+/// For jumps of at least two logical blocks the reader can use this table
+/// instead of following consecutive block headers.
 ///
-/// - Delta-compressed: per-document integers written as deltas from the minimum
-///   value, compressed with bitpacking. For more information, see
-///   [`DirectWriter`](crate::core::util::packed::direct_writer::DirectWriter).
-/// - Table-compressed: when the number of unique values is very small (< 256),
-///   and when there are unused "gaps" in the range of values used (such as
-///   [`SmallFloat`](crate::core::util::small_float::SmallFloat)), a lookup table is
-///   written instead. Each per-document entry is instead the ordinal to this
-///   table, and those ordinals are compressed with bitpacking
-///   ([`DirectWriter`](crate::core::util::packed::direct_writer::DirectWriter)).
-/// - GCD-compressed: when all numbers share a common divisor, such as dates,
-///   the greatest common denominator (GCD) is computed, and quotients are
-///   stored using Delta-compressed Numerics.
-/// - Monotonic-compressed: when all numbers are monotonically increasing
-///   offsets, they are written as blocks of bitpacked integers, encoding the
-///   deviation from the expected delta.
-/// - Const-compressed: when there is only one possible value, no per-document
-///   data is needed and this value is encoded alone.
+/// # Numeric values
 ///
-/// Depending on calculated gains, the numbers might be split into blocks of
-/// 16384 values. In that case, a jump-table with block offsets is appended to
-/// the blocks for O(1) access to the needed block.
+/// The writer estimates the cost of the following layouts. The set of
+/// documents with values is recorded separately, even for constant values.
 ///
-/// [`DocValuesType::Binary`](crate::core::index::doc_values_type::DocValuesType::Binary):
+/// * A constant needs zero packed bits. The metadata holds the value itself.
+/// * For at most 256 distinct numbers, a sorted lookup table is used when
+///   packing table indices requires fewer bits than packing the scaled range.
+/// * Otherwise a [`DirectWriter`](crate::core::util::packed::direct_writer::DirectWriter)
+///   packs differences from a base. A common divisor of the differences
+///   allows the writer to pack smaller quotients. The reader multiplies by
+///   that divisor and adds the base. A positive base can be dropped if the
+///   divisor is one and doing so costs no additional bits.
+/// * If the estimated bit count using local ranges is at most 90% of the
+///   field-wide estimate, the writer can use blocks of 16,384 values.
+///   Each block records its width and minimum. Nonconstant blocks also
+///   record the length of their packed data. An appended table of 64-bit
+///   file offsets lets the reader jump to a block directly.
 ///
-/// - Fixed-width Binary: one large concatenated byte sequence is written, along with
-///   the fixed length. Each document's value can be addressed directly with
-///   multiplication (`docID * length`).
-/// - Variable-width Binary: one large concatenated byte sequence is written, along
-///   with end addresses for each document. The addresses are written as
-///   Monotonic-compressed numerics.
-/// - Prefix-compressed Binary: values are written in chunks of 16, with the
-///   first value written completely and other values sharing prefixes. Chunk
-///   addresses are written as Monotonic-compressed numerics. A reverse lookup
-///   index is written from a portion of every 1024th term.
+/// Monotonically increasing addresses use a separate encoding that packs
+/// deviations from a predicted progression. These addresses delimit
+/// variable-length binary values, multivalued lists and dictionary blocks.
 ///
-/// [`DocValuesType::Sorted`](crate::core::index::doc_values_type::DocValuesType::Sorted):
+/// # Binary values
 ///
-/// - Sorted: a mapping of ordinals to deduplicated terms is written as
-///   Prefix-compressed Binary, along with the per-document ordinals written
-///   using one of the numeric strategies above.
+/// The writer concatenates the bytes in document order. For a fixed length,
+/// multiply the document's index among documents with values by the length.
+/// For variable lengths, the address stream starts at zero and includes
+/// each end address. Adjacent entries delimit one value.
 ///
-/// [`DocValuesType::SortedSet`](crate::core::index::doc_values_type::DocValuesType::SortedSet):
+/// # Sorted and sorted-set values
 ///
-/// - Single: if all documents have 0 or 1 value, then data are written like
-///   SORTED.
-/// - SortedSet: a mapping of ordinals to deduplicated terms is written as
-///   Binary, an ordinal list and per-document index into this list are written
-///   using the numeric strategies above.
+/// Sorted values pair one ordinal per document with a dictionary of
+/// distinct terms. A sorted set with at most one value per document uses
+/// the same layout. Otherwise the writer concatenates each document's
+/// sorted ordinals and records the cumulative counts as addresses.
+/// Ordinals can be packed directly without a numeric lookup table.
 ///
-/// [`DocValuesType::SortedNumeric`](crate::core::index::doc_values_type::DocValuesType::SortedNumeric):
+/// The dictionary groups up to 64 terms per block. The first term is
+/// written in full and serves as the LZ4 dictionary for the remaining
+/// entries. Each later term shares a prefix with its predecessor. A byte
+/// encodes the prefix length and suffix length minus one in two nibbles,
+/// with VInt extensions for larger lengths, followed by the suffix bytes.
+/// A reverse index samples every 1,024th term using just enough bytes to
+/// distinguish it from the preceding term. The first key is empty.
 ///
-/// - Single: if all documents have 0 or 1 value, then data are written like
-///   NUMERIC.
-/// - SortedNumeric: a value list and per-document index into this list are
-///   written using the numeric strategies above.
+/// # Sorted numeric values
 ///
-/// # Files:
+/// The numeric stream concatenates the values in document order. When
+/// every document with values has exactly one, the reader can wrap the
+/// single-valued numeric cursor. Otherwise a monotonic address stream
+/// stores the initial zero and the cumulative value count after each
+/// document with values.
 ///
-/// - `.dvd`: DocValues data
-/// - `.dvm`: DocValues metadata
+/// # Optional skip index
+///
+/// Each base interval summarizes documents with values. The target size
+/// defaults to 4,096 documents. A contiguous run of one repeated value can
+/// extend past that size. Eight complete intervals form a higher level,
+/// up to four levels in all. A single level-count byte introduces the
+/// summaries at an interval boundary, highest level first. Each summary
+/// stores maximum and minimum document IDs, maximum and minimum values,
+/// and the document count. The reader can skip an entire range as soon
+/// as its maximum document ID is below the target.
 pub struct Lucene90DocValuesFormat {
   skip_index_interval_size: i32,
   name: &'static str,
@@ -150,7 +140,7 @@ impl Lucene90DocValuesFormat {
   pub const VERSION_START: i32 = 0;
   pub const VERSION_CURRENT: i32 = Self::VERSION_START;
 
-  /// Indicates docvalues type
+  /// Field type tag for numeric doc values in the metadata stream.
   pub const NUMERIC: u8 = 0;
   pub const BINARY: u8 = 1;
   pub const SORTED: u8 = 2;
@@ -170,23 +160,20 @@ impl Lucene90DocValuesFormat {
   pub const TERMS_DICT_REVERSE_INDEX_SIZE: i32 = 1 << Self::TERMS_DICT_REVERSE_INDEX_SHIFT;
   pub const TERMS_DICT_REVERSE_INDEX_MASK: i32 = Self::TERMS_DICT_REVERSE_INDEX_SIZE - 1;
 
-  /// Number of documents in an interval
+  /// Default target number of documents with values in a base interval.
   pub const DEFAULT_SKIP_INDEX_INTERVAL_SIZE: i32 = 4096;
 
-  /// Bytes on an interval:
-  ///   * 1 byte : number of levels
-  ///   * 16 bytes: min / max value,
-  ///   * 8 bytes:  min / max docID
-  ///   * 4 bytes: number of documents
+  /// Size of a base interval with one level. A level-count byte precedes
+  /// two 32-bit document IDs, two 64-bit values and a 32-bit document count.
+  /// Additional levels at the same boundary share the level-count byte.
   pub const SKIP_INDEX_INTERVAL_BYTES: i64 = 29;
 
-  /// Number of intervals represented as a shift to create a new level, this
-  /// is 1 << 3 == 8 intervals.
+  /// Each higher level groups `1 << 3` complete intervals of the preceding level.
   pub const SKIP_INDEX_LEVEL_SHIFT: usize = 3;
 
-  /// Max number of levels
-  /// Increasing this number increases how much heap we need at index time.
-  /// We currently need (1 * 8 * 8 * 8) = 512 accumulators on heap
+  /// Maximum number of levels. Four levels let one top-level summary cover
+  /// 512 base intervals. The writer buffers up to that many base summaries
+  /// before flushing, so adding levels increases memory use.
   pub const SKIP_INDEX_MAX_LEVEL: usize = 4;
 
   pub fn new() -> Result<Self> {
@@ -285,8 +272,9 @@ impl DocValuesFormat for Lucene90DocValuesFormat {
     }
   }
 }
-/// Number of bytes to skip when skipping a level. It does not take into account
-/// the current interval that is being read.
+/// Bytes to skip after reading the level count and the selected level's
+/// maximum document ID. Includes the remainder of that summary and all
+/// lower-level data covered by the skipped range.
 pub static SKIP_INDEX_JUMP_LENGTH_PER_LEVEL: LazyLock<
   [i64; Lucene90DocValuesFormat::SKIP_INDEX_MAX_LEVEL],
 > = LazyLock::new(|| {
@@ -300,7 +288,7 @@ pub static SKIP_INDEX_JUMP_LENGTH_PER_LEVEL: LazyLock<
     // Nodes added by new level
     arr[level] += (1i32 << (level * Lucene90DocValuesFormat::SKIP_INDEX_LEVEL_SHIFT)) as i64
       * Lucene90DocValuesFormat::SKIP_INDEX_INTERVAL_BYTES;
-    // Remove the byte levels added in the previous level
+    // Summaries at the same boundary share a single level-count byte.
     arr[level] -= (1i32 << ((level - 1) * Lucene90DocValuesFormat::SKIP_INDEX_LEVEL_SHIFT)) as i64;
   }
   arr

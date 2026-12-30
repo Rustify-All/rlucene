@@ -1165,8 +1165,8 @@ impl Terms for SeedTerms {
 
 /// A fixed seed always reproduces the same sequence of random postings.
 pub struct SeedPostings {
-  // Used only to generate docIDs; this way if you pull w/
-  // or w/o positions you get the same doc ID sequence:
+  // Keep document ID generation independent of position generation.
+  // Requesting positions must not change the sequence of documents.
   doc_random: StdRng,
   random: StdRng,
   pub doc_freq: i32,

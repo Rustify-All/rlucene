@@ -18,9 +18,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::fixed_bit_set::FixedBitSet;
 use crate::core::util::sparse_fixed_bit_set::SparseFixedBitSet;
 
-/// Random access supported by bit-set iterators.
-/// Ordinary iterators keep the defaults; ownership wrappers forward these methods
-/// only when they preserve the underlying iterator capability.
+/// Random access supported by bit-set iterators. Ordinary iterators keep the defaults.
+/// Wrappers forward these methods only when they preserve random access.
 pub trait BitSetIteratorAccess {
   fn is_bit_iter(&self) -> bool {
     false
@@ -87,52 +86,36 @@ pub trait DocIdSetIterator: DocIdSetIteratorExtensions + BitSetIteratorAccess {
   /// - [`NO_MORE_DOCS`] if the iterator has been exhausted.
   /// - Otherwise, it returns the document ID it is currently on.
   fn doc_id(&self) -> i32;
-  /// Advances to the next document in the set and returns the document ID it
-  /// is currently on, or [`NO_MORE_DOCS`] if there are no more documents
-  /// in the set.
-  ///
-  /// # Note
-  /// After the iterator has been exhausted, you should not call this method,
-  /// as it may result in undefined behavior.
+  /// Moves to the next document and returns its ID, or [`NO_MORE_DOCS`] at the end.
+  /// Do not call this method again after exhaustion. Implementations need not handle
+  /// another call and may, for example, fail a debug assertion.
   fn next_doc(&mut self) -> Result<i32>;
-  /// Advances to the first document beyond the current one whose document
-  /// number is greater than or equal to the `target`, and returns the
-  /// document number itself. If `target` is greater than the
-  /// highest document number in the set, the iterator is exhausted, and
-  /// [`NO_MORE_DOCS`] is returned.
+  /// Advances to the first document with ID at least `target`. Returns
+  /// [`NO_MORE_DOCS`] and exhausts the iterator if there is no such document.
   ///
-  /// # Undefined Behavior
-  /// The behavior of this method is **undefined** when called with `target <=
-  /// current`, or after the iterator has been exhausted. Both cases may
-  /// result in unpredictable behavior.
+  /// Call this only before exhaustion and with `target` strictly greater than
+  /// the current ID. Implementations need not handle other calls consistently.
   ///
-  /// # Behavior for `target > current`
-  /// When `target > current`, it behaves similarly to:
+  /// For a supported advance the result is equivalent to the following loop,
+  /// though implementations may skip many documents at once.
   ///
   /// ```text
-  /// fn advance(target: i32) -> i32 {
-  ///     let mut doc;
-  ///     while {
-  ///         doc = next_doc();
-  ///         doc < target
-  ///     } {}
-  ///     doc
+  /// loop {
+  ///     let doc = self.next_doc()?;
+  ///     if doc >= target {
+  ///         return Ok(doc);
+  ///     }
   /// }
   /// ```
   ///
-  /// Some implementations may be significantly more efficient than this.
-  ///
-  /// # Note
-  /// This method may be called with [`NO_MORE_DOCS`] for efficiency
-  /// by some Scorers. If your implementation cannot efficiently determine
-  /// that it should exhaust, it is recommended to check for this value in
-  /// each call to this method.
+  /// Scorers may pass [`NO_MORE_DOCS`] to request immediate exhaustion. Consider
+  /// checking this target explicitly if exhausting the iterator would be costly.
+  /// The default implementation returns a not-implemented error. Implementations
+  /// can delegate to [`Self::slow_advance`] for the linear fallback.
   fn advance(&mut self, _target: i32) -> Result<i32> {
     Err(LuceneError::not_implemented(""))
   }
-  /// A slow (linear) implementation of [`advance`](DocIdSetIterator::advance)
-  /// that relies on [`next_doc`](DocIdSetIterator::next_doc) to move
-  /// beyond the target position.
+  /// Repeatedly calls [`Self::next_doc`] until the returned ID is at least `target`.
   fn slow_advance(&mut self, target: i32) -> Result<i32> {
     debug_assert!(self.doc_id() < target);
     let mut doc;
@@ -144,10 +127,9 @@ pub trait DocIdSetIterator: DocIdSetIteratorExtensions + BitSetIteratorAccess {
     }
     Ok(doc)
   }
-  /// Returns the estimated cost of this [`DocIdSetIterator`].
-  /// This is generally an upper bound on the number of documents this
-  /// iterator might match, but it may also be a rough heuristic, a
-  /// hardcoded value, or otherwise completely inaccurate.
+  /// Estimates the cost of iteration, usually an upper bound on the number of
+  /// matching documents. A heuristic or fixed estimate can be inaccurate. The
+  /// default returns a not-implemented error.
   fn cost(&self) -> Result<i64> {
     Err(LuceneError::not_implemented(""))
   }
@@ -224,15 +206,7 @@ impl DocIdSetIterator for AllDISI {
   }
 }
 
-/// A [`DocIdSetIterator`] that matches a range of documents from `min_doc_id`
-/// (inclusive) to `max_doc_id` (exclusive).
-///
-/// # Parameters
-/// - `min_doc_id`: The minimum document ID to match (inclusive).
-/// - `max_doc_id`: The maximum document ID to match (exclusive).
-///
-/// # See Also
-/// - [`DocIdSetIterator`]
+/// Iterates over `min_doc..max_doc`. Construction requires `0 <= min_doc < max_doc`.
 pub struct RangeDISI {
   doc: i32,
   min_doc: i32,

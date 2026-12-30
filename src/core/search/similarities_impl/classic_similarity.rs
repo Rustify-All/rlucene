@@ -20,8 +20,8 @@ use crate::core::search::similarities_impl::tf_idf_similarity::{
   TFIDFSimilarity, TFIDFSimilarityBase, TFIDFSubEnum,
 };
 use crate::core::search::term_statistics::TermStatistics;
-/// Expert: Historical scoring implementation. You might want to consider using
-/// [`BM25Similarity`](crate::core::search::similarities_impl::bm25_similarity::BM25Similarity) instead, which is generally considered superior to TF-IDF.
+/// Lucene’s classic TF-IDF components. [`new`] wraps them in a [`TFIDFSimilarity`].
+/// The default searcher uses [`BM25Similarity`](crate::core::search::similarities_impl::bm25_similarity::BM25Similarity).
 #[derive(Clone)]
 pub struct ClassicSimilarity;
 pub fn new() -> TFIDFSimilarity {
@@ -48,11 +48,12 @@ impl TFIDFSimilarityBase for ClassicSimilarity {
 
   /// Computes `ln((doc_count + 1) / (doc_freq + 1)) + 1`.
   fn idf(&self, doc_freq: i64, doc_count: i64) -> f32 {
-    // Add in i64 precision before converting to f64.
+    // Apply the wrapping i64 increments before converting the counts to f64.
     ((doc_count.wrapping_add(1) as f64 / doc_freq.wrapping_add(1) as f64).ln() + 1.0) as f32
   }
 
-  /// Experimental length normalization, computed as `1 / sqrt(num_terms)`.
+  /// Computes `1 / sqrt(num_terms)` from a decoded field length when the scorer
+  /// builds its normalization table.
   fn length_norm(&self, num_terms: i32) -> f32 {
     (1.0f64 / (num_terms as f64).sqrt()) as f32
   }

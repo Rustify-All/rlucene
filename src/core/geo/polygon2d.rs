@@ -190,7 +190,8 @@ impl Component2D for Polygon2D {
         return Ok(Relation::CellOutsideQuery);
       }
     }
-    // Check each corner first. Finding one to three inside avoids a slower edge check.
+    // Stop counting as soon as partial containment is certain. Only zero
+    // or four contained corners need the extra edge tests.
     let num_corners = self.number_of_corners(min_x, max_x, min_y, max_y);
     if num_corners == 4 {
       if self.tree.crosses_box(min_x, max_x, min_y, max_y, true) {
@@ -474,7 +475,7 @@ impl Component2D for Polygon2D {
     Ok(relation)
   }
 }
-/// Builds a Polygon2D from LatLon polygon
+/// Builds the geographic shell edge tree and a separate component for any holes.
 pub(crate) fn create_from_polygon(polygon: &Polygon) -> Result<Polygon2D> {
   let holes = if polygon.get_holes().is_empty() {
     None
@@ -486,7 +487,7 @@ pub(crate) fn create_from_polygon(polygon: &Polygon) -> Result<Polygon2D> {
   Polygon2D::from_polygon(polygon, holes)
 }
 
-/// Builds a Polygon2D from XY polygon
+/// Builds the Cartesian shell edge tree and a separate component for any holes.
 pub(crate) fn create_from_xy_polygon(xy_polygon: &XYPolygon) -> Result<Polygon2D> {
   let holes = if xy_polygon.get_holes().is_empty() {
     None

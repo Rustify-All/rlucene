@@ -52,13 +52,11 @@ pub trait PostingsWriterBase: Closeable {
     D1: Directory,
     IO: IndexOutput;
 
-  /// Write all postings for one term; use the provided [`TermsEnum`] to pull
-  /// a [`PostingsEnum`]. This
-  /// method should not re-position the `terms_enum`! It is already
-  /// positioned on the term that should be written. This method must set the
-  /// bit in the provided [`FixedBitSet`] for every docID written. If no
-  /// docs were written, this method should return `None`, and the terms
-  /// dict will skip the term.
+  /// Pulls postings from the [`TermsEnum`] already positioned on this term.
+  /// Leave that cursor on the term and mark each written document in
+  /// `docs_seen`. Return the optional postings iterator for reuse and the
+  /// term state for the dictionary. When no documents were written, return
+  /// `None` for the state so the dictionary skips the term.
   fn write_term<N, PE, T>(
     &mut self,
     term: &BytesRef<Vec<u8>>,
@@ -72,11 +70,10 @@ pub trait PostingsWriterBase: Closeable {
     PE: PostingsEnum,
     T: TermsEnum<PostingsEnum = PE>;
 
-  /// Encode metadata as `&[i64]` and `&[u8]`. `absolute` controls whether the
-  /// current term is delta encoded according to the latest term. Usually
-  /// elements in `longs` are file pointers, so each one always increases
-  /// when a new term is consumed. `out` is used to write generic bytes,
-  /// which are not monotonic.
+  /// Writes this term's postings metadata to `out`. With `absolute` set,
+  /// encode an entry the reader can decode without the previous state.
+  /// Otherwise the codec can encode file pointers as increments from the
+  /// previous term and write other metadata alongside them in the same stream.
   fn encode_term<DO>(
     &mut self,
     out: &mut DO,

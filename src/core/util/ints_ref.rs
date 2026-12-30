@@ -24,31 +24,16 @@ use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-/// A generic, slice-like reference over an integer array with offset and
-/// length.
+/// A range of `i32` values in a backing buffer. Only the `length` entries starting
+/// at `offset` participate in comparisons.
 ///
-/// `IntsRef<AV>` provides a flexible abstraction for referencing a sub-slice of
-/// integers, where `AV` is a container implementing [`SharedAccessVec<i32>`].
-///
-/// This design supports different memory access models:
-///
-/// - **Single-threaded, shared ownership:**   Use `Rc<RefCell<Vec<i32>>>` as
-///   the `AV` type. This allows multiple parts of the program to mutate the
-///   same underlying data safely in a single-threaded context.
-///
-/// - **Multi-threaded, locked access:** Use `Arc<Mutex<Vec<i32>>>` for
-///   safe concurrent access and mutation across threads.
-///
-/// - **No sharing / performance-focused:**   Use plain `Vec<i32>` if the data
-///   is owned locally and doesn’t need to be shared. This offers the best
-///   performance with no synchronization overhead.
-///
-/// The generic `AccessVec` trait provides unified access for all three
-/// modes, abstracting over access, mutation, cloning, and construction.
-/// Represents an `i32` slice as an offset and length into an existing buffer.
+/// [`SharedAccessVec`] provides read access to the integers. The buffer may be
+/// owned (`Vec<i32>`), borrowed or owned (`Cow<'_, Vec<i32>>`), or shared
+/// (`Rc<Vec<i32>>` or `Arc<Vec<i32>>`). Cloning the reference follows the
+/// buffer's clone semantics.
 #[derive(Debug)]
 pub struct IntsRef<AV> {
-  /// The contents of the IntsRef
+  /// Backing buffer, which may extend beyond the referenced range.
   pub ints: AV,
   /// Offset of first valid integer.
   pub offset: usize,
@@ -64,7 +49,8 @@ where
   }
 }
 impl IntsRef<Arc<Vec<i32>>> {
-  /// compare: same bytes reference, same offset, same length
+  /// Tests whether both references share the same `Arc` allocation. For shared buffers
+  /// a debug assertion requires identical ranges. Use `ints_equals` to compare contents.
   pub fn equals(a: &IntsRef<Arc<Vec<i32>>>, b: &IntsRef<Arc<Vec<i32>>>) -> bool {
     let v = Arc::ptr_eq(&a.ints, &b.ints);
     // Check reference equality: if the backing array reference is the same,
@@ -84,7 +70,7 @@ impl<AV> IntsRef<AV>
 where
   AV: SharedAccessVec<i32>,
 {
-  /// Create an IntsRef with `EMPTY_INTS`.
+  /// Creates an empty reference at offset zero.
   pub fn new() -> Self {
     IntsRef {
       ints: AV::new(),
@@ -93,7 +79,8 @@ where
     }
   }
 
-  /// Create an IntsRef pointing to a new array of size `capacity`.
+  /// Creates a zero-length reference backed by `capacity` zeroes. The `Rc` and `Arc`
+  /// buffers do not support this allocation and return an error.
   pub fn with_capacity(capacity: usize) -> Result<Self> {
     Ok(IntsRef {
       ints: AV::with_len(capacity, || 0)?,
@@ -101,6 +88,7 @@ where
       length: 0,
     })
   }
+  /// Takes the buffer and selects the range starting at `offset` without copying it.
   pub fn from_slice(ints: AV, offset: usize, length: usize) -> Self {
     let instance = IntsRef {
       ints,
@@ -111,7 +99,7 @@ where
     debug_assert!(matches!(instance.is_valid(), Ok(true)));
     instance
   }
-  /// Performs internal consistency checks. Always returns true (or Error)
+  /// Returns `Ok(true)` if the range fits in the buffer, or an error otherwise.
   pub fn is_valid(&self) -> Result<bool> {
     self.ints.access(|ints| {
       if self.length > ints.len() {
@@ -139,6 +127,7 @@ where
       Ok(true)
     })
   }
+  /// Compares the referenced integer sequences independently of their storage.
   pub fn ints_equals(&self, other: &IntsRef<AV>) -> bool {
     with_other!(self.ints, other.ints, |ints_bytes, other_bytes| {
       let self_slice = &ints_bytes[self.offset..(self.offset + self.length)];

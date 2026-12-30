@@ -454,8 +454,10 @@ impl<PV, ND> DistanceScorer<PV, ND> {
     (self.boost as f64
       * (self.query_meta.pivot_distance / (self.query_meta.pivot_distance + distance))) as f32
   }
-  /// Inverting the score computation is very hard due to all potential rounding errors,
-  /// so we binary search the maximum distance. The limit is set to 1 meter.
+  /// Finds a distance that still meets `min_score` using the same rounded
+  /// score as collection. If the previous bound fails, bisect until the
+  /// passing and failing distances are at most one meter apart and return
+  /// the passing endpoint.
   fn compute_max_distance(&self, min_score: f32, previous_max_distance: f64) -> f64 {
     debug_assert!(self.score_with_distance(0.0) >= min_score);
 
@@ -517,7 +519,8 @@ where
     }
 
     self.set_min_competitive_score_counter += 1;
-    // We sample the calls to this method as it is expensive to recalculate the iterator.
+    // After the first 256 updates, reconsider the expensive iterator rebuild
+    // only on calls whose low five counter bits are all set.
     if self.set_min_competitive_score_counter > 256
       && (self.set_min_competitive_score_counter & 0x1f) != 0x1f
     {
@@ -531,8 +534,8 @@ where
       return Ok(());
     }
 
-    // Use an enclosing box for a cheaper candidate filter. The scorer still computes exact
-    // distances for the surviving documents.
+    // Use the box to narrow the candidate set. Scoring still uses the
+    // nearest encoded doc value and its haversine distance in meters.
     let box_ = Rectangle::from_point_distance(
       self.query_meta.origin_lat,
       self.query_meta.origin_lon,

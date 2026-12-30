@@ -30,6 +30,7 @@ pub struct IntBlockPool<A = AllocatorIntEnum> {
   pub(crate) int_upto: i32,
   /// Current head offset.
   pub(crate) int_offset: i32,
+  /// Allocates and recycles integer blocks for the pool.
   allocator: A,
 }
 impl Default for IntBlockPool {

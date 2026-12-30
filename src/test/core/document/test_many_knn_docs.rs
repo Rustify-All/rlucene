@@ -52,10 +52,10 @@ mod monster {
     iwc.set_codec(TestUtil::always_knn_vectors_format(
       Lucene99HnswVectorsFormat::with_graph_para(128, DEFAULT_BEAM_WIDTH)?,
     ));
-    iwc.set_ram_buffer_size_mb(64.0); // Use a 64MB buffer to create larger initial segments.
+    iwc.set_ram_buffer_size_mb(64.0); // Use a 64 MiB flush threshold for larger initial segments.
     let mut mp = TieredMergePolicy::new();
     mp.set_max_merge_at_once(256)?; // Allow up to 256 segments per merge.
-    mp.set_segments_per_tier(256.0)?; // Defer graph rebuilds until the final merge if possible.
+    mp.set_segments_per_tier(256.0)?; // Allow more segments per tier to reduce intermediate graph rebuilds.
     iwc.set_merge_policy(mp);
     let field_name = "field";
     let similarity_function = VectorSimilarityFunction::DotProduct;
@@ -82,7 +82,8 @@ mod monster {
       iw.add_document(&mut doc)?;
     }
 
-    // Merge to single segment and then verify.
+    // Merge to one segment and reopen the committed index. A query asking for
+    // ten neighbors must fill the five result slots requested by the searcher.
     iw.force_merge(1)?;
     iw.commit()?;
     let searcher = new_searcher_with_reader(directory_reader::open(dir.clone())?)?;

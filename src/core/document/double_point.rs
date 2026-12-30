@@ -49,7 +49,7 @@ use std::fmt;
 /// * [`new_exact_query`](Self::new_exact_query) for matching an exact 1D point.
 /// * [`new_set_query`](Self::new_set_query) for matching a set of 1D values.
 /// * [`new_range_query`](Self::new_range_query) for matching a 1D range.
-/// * [`new_range_query`](Self::new_range_query) for matching points/ranges in
+/// * [`new_range_query_n`](Self::new_range_query_n) for matching points/ranges in
 ///   n-dimensional space.
 ///
 /// See also [`PointValues`](crate::core::index::point_values::PointValues).
@@ -75,11 +75,11 @@ impl DoublePoint {
     Ok(DoublePoint { parent_field })
   }
 
-  /// Return the least double that compares greater than `d` consistently with `f64` comparison.
-  /// The only difference with [`f64::next_up`] is that this method returns `+0.0` when the argument
-  /// is `-0.0`.
+  /// Returns `+0.0` for `-0.0` because the two zeros are adjacent in
+  /// index order. Otherwise delegates to [`f64::next_up`], including for
+  /// NaN and positive infinity.
   pub fn next_up(d: f64) -> f64 {
-    // -0.0d
+    // Compare bits because ordinary equality treats both zeros alike.
     if d.to_bits() == 0x8000_0000_0000_0000u64 {
       0.0
     } else {
@@ -87,9 +87,9 @@ impl DoublePoint {
     }
   }
 
-  /// Return the greatest double that compares less than `d` consistently with `f64` comparison.
-  /// The only difference with [`f64::next_down`] is that this method returns `-0.0` when the
-  /// argument is `+0.0`.
+  /// Returns `-0.0` for `+0.0` because the two zeros are adjacent in
+  /// index order. Otherwise delegates to [`f64::next_down`], including for
+  /// NaN and negative infinity.
   pub fn next_down(d: f64) -> f64 {
     if d.to_bits() == 0u64 {
       -0.0
@@ -104,7 +104,8 @@ impl DoublePoint {
     field_type.freeze();
     Ok(field_type)
   }
-  /// Change the values of this field
+  /// Replaces all coordinates. The number of dimensions must match the
+  /// original point, even when its previous bytes have been taken.
   pub fn set_double_values<P>(&mut self, point: P) -> Result<()>
   where
     P: AsRef<[f64]>,
@@ -167,15 +168,10 @@ impl DoublePoint {
     NumericUtils::sortable_long_to_double(NumericUtils::sortable_bytes_to_long(value, offset))
   }
 
-  /// Create a query for matching an exact `f64` value.
-  ///
-  /// This is for simple one-dimension points. For multidimensional points, use
-  /// [`new_range_query_n`](Self::new_range_query_n) instead.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `value` - Double value.
+  /// Matches a one-dimensional value by using identical inclusive bounds.
+  /// The encoding distinguishes `-0.0` from `+0.0` and maps all NaNs to one
+  /// value. For a multidimensional point, pass the same coordinates as both
+  /// bounds of [`Self::new_range_query_n`].
   pub fn new_exact_query<T>(field: T, value: f64) -> Result<PointRangeQuery>
   where
     T: Into<String>,
@@ -183,24 +179,14 @@ impl DoublePoint {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a range query for `f64` values.
+  /// Matches a one-dimensional inclusive range in the index's sortable
+  /// order. Negative zero precedes positive zero. NaNs share one encoding
+  /// after positive infinity. Use `f64::NEG_INFINITY` or `f64::INFINITY`
+  /// to extend the range to either end of the non-NaN values.
   ///
-  /// This is for simple one-dimension ranges. For multidimensional ranges, use
-  /// [`new_range_query_n`](Self::new_range_query_n) instead.
-  ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value = f64::NEG_INFINITY` or `upper_value = f64::INFINITY`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass [`Self::next_up`] with the lower value or
-  /// [`Self::next_down`] with the upper value.
-  ///
-  /// Range comparisons are consistent with `f64` comparison.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
+  /// For an exclusive finite bound, use [`Self::next_up`] on the lower
+  /// bound or [`Self::next_down`] on the upper bound. For multiple dimensions,
+  /// use [`Self::new_range_query_n`].
   pub fn new_range_query<T>(field: T, lower_value: f64, upper_value: f64) -> Result<PointRangeQuery>
   where
     T: Into<String>,
@@ -235,23 +221,12 @@ impl DoublePoint {
     )
   }
 
-  /// Create a range query for n-dimensional `f64` values.
-  ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value[i] = f64::NEG_INFINITY` or `upper_value[i] = f64::INFINITY`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass `f64::next_up(lower_value[i])` or
-  /// `f64::next_down(upper_value[i])`.
-  ///
-  /// Range comparisons are consistent with `f64` comparison.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
-  ///
-  /// Lower and upper bounds may independently use arrays, vectors, or slices.
+  /// Matches points within an inclusive box in the same sortable order as
+  /// [`Self::new_range_query`]. Supply equally many lower and upper coordinates,
+  /// each as an array, vector or slice. For each dimension, use
+  /// `f64::NEG_INFINITY` or `f64::INFINITY` for either extreme of the
+  /// non-NaN values. Use [`Self::next_up`] or [`Self::next_down`] to exclude
+  /// a finite lower or upper bound while respecting signed zero.
   pub fn new_range_query_n<T, L, U>(
     field: T,
     lower_value: L,

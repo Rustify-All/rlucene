@@ -45,7 +45,8 @@ use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-/// Holds core readers that are shared (unchanged) when SegmentReader is cloned or reopened
+/// Owns codec readers for the immutable parts of a segment. Reopened segment
+/// readers can share this core while using different live documents or DocValues.
 pub(crate) struct SegmentCoreReaders<I>
 where
   I: IndexInput<IndexInput = I> + Send + Sync,
@@ -61,8 +62,8 @@ where
   pub(crate) knn_vectors_reader: Option<Arc<CodecKnnVectorsReader<I>>>,
   pub(crate) cfs_reader: Option<DefaultCompoundReaderImpl<I>>,
   pub(crate) segment: Arc<str>,
-  /// fieldinfos for this core: means gen=-1. this is the exact fieldinfos these codec components saw at write.
-  /// in the case of DV updates, SR may hold a newer version.
+  /// Original field metadata read with an empty suffix. The shared codecs use this
+  /// view even when a reopened segment reader sees updated DocValues generations.
   pub(crate) core_field_infos: Arc<FieldInfos>,
   pub(crate) cache_helper: SegmentCoreReadersCacheHelperImpl,
 }
@@ -302,7 +303,7 @@ where
 pub struct SegmentCoreReadersCacheHelperImpl {
   cache_key: CacheKey,
   core_closed_listeners: ClosedListenerList,
-  // Bound per reader, since readers with different lifetimes may share a core.
+  // Bind a helper to its reader’s open state while sharing the core key and listeners.
   reader_state: Option<IndexReaderBase>,
 }
 impl Default for SegmentCoreReadersCacheHelperImpl {

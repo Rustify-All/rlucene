@@ -20,18 +20,18 @@ use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::fmt::Display;
 
-/// Reads at absolute positions without exposing a sequential cursor.
-/// Implementations may keep internal caches. Sharing across threads requires
-/// an implementation that is also `Sync`.
+/// Reads at absolute positions without requiring callers to manage a cursor.
+/// An implementation can update internal cursors or caches. Sharing across
+/// threads requires an implementation that is also `Sync`.
 pub trait RandomAccessInput {
   /// The number of bytes in the file.
   fn length(&self) -> Result<usize>;
   /// Reads the byte at `pos`. See [`DataInput::read_byte`](crate::core::store::DataInput::read_byte).
   fn read_byte(&self, pos: usize) -> Result<u8>;
-  /// Reads `len` bytes starting at `pos`, borrowing them from the input or
-  /// returning an owned copy.
-  /// Borrowed bytes must remain valid and unchanged for the lifetime of the result,
-  /// including across other shared reads. Mutable caches return owned snapshots.
+  /// Reads `len` bytes at `pos`. The default checks the end position for overflow
+  /// and EOF, then reads individual bytes into an owned vector. Implementations
+  /// may borrow immutable storage if its contents remain valid and unchanged
+  /// across shared reads for the full lifetime of the result.
   fn read_bytes(&self, pos: usize, len: usize) -> Result<Cow<'_, [u8]>> {
     let end = pos
       .checked_add(len)
@@ -60,9 +60,8 @@ pub trait RandomAccessInput {
   /// See [`IndexInput::prefetch`].
   fn prefetch(&self, pos: usize, len: usize) -> Result<()>;
 
-  /// Returns a hint whether all the contents of this input are resident in physical memory.
-  ///
-  /// See [`IndexInput::is_loaded`].
+  /// Estimates whether all pages are resident. The default returns `Ok(None)`
+  /// when residency is unknown. See [`IndexInput::is_loaded`].
   fn is_loaded(&self) -> Result<Option<bool>> {
     Ok(None)
   }

@@ -19,18 +19,20 @@ use crate::core::store::IOContext;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// Holder struct for common parameters used during read.
+/// Shared inputs for opening the codec files of one segment or generation.
 pub struct SegmentReadState<'a, D> {
   /// Directory where this segment is read from.
   pub directory: &'a D,
 
-  /// FieldInfos describing all fields in this segment.
+  /// Metadata for the fields relevant to this reader. An update generation may
+  /// contain just one field.
   pub field_infos: Arc<FieldInfos>,
 
-  /// IOContext to pass to Directory::open_input.
+  /// I/O context to use when opening input files.
   pub context: &'a IOContext,
 
-  /// Unique suffix for any postings files read for this segment.
+  /// File-name suffix selecting a format or update generation. The base files
+  /// can use an empty suffix.
   pub segment_suffix: Cow<'a, str>,
 }
 
@@ -40,7 +42,7 @@ impl<'a, D> SegmentReadState<'a, D> {
     Self::with_suffix(directory, field_infos, context, "")
   }
 
-  /// Creates a SegmentReadState with a custom segment suffix.
+  /// Creates a read state with a borrowed or owned suffix.
   pub fn with_suffix<S>(
     directory: &'a D,
     field_infos: Arc<FieldInfos>,
@@ -72,8 +74,7 @@ impl<'a, D> SegmentReadState<'a, D> {
     )
   }
 
-  /// Creates a copy of an existing SegmentReadState with a different segment
-  /// suffix.
+  /// Reuses the directory, field metadata and I/O context with a different borrowed suffix.
   pub fn copy_with_suffix(other: &SegmentReadState<'a, D>, segment_suffix: &'a str) -> Self {
     Self {
       directory: other.directory,

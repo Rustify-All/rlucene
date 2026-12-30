@@ -36,23 +36,18 @@ use crate::test_framework::core::util::failure_context::{
   ExecutionMethod, ExecutionOwner, ExecutionScope,
 };
 
-/// Lucene 9.0 live docs format
+/// Lucene 9.0 live document format.
 ///
-/// The `.liv` file is optional, and only exists when a segment contains
-/// deletions.
+/// The optional `.liv` file records deletions for one segment. It stays outside
+/// the compound file so a new deletion generation can be written separately.
+/// The base-36 generation is the suffix in the index header and, for nonzero
+/// generations, in the file name.
 ///
-/// Although per-segment, this file is maintained exterior to compound segment
-/// files.
-///
-/// Deletions (`.liv`) -> `IndexHeader`, `Generation`, [`Bits`]
-///
-/// - `SegmentHeader` ->
-///   [`CodecUtil::write_index_header`](CodecUtil::write_index_header)
-/// - [`Bits`] -> <[`Int64`](crate::core::store::data_output::DataOutput::write_long)>
-///   <sup>LongCount</sup>
-///
-/// [`CodecUtil::write_index_header`](CodecUtil::write_index_header)
-/// [`DataOutput::write_long`](crate::core::store::data_output::DataOutput::write_long)
+/// [`CodecUtil::write_index_header`] is followed by one 64-bit word per group
+/// of up to 64 documents, then [`CodecUtil::write_footer`]. Document `d` is
+/// live if bit `d % 64` of word `d / 64` is set. Unused high bits in the last
+/// word are zero. The reader derives the word count from `max_doc` and checks
+/// the number of cleared document bits against the segment's deletion count.
 pub struct Lucene90LiveDocsFormat;
 
 impl Default for Lucene90LiveDocsFormat {
@@ -103,6 +98,8 @@ impl Lucene90LiveDocsFormat {
         output.write_long(word)?;
       }
       if trailing_bits != 0 {
+        // Mask unused bits before counting and writing the last partial word.
+        // Only bits belonging to documents contribute to the live count.
         let word = words[full_words] & ((1u64 << trailing_bits) - 1) as i64;
         live_count += word.count_ones() as usize;
         output.write_long(word)?;

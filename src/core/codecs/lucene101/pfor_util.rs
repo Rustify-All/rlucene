@@ -20,7 +20,9 @@ use crate::core::store::{DataInput, DataOutput, IndexInput};
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::long_heap::LongHeap;
 use crate::core::util::packed::PackedInts;
-/// Utility struct to encode sequences of 128 small positive integers.
+/// Encodes blocks of 128 nonnegative integers. A block can store up to
+/// seven exceptional values using a byte for the index and a byte for
+/// the patch applied to each value.
 pub(crate) struct PForUtil {
   for_util: ForUtil,
   top: Option<LongHeap>,
@@ -63,7 +65,9 @@ impl PForUtil {
       true
     }
   }
-  /// Encode 128 integers from `ints` into `out`.
+  /// Encodes 128 values into `out`, using `ints` as scratch space.
+  /// The header's high three bits give the number of exceptions. The low
+  /// five bits give the packed width, or zero for a single repeated VInt.
   pub(crate) fn encode<O>(&mut self, ints: &mut [i32], out: &mut O) -> Result<()>
   where
     O: DataOutput,
@@ -109,8 +113,8 @@ impl PForUtil {
     }
 
     let max_bits_required = PackedInts::bits_required(max)?;
-    // We store the patch on a byte, so we can't decrease the number of bits
-    // required by more than 8
+    // A patch stores the high bits in one byte. The packed values must
+    // retain all but at most eight bits of the largest input.
     let patched_bits_required =
       std::cmp::max(PackedInts::bits_required(top_value)?, max_bits_required - 8);
 
@@ -158,6 +162,8 @@ impl PForUtil {
       debug_assert!(exception_count == num_exceptions)
     }
 
+    // For a repeated base value, width zero means the decoder ORs each
+    // patch directly into the base. Shift the patches into place here.
     if Self::all_equal(ints) && max_bits_required <= 8 {
       for i in 0..num_exceptions {
         exceptions[2 * i + 1] = ((exceptions[2 * i + 1] as i32) << patched_bits_required) as u8;
@@ -205,7 +211,8 @@ impl PForUtil {
     Ok(())
   }
 
-  /// Skip 128 integers.
+  /// Skips the repeated value or packed block, then the two bytes for
+  /// each exception, without reconstructing the 128 values.
   pub(crate) fn skip<I>(input: &mut I) -> Result<()>
   where
     I: DataInput,

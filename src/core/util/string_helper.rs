@@ -149,6 +149,8 @@ impl StringHelper {
       }
     )
   }
+  /// Checks whether the specified range of `ref_bytes` starts with the range
+  /// of `prefix` selected by `prefix_offset` and `prefix_length`.
   pub fn starts_with(
     ref_bytes: &[u8],
     ref_offset: usize,
@@ -169,17 +171,8 @@ impl StringHelper {
     ref_slice == prefix_slice
   }
 
-  /// Returns `true` if the `ref` ends with the given `suffix`. Otherwise
-  /// returns `false`.
-  ///
-  /// # Arguments
-  ///
-  /// * `ref` - The [`BytesRef`] to test
-  /// * `suffix` - The expected suffix as [`BytesRef`]
-  ///
-  /// # Returns
-  ///
-  /// `true` if `reference` ends with the given `suffix`, otherwise `false`.
+  /// Checks whether the range represented by `ref_bytes` ends with `suffix`,
+  /// taking both offsets and lengths into account.
   pub fn ends_with<AV, BV>(ref_bytes: &BytesRef<AV>, suffix: &BytesRef<BV>) -> bool
   where
     AV: SharedAccessVec<u8>,
@@ -189,7 +182,7 @@ impl StringHelper {
       ref_bytes.bytes,
       suffix.bytes,
       |ref_bytes_bytes, suffix_bytes| {
-        // Not long enough to start with the suffix
+        // A shorter sequence cannot contain the suffix.
         if ref_bytes.length < suffix.length {
           return false;
         }
@@ -283,6 +276,7 @@ impl StringHelper {
     // Return the final hash value as i32
     (h1 ^ (h1 >> 16)) as i32
   }
+  /// Computes MurmurHash3 x86 32 over the referenced range using `seed`.
   pub fn murmurhash3_x86_32<AV>(bytes: &BytesRef<AV>, seed: i32) -> i32
   where
     AV: SharedAccessVec<u8>,

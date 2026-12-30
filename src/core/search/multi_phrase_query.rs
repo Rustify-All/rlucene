@@ -208,10 +208,9 @@ impl Builder {
     self.add_terms([term])
   }
 
-  /// Adds alternatives at the next position from an array, vector, or iterator.
-  /// Owned terms are moved; borrowed terms are cloned.
-  /// An empty input can be written as `std::iter::empty::<Term>()`; the first
-  /// group of alternatives must not be empty.
+  /// Adds alternatives at position zero or one past the previous group. Supply
+  /// a nonempty array, vector or iterator. Owned terms move into the builder and
+  /// borrowed terms are cloned. The first group must supply a term to set the field.
   pub fn add_terms<I, T>(&mut self, terms: I) -> Result<&mut Self>
   where
     I: IntoIterator<Item = T>,
@@ -225,8 +224,9 @@ impl Builder {
     self.add_terms_with_position(terms, position)
   }
 
-  /// Adds alternatives at an explicit position. Owned terms are moved;
-  /// borrowed terms are cloned. Accepts arrays, vectors, and iterators.
+  /// Adds a group at the supplied position. Use a nonempty array, vector or
+  /// iterator of terms from the same field. Owned terms move into the builder
+  /// and borrowed terms are cloned.
   pub fn add_terms_with_position<I, T>(&mut self, terms: I, position: i32) -> Result<&mut Self>
   where
     I: IntoIterator<Item = T>,
@@ -359,7 +359,7 @@ impl QueryBase for MultiPhraseQuery {
         MatchNoDocsQuery::with_reason("empty MultiPhraseQuery").into(),
       ))
     } else if self.data.term_arrays.len() == 1 {
-      // With one position, a disjunction of its alternatives suffices.
+      // A single group rewrites to a disjunction of its alternatives.
       let mut builder = BooleanQueryBuilder::new();
       if self.data.term_arrays[0].len() <= get_max_clause_count() {
         builder
@@ -461,14 +461,15 @@ where
               // Match Vec's doubling when alternatives exceed the position count.
               all_term_stats.reserve_exact(all_term_stats.len());
             }
-            // Gather statistics for each available alternative to compute the phrase's IDF.
+            // Pass statistics for each present alternative to the configured similarity.
             all_term_stats.push(stats);
           }
         }
       }
     }
 
-    // If no terms exist, the similarity scorer will never be needed.
+    // No statistics were gathered, either because scores were unnecessary
+    // or because no term was present. Use the fallback similarity scorer.
     if all_term_stats.is_empty() {
       Ok(Arc::new(SimScorerType::<SIM>::B(SimScorerImpl)))
     } else {
@@ -602,15 +603,15 @@ where
   }
 }
 
-/// Takes the logical union of multiple `PostingsEnum` iterators.
-///
-/// Calling `freq` merges the positions for the current document.
+/// Unions the document IDs from multiple postings iterators. The first `freq`
+/// call on a document collects and sorts all matching positions, including
+/// duplicates. Later calls reuse that document’s position buffer.
 pub struct UnionPostingsEnum<P> {
-  /// Indices of the sub-iterators, ordered by document ID.
+  /// Heap of sub-iterator indices with the smallest document ID at the top.
   docs_queue: PriorityQueue<usize, DocsQueueCmp<P>>,
   /// Sum of the costs of all sub-iterators.
   cost: i64,
-  /// Positions in increasing order for the current document.
+  /// Sorted positions for the current document, including ties.
   pos_queue: PositionsQueue,
   /// Document whose positions are in `pos_queue`.
   pos_queue_doc: i32,
@@ -625,7 +626,7 @@ where
   P: PostingsEnum,
 {
   pub fn new(subs: Vec<P>) -> Result<Self> {
-    // subs should never be empty
+    // The document heap must always have a top entry.
     if subs.is_empty() {
       return Err(LuceneError::illegal_argument("subs must not be empty"));
     }
@@ -805,8 +806,8 @@ where
   }
 }
 
-/// Queue of terms for a single document.
-/// It's a sorted array of all the positions from all the postings.
+/// Buffers positions from every matching posting for one document. Sort the
+/// populated prefix once before reading positions in order.
 struct PositionsQueue {
   index: usize,
   size: usize,
@@ -822,6 +823,8 @@ impl PositionsQueue {
     }
   }
 
+  /// Appends one position, growing the buffer if needed. Sorting is
+  /// deferred until the positions from the alternative terms are gathered.
   fn add(&mut self, i: i32) {
     if self.size == self.array.len() {
       self.grow_array();
@@ -868,8 +871,9 @@ impl Compare<PostingsAndPosition> for PosQueueCmp {
   }
 }
 
-/// Slower version of [`UnionPostingsEnum`] for use with `MatchesIterator`.
-/// It delegates position, offset, and payload access to the matching postings.
+/// Merges positions incrementally for callers that need match details. Keeping
+/// the contributing posting at the heap top lets offsets and payloads be read
+/// from it before advancing to the next position.
 pub struct UnionFullPostingsEnum<P> {
   base: UnionPostingsEnum<P>,
   freq: i32,
@@ -1018,7 +1022,7 @@ where
     self.base.subs()[top.pe].get_payload()
   }
 }
-#[allow(clippy::large_enum_variant)] // Keep postings iteration allocation-free.
+#[allow(clippy::large_enum_variant)] // Store each postings variant inline.
 pub enum MultiPhrasePostingsEnum<P> {
   Single(P),
   UnionFull(UnionFullPostingsEnum<P>),

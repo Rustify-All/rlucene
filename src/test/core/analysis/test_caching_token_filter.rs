@@ -158,9 +158,9 @@ fn test_double_reset_fails() -> Result<()> {
   let analyzer = MockAnalyzer::new(&mut random);
   let input = analyzer.token_stream_from_text("field", "abc".into())?;
   let mut buffer = CachingTokenFilter::new(input);
-  buffer.reset()?; // OK.
+  buffer.reset()?; // The first reset reaches the input.
   let error = buffer
-    .reset() // Bad (this used to work, which we don't want).
+    .reset() // The cache is still empty, so the input must reject the second reset.
     .expect_err("a second reset must reach the input and fail");
   let LuceneErrorKind::IllegalState(error) = error.kind() else {
     panic!("expected an illegal-state error, got {error:?}");

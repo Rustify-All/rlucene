@@ -55,7 +55,7 @@ fn test_to_string() -> Result<()> {
 
 #[test]
 fn test_limits() -> Result<()> {
-  // TODO: A negative max_conn constructor argument cannot be expressed by usize.
+  // Both graph parameters are usize, so zero tests the lower bound for each.
   assert!(matches!(
     (Lucene99HnswVectorsFormat::with_graph_para(0, 20))
       .as_ref()
@@ -68,7 +68,7 @@ fn test_limits() -> Result<()> {
       .map_err(LuceneError::kind),
     Err(LuceneErrorKind::IllegalArgument(_))
   ));
-  // TODO: A negative beam_width constructor argument cannot be expressed by usize.
+  // Exceed each upper bound by one while keeping the other parameter valid.
   assert!(matches!(
     (Lucene99HnswVectorsFormat::with_graph_para(MAXIMUM_MAX_CONN + 1, 20))
       .as_ref()

@@ -42,8 +42,8 @@ use std::collections::VecDeque;
 use std::sync::{Barrier, Mutex};
 use std::thread;
 
-/// Simple test that adds numeric terms, where each term has the totalTermFreq of its integer
-/// value, and checks that the totalTermFreq is correct.
+/// Index numeric terms so that each term occurs as many times as its value
+/// across all documents. Verify the total term frequency for every term.
 #[allow(dead_code)] // for quick search
 pub struct TestBagOfPositions;
 

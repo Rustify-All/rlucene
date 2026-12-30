@@ -37,10 +37,10 @@ use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::{CoreHelper, ToInt};
 use std::sync::Arc;
 
-/// Comparator for `num_hits` that treats all NaNs as equal and greater than
-/// positive infinity, and sorts negative zero before positive zero.
-///
-/// Provides an iterator that can skip over non-competitive documents.
+/// Compares `f64` values and keeps one value per hit slot. All NaNs compare equal
+/// and sort after positive infinity. Negative zero sorts before positive zero.
+/// Missing values default to zero. With pruning enabled, compatible indexed points can
+/// help skip documents that cannot improve the result.
 pub struct DoubleComparator {
   values: smallvec::SmallVec<f64, 2>,
   top_value: f64,
@@ -142,7 +142,8 @@ impl FieldComparator for DoubleComparator {
     self.base.set_single_sort();
   }
 }
-/// Compares `f64` values for one leaf and skips noncompetitive documents.
+/// Compares `f64` values on one leaf and exposes a competitive iterator when skipping
+/// is available.
 pub struct DoubleLeafComparator<
   LR,
   D = FieldDoubleValues<NumericLeafComparatorDocValues<LR>, DoubleBitsDecoder>,

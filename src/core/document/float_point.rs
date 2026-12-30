@@ -76,9 +76,9 @@ impl FloatPoint {
     Ok(FloatPoint { parent_field })
   }
 
-  /// Return the least float that compares greater than `f` consistently with `f32` comparison.
-  /// The only difference with [`f32::next_up`] is that this method returns `+0.0` when the argument
-  /// is `-0.0`.
+  /// Returns `+0.0` for `-0.0` because the two zeros are adjacent in
+  /// index order. Otherwise delegates to [`f32::next_up`], including for
+  /// NaN and positive infinity.
   pub fn next_up(f: f32) -> f32 {
     // In the index's total order, positive zero immediately follows negative zero.
     if f.to_bits() == 0x8000_0000u32 {
@@ -88,9 +88,9 @@ impl FloatPoint {
     }
   }
 
-  /// Return the greatest float that compares less than `f` consistently with `f32` comparison.
-  /// The only difference with [`f32::next_down`] is that this method returns `-0.0` when the
-  /// argument is `+0.0`.
+  /// Returns `-0.0` for `+0.0` because the two zeros are adjacent in
+  /// index order. Otherwise delegates to [`f32::next_down`], including for
+  /// NaN and negative infinity.
   pub fn next_down(f: f32) -> f32 {
     // The predecessor of positive zero is negative zero.
     if f.to_bits() == 0u32 {
@@ -107,7 +107,8 @@ impl FloatPoint {
     Ok(field_type)
   }
 
-  /// Change the values of this field
+  /// Replaces all coordinates. The number of dimensions must match the
+  /// original point, even when its previous bytes have been taken.
   pub fn set_float_values<P>(&mut self, point: P) -> Result<()>
   where
     P: AsRef<[f32]>,
@@ -173,15 +174,10 @@ impl FloatPoint {
     NumericUtils::sortable_int_to_float(int_val)
   }
 
-  /// Create a query for matching an exact `f32` value.
-  ///
-  /// This is for simple one-dimension points. For multidimensional points, use
-  /// [`new_range_query_n`](Self::new_range_query_n) instead.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `value` - Float value.
+  /// Matches a one-dimensional value by using identical inclusive bounds.
+  /// The encoding distinguishes `-0.0` from `+0.0` and maps all NaNs to one
+  /// value. For a multidimensional point, pass the same coordinates as both
+  /// bounds of [`Self::new_range_query_n`].
   pub fn new_exact_query<T>(field: T, value: f32) -> Result<PointRangeQuery>
   where
     T: Into<String>,
@@ -189,24 +185,14 @@ impl FloatPoint {
     Self::new_range_query(field, value, value)
   }
 
-  /// Create a range query for `f32` values.
+  /// Matches a one-dimensional inclusive range in the index's sortable
+  /// order. Negative zero precedes positive zero. NaNs share one encoding
+  /// after positive infinity. Use `f32::NEG_INFINITY` or `f32::INFINITY`
+  /// to extend the range to either end of the non-NaN values.
   ///
-  /// This is for simple one-dimension ranges. For multidimensional ranges, use
-  /// [`new_range_query_n`](Self::new_range_query_n) instead.
-  ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value = f32::NEG_INFINITY` or `upper_value = f32::INFINITY`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass [`Self::next_up`] with the lower value or
-  /// [`Self::next_down`] with the upper value.
-  ///
-  /// Range comparisons are consistent with `f32` comparison.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
+  /// For an exclusive finite bound, use [`Self::next_up`] on the lower
+  /// bound or [`Self::next_down`] on the upper bound. For multiple dimensions,
+  /// use [`Self::new_range_query_n`].
   pub fn new_range_query<T>(field: T, lower_value: f32, upper_value: f32) -> Result<PointRangeQuery>
   where
     T: Into<String>,
@@ -241,23 +227,12 @@ impl FloatPoint {
     )
   }
 
-  /// Create a range query for n-dimensional `f32` values.
-  ///
-  /// You can have half-open ranges (which are in fact `</<=` or `>/>=` queries) by setting
-  /// `lower_value[i] = f32::NEG_INFINITY` or `upper_value[i] = f32::INFINITY`.
-  ///
-  /// Ranges are inclusive. For exclusive ranges, pass `f32::next_up(lower_value[i])` or
-  /// `f32::next_down(upper_value[i])`.
-  ///
-  /// Range comparisons are consistent with `f32` comparison.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - Field name.
-  /// * `lower_value` - Lower portion of the range (inclusive).
-  /// * `upper_value` - Upper portion of the range (inclusive).
-  ///
-  /// Lower and upper bounds may independently use arrays, vectors, or slices.
+  /// Matches points within an inclusive box in the same sortable order as
+  /// [`Self::new_range_query`]. Supply equally many lower and upper coordinates,
+  /// each as an array, vector or slice. For each dimension, use
+  /// `f32::NEG_INFINITY` or `f32::INFINITY` for either extreme of the
+  /// non-NaN values. Use [`Self::next_up`] or [`Self::next_down`] to exclude
+  /// a finite lower or upper bound while respecting signed zero.
   pub fn new_range_query_n<T, L, U>(
     field: T,
     lower_value: L,

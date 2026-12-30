@@ -31,10 +31,10 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::{CoreHelper, ToInt};
 
-/// Comparator for `num_hits` that treats all NaNs as equal and greater than
-/// positive infinity, and sorts negative zero before positive zero.
-///
-/// Provides an iterator that can skip over non-competitive documents.
+/// Compares `f32` values and keeps one value per hit slot. All NaNs compare equal
+/// and sort after positive infinity. Negative zero sorts before positive zero.
+/// Missing values default to zero. With pruning enabled, compatible indexed points can
+/// help skip documents that cannot improve the result.
 pub struct FloatComparator {
   values: smallvec::SmallVec<f32, 2>,
   top_value: f32,
@@ -135,7 +135,8 @@ impl FieldComparator for FloatComparator {
     self.base.set_single_sort();
   }
 }
-/// Compares `f32` values for one leaf and skips noncompetitive documents.
+/// Compares `f32` values on one leaf and exposes a competitive iterator when skipping
+/// is available.
 pub struct FloatLeafComparator<LR, D = NumericLeafComparatorDocValues<LR>>
 where
   LR: LeafReader,

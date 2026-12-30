@@ -76,12 +76,13 @@ where
   D: LockFactory,
   T: FSDirectoryBase,
 {
-  /// Opens `directory` with the supplied `lock_factory` and read backend,
-  /// creating the directory if it does not exist. Propagates filesystem errors.
+  /// Opens `directory` with the supplied lock factory and read backend. Creates
+  /// the final directory if needed. Its parent must already exist. Filesystem
+  /// errors propagate.
   ///
-  /// The supplied path is stored as given. Use a stable path for the lifetime of
-  /// the index. Before retargeting a symlink, close all writers and construct a new
-  /// directory for the new target so that file operations and locks stay together.
+  /// The path is stored as given. Keep it stable for the lifetime of the index.
+  /// Before retargeting a symlink, close all writers and construct a new directory
+  /// for the new target so file operations and locks stay together.
   pub fn with_lock_factory<P>(
     directory: P,
     lock_factory: D,
@@ -107,8 +108,10 @@ where
     })
   }
 
-  /// Lists files and subdirectories except names in `skip_names`.
-  /// Propagates errors opening or iterating over the directory.
+  /// Collects files and subdirectories in filesystem order, except names in
+  /// `skip_names`. Converts names to strings with lossy replacement of invalid
+  /// text. The public listing sorts the result. Errors opening or iterating
+  /// over the directory propagate.
   fn list_all(dir: &Path, skip_names: Option<&HashSet<String>>) -> Result<Vec<String>> {
     let mut entries = Vec::new();
 
@@ -194,7 +197,8 @@ where
         Ok(())
       },
       Err(e) if e.kind() == io::ErrorKind::NotFound => {
-        // A first attempt to remove a missing file must report the error.
+        // Remove stale pending state. A missing file is an error on a first
+        // attempt and also on retries outside Windows.
         pending_deletes.remove(name);
 
         if is_pending_delete && cfg!(windows) {
@@ -210,8 +214,9 @@ where
         }
       },
       Err(_e) => {
-        // An open handle can prevent deletion on Windows. A network mount can
-        // behave similarly on other systems, so queue the name for a retry.
+        // Defer every other removal error. Open handles on Windows and some
+        // network mounts can prevent deletion temporarily. Keep the name hidden
+        // and retry later.
         // TODO: Distinguish transient sharing errors from permanent failures.
 
         pending_deletes.reserve(1);
@@ -348,7 +353,8 @@ where
     // Reuse a pending name only after a best-effort attempt to delete the old file.
     if pending_deletes.remove(name) {
       Self::private_delete_file(&self.directory, name, true, &mut pending_deletes)?;
-      // A failed attempt can reinsert the name. Remove it before creating the file.
+      // A deferred failure can reinsert the name. Clear it again and let
+      // exclusive creation fail if the old file still exists.
       pending_deletes.remove(name);
     }
     drop(pending_deletes);

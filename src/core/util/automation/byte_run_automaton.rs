@@ -24,18 +24,16 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
-/// A byte-oriented automaton for matching UTF-8 input.
+/// Runs a deterministic automaton on bytes, including UTF-8 text.
 #[derive(Clone)]
 pub struct ByteRunAutomaton {
   pub base: RunAutomaton,
 }
 
 impl ByteRunAutomaton {
-  /// Converts the incoming automaton to a byte-based one (via UTF-32 to UTF-8
-  /// conversion).
-  ///
-  /// Errors:
-  /// - Returns an error if the automaton is not deterministic.
+  /// Builds the transition table directly if `is_binary` is true. Otherwise
+  /// converts code point ranges to UTF-8 byte transitions and determinizes
+  /// the result. Both paths require deterministic input.
   pub fn with_bool(a: Automaton, is_binary: bool) -> Result<Self> {
     let automaton = if is_binary {
       a
@@ -50,11 +48,8 @@ impl ByteRunAutomaton {
       base: RunAutomaton::new(automaton, 256)?,
     })
   }
-  /// Expert use only: if `is_binary` is `true`, the input is already
-  /// byte-based.
-  ///
-  /// Errors:
-  /// - Returns an error if the automaton is not deterministic.
+  /// Builds a byte runner from a deterministic code point automaton by
+  /// converting its transitions to UTF-8. Nondeterministic input is an error.
   pub fn new(a: Automaton) -> Result<Self> {
     Self::with_bool(a, false)
   }

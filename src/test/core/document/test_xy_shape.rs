@@ -43,7 +43,7 @@ use crate::test_framework::core::util::test_util::TestUtil;
 use rand::RngExt;
 use std::sync::Arc;
 
-/// Test case for indexing Cartesian shapes and searching by bounding box, lines, and polygons.
+/// Tests Cartesian shapes with box, line, polygon, point and distance queries.
 #[allow(dead_code)] // for quick search
 struct TestXYShape;
 
@@ -69,7 +69,7 @@ fn new_rect_query(field: &str, min_x: f32, max_x: f32, min_y: f32, max_y: f32) -
   XYShape::new_box_query(field, QueryRelation::Intersects, min_x, max_x, min_y, max_y)
 }
 
-/// Test we can search for a point with a standard number of vertices.
+/// Checks intersections with a regular polygon and an open line along its edges.
 #[test]
 fn test_basic_intersects() -> Result<()> {
   let mut random = random();
@@ -77,7 +77,7 @@ fn test_basic_intersects() -> Result<()> {
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
 
-  // Add a random polygon document.
+  // Index a regular polygon with 50 to 100 vertices.
   let p = ShapeTestUtil::create_regular_polygon(
     0.0,
     90.0,
@@ -88,7 +88,7 @@ fn test_basic_intersects() -> Result<()> {
   add_polygons_to_doc(FIELDNAME, &mut document, &p)?;
   writer.add_document(&mut random, document)?;
 
-  // Add a line document.
+  // Use the same vertices without the closing point for a separate line document.
   let mut document = Document::new();
   let mut x = Vec::with_capacity(p.num_points() - 1);
   let mut y = Vec::with_capacity(p.num_points() - 1);
@@ -100,7 +100,7 @@ fn test_basic_intersects() -> Result<()> {
   add_line_to_doc(FIELDNAME, &mut document, &l)?;
   writer.add_document(&mut random, document)?;
 
-  // Search an intersecting bbox.
+  // The bounds of the first edge must intersect both the polygon and the line.
   let reader = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
@@ -111,7 +111,7 @@ fn test_basic_intersects() -> Result<()> {
   let q = new_rect_query(FIELDNAME, min_x, max_x, min_y, max_y)?;
   assert_eq!(2, searcher.count(q)?);
 
-  // Search a disjoint bbox.
+  // A small box around the lower-left corner of the bounds misses both shapes.
   let q = new_rect_query(
     FIELDNAME,
     p.min_x - 1.0,
@@ -121,7 +121,7 @@ fn test_basic_intersects() -> Result<()> {
   )?;
   assert_eq!(0, searcher.count(q)?);
 
-  // Search with an intersecting polygon.
+  // Express the first box as a closed polygon and expect the same two hits.
   let q = XYShape::new_polygon_query(
     FIELDNAME,
     QueryRelation::Intersects,
@@ -133,7 +133,7 @@ fn test_basic_intersects() -> Result<()> {
   )?;
   assert_eq!(2, searcher.count(q)?);
 
-  // Search with an intersecting line.
+  // Trace three sides of the box as an open line. Both documents still intersect it.
   let q = XYShape::new_line_query(
     FIELDNAME,
     QueryRelation::Intersects,
@@ -151,7 +151,7 @@ fn test_bounding_box_queries() -> Result<()> {
   let mut random = random();
   let mut r1 = ShapeTestUtil::next_box(&mut random)?;
   let mut r2 = ShapeTestUtil::next_box(&mut random)?;
-  // Find two boxes so that r1 contains r2.
+  // Accept r2 when all four bounds fall inside or on the corresponding bounds of r1.
   let p = loop {
     // The rectangle already stores f32 bounds. Require its polygon to tessellate at that precision.
     if are_box_disjoint(&r1, &r2) {
@@ -159,7 +159,7 @@ fn test_bounding_box_queries() -> Result<()> {
       if Tessellator::tessellate_xy(&p, random.random()).is_ok() {
         break p;
       }
-      // Ignore, try another combination.
+      // Discard both boxes if the polygon for r2 fails to tessellate.
     }
     r1 = ShapeTestUtil::next_box(&mut random)?;
     r2 = ShapeTestUtil::next_box(&mut random)?;
@@ -167,22 +167,22 @@ fn test_bounding_box_queries() -> Result<()> {
 
   let dir = new_directory_shared(&mut random)?;
   let writer = RandomIndexWriter::new(&mut random, dir.clone())?;
-  // Add the polygon to the index.
+  // Index the polygon formed from the inner rectangle r2.
   let mut document = Document::new();
   add_polygons_to_doc(FIELDNAME, &mut document, &p)?;
   writer.add_document(&mut random, document)?;
 
-  // Search the indexed shape with a bounding box.
+  // Compare the inner and outer boxes against the same indexed polygon.
   let reader = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
-  // Query by itself should match.
+  // The polygon intersects its own bounding box.
   let q = new_rect_query(FIELDNAME, r2.min_x, r2.max_x, r2.min_y, r2.max_y)?;
   assert_eq!(1, searcher.count(q)?);
-  // r1 contains r2, INTERSECTS should match.
+  // The enclosing box r1 also intersects the polygon.
   let q = new_rect_query(FIELDNAME, r1.min_x, r1.max_x, r1.min_y, r1.max_y)?;
   assert_eq!(1, searcher.count(q)?);
-  // r1 contains r2, WITHIN should match.
+  // Within tests the indexed polygon against the enclosing query box r1.
   let q = XYShape::new_box_query(
     FIELDNAME,
     QueryRelation::Within,
@@ -209,7 +209,7 @@ fn test_point_index_and_distance_query() -> Result<()> {
   }
   writer.add_document(&mut random, document)?;
 
-  // Search the indexed point by distance.
+  // Use circle membership for Intersects and Within and its complement for Disjoint.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
@@ -242,7 +242,7 @@ fn test_contains_wrapping_boolean_query() -> Result<()> {
   add_polygons_to_doc(FIELDNAME, &mut document, &polygon)?;
   writer.add_document(&mut random, document)?;
 
-  // Run the containment query against the indexed shapes.
+  // Check both the hit count and score for a query containing two geometries.
   let r = Arc::new(writer.get_reader(&mut random)?);
   writer.close(&mut random)?;
   let s = new_searcher(&mut random, r.clone())?;
@@ -250,7 +250,7 @@ fn test_contains_wrapping_boolean_query() -> Result<()> {
     XYGeometryEnum::from(XYRectangle::new(0.0, 1.0, 0.0, 1.0)?),
     XYGeometryEnum::from(XYPoint::new(4.0, 4.0)?),
   ];
-  // Geometries within the polygon.
+  // The polygon contains both the rectangle and the point, yielding one hit with score 1.
   let q = XYShape::new_geometry_query(FIELDNAME, QueryRelation::Contains, geometries)?;
   let top_docs = s.search(q, 1)?;
   assert_eq!(1, top_docs.score_docs.len());
@@ -286,7 +286,7 @@ fn test_contains_indexed_geometry_collection() -> Result<()> {
       triangle.field_type().clone(),
     )
   };
-  // Index the same multi geometry many times.
+  // Each document stores one polygon and ten copies of its interior point.
   for _ in 0..num_docs {
     let mut doc = Document::new();
     for f in &polygon_fields {
@@ -305,8 +305,9 @@ fn test_contains_indexed_geometry_collection() -> Result<()> {
   let reader = Arc::new(w.get_reader(&mut random)?);
   w.close(&mut random)?;
   let searcher = new_searcher(&mut random, reader.clone())?;
-  // CONTAINS requires the query to be inside one indexed geometry and not intersect
-  // any other geometry of the same document. Here the point is also inside the query.
+  // The polygon encloses each query, but the indexed point at (5, 5) also
+  // lies inside the query. That extra component rules out Contains for the
+  // whole document in all three cases.
   let polygon_query = XYPolygon::new([4.0, 6.0, 6.0, 4.0, 4.0], [4.0, 4.0, 6.0, 6.0, 4.0], [])?;
   let query = XYShape::new_geometry_query(FIELDNAME, QueryRelation::Contains, [polygon_query])?;
   assert_eq!(0, searcher.count(query)?);

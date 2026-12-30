@@ -37,19 +37,10 @@ use std::borrow::Cow;
 use std::fmt::{Debug, Formatter};
 use std::hash::Hash;
 
-/// A fast regular expression query based on [`Automaton`].
-///
-/// - Comparisons are [fast](http://tusker.org/regex/regex_benchmark.html)
-/// - The term dictionary is enumerated in an intelligent way, to avoid comparisons. See
-///   [`AutomatonQuery`] for more details.
-///
-/// [`RegExp`] documents the supported syntax, which may differ from that
-/// of other regular expression engines.
-///
-/// Note this query can be slow, as it needs to iterate over many terms. In order to prevent
-/// extremely slow RegexpQueries, a Regexp term should not start with the expression `.*`
-///
-/// See [`RegExp`].
+/// Matches indexed terms with an [`Automaton`] compiled from a regular expression.
+/// [`AutomatonQuery`] can skip dictionary ranges that cannot match. A leading
+/// `.*` can still force a scan of many terms. See [`RegExp`] for the supported
+/// syntax, which can differ from other expression engines.
 #[derive(Clone)]
 pub struct RegexpQuery {
   base: AutomatonQuery,
@@ -60,10 +51,8 @@ impl RegexpQuery {
     self.base.get_rewrite_method()
   }
 
-  /// Constructs a query for terms matching `term`.
-  ///
-  /// By default, all regular expression features are enabled and the
-  /// provider supplies no named automata.
+  /// Parses the text of `term` with all optional [`RegExp`] syntax enabled, no
+  /// additional match flags and no named automata from the default provider.
   pub fn new<TermInput>(term: TermInput) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -72,10 +61,8 @@ impl RegexpQuery {
     Self::with_flags(term, RegExp::ALL)
   }
 
-  /// Constructs a query for terms matching `term`.
-  ///
-  /// - `term`: regular expression.
-  /// - `flags`: optional RegExp features from [`RegExp`]
+  /// Uses `flags` to select optional [`RegExp`] syntax and applies
+  /// [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] when determinizing.
   pub fn with_flags<TermInput>(term: TermInput, flags: i32) -> Result<Self>
   where
     TermInput: Into<Term>,
@@ -89,14 +76,9 @@ impl RegexpQuery {
     )
   }
 
-  /// Constructs a query for terms matching `term`.
-  ///
-  /// - `term`: regular expression.
-  /// - `flags`: optional RegExp syntax features from [`RegExp`]
-  /// - `determinize_work_limit`: maximum effort to spend while compiling the automaton from this
-  ///   regexp. Set higher to allow more complex queries and lower to prevent memory exhaustion.
-  ///   Use [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] as a decent default if you don't
-  ///   otherwise know what to specify.
+  /// Parses `term` with the optional [`RegExp`] syntax selected by `flags`. A higher
+  /// `determinize_work_limit` allows more work when building the DFA. Use
+  /// [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] as a starting point.
   pub fn with_flags_and_work_limit<TermInput>(
     term: TermInput,
     flags: i32,
@@ -109,17 +91,10 @@ impl RegexpQuery {
     Self::with_provider(term, flags, &DefaultProvider, determinize_work_limit)
   }
 
-  /// Constructs a query for terms matching `term`.
-  ///
-  /// - `term`: regular expression.
-  /// - `syntax_flags`: optional RegExp syntax features from [`RegExp`]. The automaton for the regexp
-  ///   can result in. Set higher to allow more complex queries and lower to prevent memory
-  ///   exhaustion.
-  /// - `match_flags`: bitwise OR of match behavior options such as case insensitivity
-  /// - `determinize_work_limit`: maximum effort to spend while compiling the automaton from this
-  ///   regexp. Set higher to allow more complex queries and lower to prevent memory exhaustion.
-  ///   Use [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] as a decent default if you don't
-  ///   otherwise know what to specify.
+  /// Selects optional [`RegExp`] syntax with `syntax_flags` and combines matching
+  /// options such as case insensitivity in `match_flags`. `determinize_work_limit`
+  /// bounds the work of converting the automaton to a DFA. This constructor uses
+  /// the default provider and [`ConstantScoreBlendedRewrite`].
   pub fn with_syntax_and_match_flags<TermInput>(
     term: TermInput,
     syntax_flags: i32,
@@ -140,15 +115,9 @@ impl RegexpQuery {
     )
   }
 
-  /// Constructs a query for terms matching `term`.
-  ///
-  /// - `term`: regular expression.
-  /// - `syntax_flags`: optional RegExp features from [`RegExp`]
-  /// - `provider`: custom AutomatonProvider for named automata
-  /// - `determinize_work_limit`: maximum effort to spend while compiling the automaton from this
-  ///   regexp. Set higher to allow more complex queries and lower to prevent memory exhaustion.
-  ///   Use [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] as a decent default if you don't
-  ///   otherwise know what to specify.
+  /// Parses `term` with `syntax_flags` and resolves named automata through `provider`.
+  /// Uses no extra match flags, limits DFA construction with `determinize_work_limit`
+  /// and selects [`ConstantScoreBlendedRewrite`].
   pub fn with_provider<T, TermInput>(
     term: TermInput,
     syntax_flags: i32,
@@ -170,17 +139,9 @@ impl RegexpQuery {
     )
   }
 
-  /// Constructs a query for terms matching `term`.
-  ///
-  /// - `term`: regular expression.
-  /// - `syntax_flags`: optional RegExp features from [`RegExp`]
-  /// - `match_flags`: bitwise OR of match behavior options such as case insensitivity
-  /// - `provider`: custom AutomatonProvider for named automata
-  /// - `determinize_work_limit`: maximum effort to spend while compiling the automaton from this
-  ///   regexp. Set higher to allow more complex queries and lower to prevent memory exhaustion.
-  ///   Use [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] as a decent default if you don't
-  ///   otherwise know what to specify.
-  /// - `rewrite_method`: the rewrite method to use to build the final query
+  /// Parses `term` with `syntax_flags` and `match_flags`, resolves named automata
+  /// through `provider` and requests determinization with `determinize_work_limit`.
+  /// The resulting query uses `rewrite_method` to expand matching terms.
   pub fn with_all<R, T, TermInput>(
     term: TermInput,
     syntax_flags: i32,
@@ -206,23 +167,15 @@ impl RegexpQuery {
     )
   }
 
-  /// Constructs a query for terms matching `term`.
+  /// Parses the expression in `term` with the selected [`RegExp`] syntax and match
+  /// flags. The `provider` resolves named automata. The resulting query uses
+  /// `rewrite_method` to expand matching terms.
   ///
-  /// - `term`: regular expression.
-  /// - `syntax_flags`: optional RegExp features from [`RegExp`]
-  /// - `match_flags`: bitwise OR of match behavior options such as case insensitivity
-  /// - `provider`: custom AutomatonProvider for named automata
-  /// - `determinize_work_limit`: maximum effort to spend while compiling the automaton from this
-  ///   regexp. Set higher to allow more complex queries and lower to prevent memory exhaustion.
-  ///   Use [`Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`] as a decent default if you don't
-  ///   otherwise know what to specify.
-  /// - `rewrite_method`: the rewrite method to use to build the final query
-  /// - `do_determinization` controls whether to force a deterministic automaton
-  ///   (DFA). With `false`, the expression may already yield a DFA. Otherwise
-  ///   execution uses [`NFARunAutomaton`](crate::core::util::automation::nfa_run_automaton::NFARunAutomaton).
-  ///   Its transition cache is mutable. Parallel rewrites such as
-  ///   [`ConstantScoreBlendedRewrite`] must keep this mutable state local
-  ///   to each worker.
+  /// When `do_determinization` is true, explicitly determinize the automaton with
+  /// `determinize_work_limit` as the work budget. Otherwise skip that step. The
+  /// expression may already be deterministic. A remaining nondeterministic
+  /// automaton can use [`NFARunAutomaton`](crate::core::util::automation::nfa_run_automaton::NFARunAutomaton).
+  /// Its mutable transition cache must remain local to each worker in parallel rewrites.
   pub fn with_all_and_determinization<R, T, TermInput>(
     term: TermInput,
     syntax_flags: i32,

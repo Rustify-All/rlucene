@@ -24,13 +24,10 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// A wrapper around the IndexWriter [`MergeContext`].
-///
-/// Attempts to cache the result of [`MergeContext::num_deletes_to_merge`], in order to avoid
-/// duplicate calculations during the merge phase.
-///
-/// This helps prevent repeated computation of delete counts for the same
-/// [`SegmentCommitInfo`].
+/// Wraps a [`MergeContext`] and caches successful [`MergeContext::num_deletes_to_merge`]
+/// results by segment ID. This avoids recomputing the count for a segment during merge
+/// selection. Other requests, including the total deleted document count, go directly
+/// to the wrapped context.
 pub(crate) struct CachingMergeContext<'a, T> {
   merge_context: &'a T,
   pub(crate) cached_num_deletes_to_merge: RefCell<HashMap<Arc<str>, i32>>,

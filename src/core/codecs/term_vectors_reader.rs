@@ -21,11 +21,11 @@ use crate::core::index::term_vectors::{RawTermVectors, TermVectors};
 use crate::core::util::clone::TryClone;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::error::lucene_error::Result;
-/// Codec API for reading term vectors:
+/// Reads term vectors through [`TermVectors`]. Use [`TryClone`] to create
+/// a reader for one caller at a time and propagate any failure cloning
+/// the input cursors. Release the inputs with [`CloseableRef::close`].
 ///
-/// This uses [`TryClone`] rather than the built-in [`Clone`] because cloning
-/// underlying inputs can fail, and `Clone::clone` cannot return an error.
-/// Implementations must also implement [`CloseableRef::close`].
+/// This API is experimental.
 pub trait TermVectorsReader: TermVectors + TryClone + CloseableRef {
   /// Checks consistency of this reader.
   ///
@@ -33,9 +33,8 @@ pub trait TermVectorsReader: TermVectors + TryClone + CloseableRef {
   /// a checksum value against large data files.
   fn check_integrity(&self) -> Result<()>;
 
-  /// Returns an instance optimized for merging.
-  ///
-  /// This instance may only be used from the thread that acquires it.
+  /// Returns a reader optimized for merging. Use it only on the thread that requested it.
+  /// The default returns `Ok(None)`, so the caller keeps using the original reader.
   fn get_merge_instance(&self) -> Result<Option<Self>>
   where
     Self: Sized,

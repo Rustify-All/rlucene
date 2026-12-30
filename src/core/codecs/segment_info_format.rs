@@ -52,10 +52,10 @@ pub trait SegmentInfoFormat {
   where
     D: Directory;
 
-  /// Write [`SegmentInfo`] data.
-  ///
-  /// The codec must add its SegmentInfo filename(s) to `info` before doing
-  /// I/O.
+  /// Writes [`SegmentInfo`] and registers the metadata files in `info`.
+  /// The Lucene99 writer creates its output before registering the file,
+  /// so a failed creation cannot leave a reference to a nonexistent file.
+  /// Registration precedes writing the header and the segment's file list.
   fn write<D, D2>(
     &self,
     directory: &D2,

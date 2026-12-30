@@ -49,14 +49,13 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::vector_util::VectorUtil;
 use std::hash::{Hash, Hasher};
 
-/// Uses [`KnnVectorsReader::search_f32`](crate::core::codecs::knn_vectors_reader::KnnVectorsReader::search_f32) to perform nearest neighbour search.
+/// Searches for nearest neighbors of a `f32` vector. Approximate search uses
+/// [`KnnVectorsReader::search_f32`](crate::core::codecs::knn_vectors_reader::KnnVectorsReader::search_f32).
 ///
-/// This query also allows for performing a kNN search subject to a filter. In this case, it first
-/// executes the filter for each leaf, then chooses a strategy dynamically:
-///
-/// - If the filter cost is less than `k`, just execute an exact search
-/// - Otherwise run a kNN search subject to the filter
-/// - If the kNN search visits too many vectors without completing, stop and run an exact search
+/// With a filter, count the accepted live documents on each leaf. Score them
+/// exactly if there are at most `k`. Otherwise run filtered vector search with
+/// a visit limit of the candidate count plus one. An incomplete search falls
+/// back to exact scoring unless the timeout requests that the search stop.
 #[derive(Clone, Debug)]
 pub struct KnnFloatVectorQuery {
   base: AbstractKnnVectorQueryBase,
@@ -73,18 +72,9 @@ enum KnnFloatVectorQueryHook {
 }
 
 impl KnnFloatVectorQuery {
-  /// Find the `k` nearest documents to the target vector according to the vectors in the
-  /// given field. `target` vector.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField).
-  /// * `target` - the target of the search
-  /// * `k` - the number of documents to find
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `k` is less than `1`.
+  /// Finds up to `k` nearest documents to `target` in `field`, indexed as a
+  /// [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField).
+  /// Returns an error for `k == 0` or any non-finite target component.
   pub fn new<T, V>(field: T, target: V, k: usize) -> Result<Self>
   where
     T: Into<String>,
@@ -93,19 +83,10 @@ impl KnnFloatVectorQuery {
     Self::with_filter(field, target, k, None)
   }
 
-  /// Find the `k` nearest documents to the target vector according to the vectors in the
-  /// given field. `target` vector.
-  ///
-  /// # Arguments
-  ///
-  /// * `field` - a field that has been indexed as a [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField).
-  /// * `target` - the target of the search
-  /// * `k` - the number of documents to find
-  /// * `filter` - a filter applied before the vector search
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `k` is less than `1`.
+  /// Finds up to `k` nearest documents to `target` in `field`, indexed as a
+  /// [`KnnFloatVectorField`](crate::core::document::knn_float_vector_field::KnnFloatVectorField).
+  /// If supplied, `filter` restricts the candidates before vector search.
+  /// Returns an error for `k == 0` or any non-finite target component.
   pub fn with_filter<T, V>(field: T, target: V, k: usize, filter: Option<Query>) -> Result<Self>
   where
     T: Into<String>,
@@ -137,7 +118,7 @@ impl KnnFloatVectorQuery {
     Ok(query)
   }
 
-  /// Returns the target query vector of the search. Each vector element is a float.
+  /// Returns an independent copy of the `f32` target vector.
   pub fn get_target_copy(&self) -> Vec<f32> {
     self.target.as_ref().clone()
   }

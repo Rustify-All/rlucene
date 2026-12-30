@@ -195,7 +195,7 @@ where
         None => break,
       };
 
-      // A collector that stops here also ends collection on all remaining leaves.
+      // Exhausting the iterator above only ends the current leaf.
       if !hooks.collect(bytes, &mut terms_enum)? {
         // Stop the entire collection, including all remaining leaves.
         return Ok(());
@@ -211,7 +211,7 @@ pub trait TermCollector {
   where
     LR: LeafReader;
 
-  /// Return false to stop collecting.
+  /// Returns `Ok(false)` to stop collecting across all remaining leaves.
   fn collect<TE, IRC>(
     &mut self,
     bytes: &BytesRef<Vec<u8>>,
@@ -222,7 +222,7 @@ pub trait TermCollector {
     TE: TermsEnum,
     IRC: IndexReaderContext;
 
-  /// The next segment's [`TermsEnum`] that is used to collect terms.
+  /// Prepares the collector for this leaf’s iterator before its first term.
   fn set_next_enum<TE>(&mut self, terms_enum: &mut TE) -> Result<()>
   where
     TE: TermsEnum;

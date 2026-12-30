@@ -215,7 +215,8 @@ fn test_no_ords() -> Result<()> {
     dir.close()
   })
 }
-/// Merges tiny segments with incomplete compressed chunks and checks that the merge recompresses them.
+/// Forces a series of single-document flushes and checks that two merges
+/// leave at most two incomplete chunks in the final segment.
 #[test]
 fn test_chunk_cleanup() -> Result<()> {
   run_case(|_case, random| {

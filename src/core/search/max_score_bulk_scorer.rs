@@ -41,9 +41,11 @@ pub struct MaxScoreBulkScorer<S1, S2> {
   // Index of the first essential scorer. The `essential_queue` contains the scorers at or
   // above this index in `all_scorers_idx`. Earlier scorers are nonessential.
   pub(crate) first_essential_scorer: usize,
-  // A competitive document must match this scorer and all later scorers in the partition.
+  // Start of the suffix every competitive document must match in full.
+  // The array length means that no individual scorer is required.
   pub(crate) first_required_scorer: usize,
-  // The smallest competitive score threshold that would produce a more favorable partitioning.
+  // Smallest upper bound that kept a scorer essential in this partition.
+  // Reconsider the partition when the competitive threshold reaches this bound.
   pub(crate) next_min_competitive_score: f32,
   cost: i64,
   pub(crate) scorable: Score,
@@ -51,9 +53,9 @@ pub struct MaxScoreBulkScorer<S1, S2> {
   filter: Option<DisiWrapper<S2>>,
   window_matches: [u64; (INNER_WINDOW_SIZE as usize) >> 6],
   window_scores: Box<[f64]>,
-  // Number of outer windows that have been evaluated
+  // Outer windows that reached the scoring loop, excluding windows skipped outright.
   num_outer_windows: usize,
-  // Number of candidate matches so far
+  // Candidates passed to the nonessential scoring step, including those pruned there.
   num_candidates: usize,
   // Minimum window size. See `compute_outer_window_max`, which adjusts the
   // minimum window size based on the average number of candidate matches per outer window, to keep
@@ -143,8 +145,8 @@ where
           let top = &self.all_scorers[top_index];
           let top2 = &self.all_scorers[top2_index];
 
-          // If the second scorer cannot contribute in the first half-window, process the lead
-          // alone up to the next candidate.
+          // If the runner-up is at least half a window ahead, score the lead
+          // directly up to the runner-up’s document or the outer end.
           if top2.doc - (INNER_WINDOW_SIZE / 2) >= top.doc {
             self.score_inner_window_single_essential_clause(
               collector,
@@ -276,8 +278,8 @@ where
       .ok_or_else(|| LuceneError::illegal_state("no top available"))?;
     let mut doc = {
       let top = &mut self.all_scorers[top_index];
-      // single essential clause in this window, we can iterate it directly and skip the bitset.
-      // this is a common case for 2-clauses queries
+      // Only the lead can contribute an essential match before this limit.
+      // Iterate directly without a bit set, a common case for two clauses.
       top.doc
     };
 
@@ -312,10 +314,9 @@ where
     Ok(())
   }
 
-  /// `all_scorers = [w0, w1, w2, ..., w(n-3), w(n-2), w(n-1)]`
-  ///                                   ^       ^       ^
-  ///                                   |       |       |
-  ///                                block B  lead2   lead1
+  /// With one essential scorer and at least two required clauses, intersect the
+  /// required suffix of `all_scorers_idx`. Its final two indices are the first and
+  /// second leads. Test the other required clauses before scoring the optional prefix.
   fn score_inner_window_as_conjunction<
     CLC: crate::core::search::leaf_collector::LeafCollector,
     AB: Bits + ?Sized,
@@ -463,7 +464,7 @@ where
     if self.window_scores.is_empty() {
       self.window_scores = vec![0.0; INNER_WINDOW_SIZE as usize].into_boxed_slice();
     }
-    // Collect matches of essential clauses into a bitset
+    // Record essential matches in the bit set and accumulate their scores by offset.
     loop {
       let mut doc = top.doc;
       while doc < inner_window_max {
@@ -511,8 +512,9 @@ where
     Ok(())
   }
 
-  /// Only use essential scorers to compute the window's max doc ID, in order to avoid constantly
-  /// recomputing max scores over small windows
+  /// Computes an exclusive end using the essential scorers, or the last scorer
+  /// if none was essential. With a filter, ignore boundaries from scorers cheaper
+  /// than the filter. A minimum width limits repeated work on short blocks.
   fn compute_outer_window_max(&mut self, window_min: i32) -> Result<i32> {
     let all_scorers_len = self.all_scorers_idx.len();
     let first_window_lead = self.first_essential_scorer.min(all_scorers_len - 1);
@@ -534,11 +536,10 @@ where
     }
 
     if all_scorers_len - first_window_lead > 1 {
-      // The more clauses we consider to compute outer windows, the higher chances that one of these
-      // clauses has a block boundary in the next few doc IDs. This situation can result in more
-      // time spent computing maximum scores per outer window than evaluating hits. To avoid such
-      // situations, we target at least 32 candidate matches per clause per outer window on average,
-      // to make sure we amortize the cost of computing maximum scores.
+      // With multiple possible leads, frequent block boundaries can make
+      // recomputing upper bounds more expensive than scoring. Target 32 candidates
+      // per clause per evaluated window on average. Below that target, double the
+      // minimum width up to INNER_WINDOW_SIZE. Otherwise reset it to one.
       let threshold = self.num_outer_windows * 32 * all_scorers_len;
       if (self.num_candidates) < threshold {
         self.min_window_size = (self.min_window_size << 1).min(INNER_WINDOW_SIZE);
@@ -611,16 +612,17 @@ where
     Ok(())
   }
 
-  /// Partitioning scorers is an optimization problem: the optimal set of non-essential scorers is
-  /// the subset of scorers whose sum of max window scores is less than the minimum competitive
-  /// score that maximizes the sum of costs.
-  /// Computing the optimal solution to this problem would take O(2^num_clauses). As a first
-  /// approximation, we take the first scorers sorted by max_window_score / cost whose sum of max
-  /// scores is less than the minimum competitive scores. In the common case, maximum scores are
-  /// inversely correlated with document frequency so this is the same as only sorting by maximum
-  /// score, as described in the MAXSCORE paper and gives the optimal solution. However, this can
-  /// make a difference when using custom scores (like FuzzyQuery), high query-time boosts, or
-  /// scoring based on wacky weights.
+  /// Tries to maximize the total iteration cost of scorers that need not generate
+  /// candidates. Their combined score bound must stay strictly below the minimum
+  /// competitive score. Exhaustively testing every subset would take exponential time.
+  ///
+  /// Consider scorers in increasing order of `max_window_score / max(cost, 1)`.
+  /// Add a scorer to the nonessential prefix if the adjusted sum still fits.
+  /// Otherwise place it at the other end and keep testing later scorers. The ratio
+  /// often produces the same order as sorting by maximum score alone when frequent
+  /// terms have low maxima. Custom scores and boosts can change that order.
+  ///
+  /// Returns `false` if even all scorers together cannot produce a competitive hit.
   pub(crate) fn partition_scorers(&mut self) -> Result<bool> {
     for i in 0..self.all_scorers_idx.len() {
       self.scratch[i] = self.all_scorers_idx[i];
@@ -675,14 +677,11 @@ where
     }
 
     if self.first_essential_scorer == n - 1 {
-      // single essential clause
-      // If there is a single essential clause and matching it plus all non-essential clauses but
-      // the best one is not enough to yield a competitive match, the we know that hits must match
-      // both the essential clause and the best non-essential clause. Here are some examples when
-      // this optimization would kick in:
-      //   `quick fox` when each term has a maximum score of 1 and the threshold is 1.5
-      //   `the quick fox` when maxscore (the) = 0.1, maxscore(quick) = 1, maxscore(fox) = 1,
-      //       the competitive score threshold is 1.5
+      // With one essential scorer, test whether a competitive hit could omit
+      // its immediate predecessor in the partition. Extend the required suffix
+      // as long as omitting the next scorer would put the sum below the cutoff.
+      // For example, with a threshold of 1.5 and maxima of 1 each, both “quick”
+      // and “fox” are required, even if “the” can contribute another 0.1.
       self.first_required_scorer = n - 1;
       let mut max_required_score =
         self.all_scorers[self.all_scorers_idx[self.first_essential_scorer]].max_window_score as f64;
@@ -709,7 +708,8 @@ where
     Ok(true)
   }
 
-  /// Returns the next candidate on or after `range_end`.
+  /// Returns a lower bound on the next candidate. A lagging scorer forces the
+  /// conservative answer `range_end`. At the end of the leaf return `NO_MORE_DOCS`.
   fn next_candidate(&self, range_end: i32) -> i32 {
     if range_end >= self.max_doc {
       return NO_MORE_DOCS;
@@ -803,8 +803,8 @@ where
         top_doc = self.all_scorers[top_index].doc;
 
         if self.scorable.min_competitive_score >= self.next_min_competitive_score {
-          // The minimum competitive score increased substantially, so we can now partition scorers
-          // in a more favorable way.
+          // The cutoff reached the smallest bound that kept a clause essential.
+          // Reconsider the partition starting at the next unprocessed candidate.
           break;
         }
       }

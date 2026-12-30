@@ -22,7 +22,7 @@ pub struct BooleanClause {
   pub query: Query,
   pub occur: Occur,
 }
-// for padding
+// Use a default query with optional occurrence for padding.
 impl Default for BooleanClause {
   fn default() -> Self {
     Self {
@@ -74,18 +74,15 @@ pub enum Occur {
   /// Like [`Occur::Must`] except that these clauses do not participate in scoring.
   Filter,
 
-  /// Use this operator for clauses that *should* appear in the matching documents.
+  /// A scoring clause that can match in addition to the required clauses. If there are no
+  /// [`Self::Must`] or [`Self::Filter`] clauses, at least one [`Self::Should`] clause must
+  /// match. A configured minimum can require more optional matches in either case.
   ///
-  /// For a BooleanQuery with no `MUST` clauses one or more `SHOULD` clauses must match
-  /// a document for the BooleanQuery to match.
-  ///
-  /// See also: [`Builder::set_minimum_number_should_match`](crate::core::search::boolean_query::Builder::set_minimum_number_should_match).
+  /// See [`Builder::set_minimum_number_should_match`](crate::core::search::boolean_query::Builder::set_minimum_number_should_match).
   Should,
 
-  /// Use this operator for clauses that *must not* appear in the matching documents.
-  ///
-  /// Note that it is not possible to search for queries that only consist of a `MUST_NOT`
-  /// clause. These clauses do not contribute to the score of documents.
+  /// Excludes matching documents without contributing to the score. A Boolean query
+  /// containing only prohibited clauses matches no documents.
   MustNot,
 }
 

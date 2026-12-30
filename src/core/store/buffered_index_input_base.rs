@@ -23,11 +23,12 @@ use crate::core::util::error::lucene_error::Result;
 
 /// Backend operations used by a buffered index input.
 pub trait BufferedIndexInputBase: crate::core::util::clone::TryClone + CloseableRef {
-  /// Prepares the input to read at file position `pos` on the next call to
-  /// [`Self::read_internal`].
+  /// Prepares or validates a seek to `pos`. The next [`Self::read_internal`]
+  /// receives an explicit file position, allowing positional backends to
+  /// perform only a bounds check here.
   fn seek_internal(&self, pos: usize) -> Result<()>;
-  /// Refills `b` with `len` bytes starting at `file_pointer`, advancing the
-  /// destination cursor by the number of bytes read.
+  /// Reads `len` bytes at `file_pointer` into `b` at its current cursor position
+  /// and advances the destination cursor. The caller supplies enough space.
   fn read_internal(&self, b: &mut Cursor<Vec<u8>>, len: usize, file_pointer: usize) -> Result<()>;
 
   /// A buffered view of a portion of this file.

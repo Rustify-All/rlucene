@@ -16,12 +16,12 @@
  */
 use crate::core::util::attribute::Attribute;
 
-/// A Token’s lexical type. The default value is `"word"`.
+/// A token's lexical type. The default value is `"word"`.
 pub trait TypeAttribute: Attribute {
   #[cfg(any(test, debug_assertions))]
   const ATTRIBUTE_NAME: &'static str = NAME;
 
-  /// Returns this Token’s lexical type. Defaults to `"word"`.
+  /// Returns the current token's lexical type. Defaults to `"word"`.
   ///
   /// # See
   ///

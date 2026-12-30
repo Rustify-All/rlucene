@@ -24,9 +24,8 @@ enum InvertedFieldName {
   Registered(Arc<FieldInfo>),
 }
 
-/// This struct tracks the number and position / offset parameters of terms being
-/// added to the index. The information collected in This struct is also used to
-/// calculate the normalization factor for a field.
+/// Tracks term statistics, positions and offsets while indexing a field in one
+/// document. Similarity implementations use these statistics to compute norms.
 #[cfg_attr(test, derive(Clone))]
 pub struct FieldInvertState {
   index_created_version_major: i32,
@@ -38,7 +37,7 @@ pub struct FieldInvertState {
   pub(crate) offset: i32,
   pub(crate) max_term_frequency: i32,
   pub(crate) unique_term_count: i32,
-  // we must track these across field instances (multi-valued case)
+  // Keep the previous start offset and position across successive values of this field.
   pub(crate) last_start_offset: i32,
   pub(crate) last_position: i32,
 }
@@ -61,7 +60,8 @@ impl Default for FieldInvertState {
 }
 
 impl FieldInvertState {
-  /// Creates {code FieldInvertState} for the specified field name.
+  /// Creates state for a named field with zeroed counters and position zero.
+  /// [`Self::reset`] sets the position to -1 before processing a new document.
   pub fn new<FName>(
     index_created_version_major: i32,
     name: FName,
@@ -108,8 +108,8 @@ impl FieldInvertState {
       last_position: 0,
     }
   }
-  /// Creates {code FieldInvertState} for the specified field name and values
-  /// for all fields.
+  /// Creates state with explicit counters, position and offset. The previous start
+  /// offset and previous position keep their initial values.
   #[allow(clippy::too_many_arguments)]
   pub fn with_states<FName>(
     index_created_version_major: i32,
@@ -135,7 +135,8 @@ impl FieldInvertState {
     state.unique_term_count = unique_term_count;
     state
   }
-  /// Re-initialize the state
+  /// Starts a new document at position -1 with cleared counters and offsets. Keeps
+  /// the field name, index options and index creation version.
   pub fn reset(&mut self) {
     self.position = -1;
     self.length = 0;
@@ -146,40 +147,42 @@ impl FieldInvertState {
     self.last_start_offset = 0;
     self.last_position = 0;
   }
-  // TODO: setAttributeSource
+  // The indexing chain borrows the stream attributes as it processes each token.
 
-  /// Get the last processed term position.
+  /// Returns the accumulated position, including any end increment and gaps applied so far.
   pub fn position(&self) -> i32 {
     self.position
   }
-  /// Get total number of terms in this field.
+  /// Returns the accumulated field length used for norms. In the token-stream path
+  /// each token contributes its term frequency, including overlapping tokens.
   pub fn get_length(&self) -> i32 {
     self.length
   }
 
-  /// Set length value.
+  /// Replaces the accumulated field length.
   pub fn set_length(&mut self, length: i32) {
     self.length = length;
   }
 
-  /// Get the number of terms with `position_increment == 0`.
+  /// Returns the number of tokens with a zero position increment.
   pub fn num_overlap(&self) -> i32 {
     self.num_overlap
   }
 
-  /// Set number of terms with `position_increment == 0`.
+  /// Sets the number of tokens with a zero position increment.
   pub fn set_num_overlap(&mut self, num_overlap: i32) {
     self.num_overlap = num_overlap;
   }
 
-  /// Get end offset of the last processed term.
+  /// Returns the accumulated offset base, including end offsets and any gaps already
+  /// applied between field values.
   pub fn get_offset(&self) -> i32 {
     self.offset
   }
 
-  /// Get the maximum term-frequency encountered for any term in the field. A
-  /// field containing "the quick brown fox jumps over the lazy dog" would
-  /// have a value of 2, because "the" appears twice.
+  /// Returns the largest term frequency recorded for this field in the current document.
+  /// With frequencies enabled, “the quick brown fox jumps over the lazy dog” has a
+  /// maximum of two because “the” occurs twice.
   pub fn get_max_term_frequency(&self) -> i32 {
     self.max_term_frequency
   }
@@ -197,8 +200,8 @@ impl FieldInvertState {
     }
   }
 
-  /// Return the version that was used to create the index, or 6 if it was
-  /// created before 7.0.
+  /// Returns the stored major version of the index at creation. The default state
+  /// uses 6, while the constructors preserve the supplied version.
   pub fn get_index_created_version_major(&self) -> i32 {
     self.index_created_version_major
   }

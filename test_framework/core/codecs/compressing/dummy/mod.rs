@@ -14,6 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! A dummy `CompressingCodec` implementation for tests.
+//! A pass-through compression mode for testing chunked reads and writes.
 
 pub mod dummy_compressing_codec;

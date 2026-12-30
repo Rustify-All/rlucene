@@ -30,7 +30,8 @@ use crate::core::util::error::lucene_error::Result;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-/// 2D rectangle implementation containing cartesian spatial logic.
+/// A nonwrapping axis-aligned box. Cartesian queries use it directly.
+/// A geographic query crossing the dateline can combine two such boxes.
 #[derive(Debug)]
 pub struct Rectangle2D {
   min_x: f64,
@@ -353,7 +354,8 @@ pub(crate) fn create_from_rectangle(rectangle: &Rectangle) -> Result<Rectangle2D
     crosses_dateline = false;
   }
 
-  // Quantize all four boundaries to the precision of indexed points.
+  // Round lower bounds up and upper bounds down on the geographic grid,
+  // then decode them for comparisons with indexed coordinates.
   let q_min_lat =
     GeoEncodingUtils::decode_latitude(GeoEncodingUtils::encode_latitude_ceil(rectangle.min_lat)?);
   let q_max_lat =

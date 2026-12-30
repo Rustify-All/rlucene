@@ -80,7 +80,9 @@ impl IntRange {
     Ok(ft)
   }
 
-  /// Updates the range using independently supplied arrays, vectors, or slices.
+  /// Replaces the lower and upper bounds using arrays, vectors or slices.
+  /// Each must supply one coordinate per original dimension. The number of
+  /// dimensions cannot change and each minimum must be at most its maximum.
   pub fn set_range_values<L, U>(&mut self, min: L, max: U) -> Result<()>
   where
     L: AsRef<[i32]>,
@@ -150,18 +152,11 @@ impl IntRange {
     }
   }
 
-  /// Create a query for matching indexed ranges that intersect the defined range.
+  /// Matches indexed ranges that overlap the query in every dimension.
+  /// Touching endpoints count as an intersection.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `i32::MIN`.
-  /// - `max`: array of max values. Accepts `i32::MAX`.
-  ///
-  /// # Returns
-  /// Query for matching intersecting ranges (overlap, within, or contains).
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `i32::MIN`
+  /// or `i32::MAX` for an unbounded side.
   pub fn new_intersects_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -171,18 +166,11 @@ impl IntRange {
     Self::new_relation_query(field, min, max, QueryType::Intersects)
   }
 
-  /// Create a query for matching indexed ranges that contain the defined range.
+  /// Matches indexed ranges that contain the entire query, including
+  /// ranges with equal bounds.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `i32::MIN`.
-  /// - `max`: array of max values. Accepts `i32::MAX`.
-  ///
-  /// # Returns
-  /// Query for matching ranges that contain the defined range.
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `i32::MIN`
+  /// or `i32::MAX` for an unbounded side.
   pub fn new_contains_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -192,18 +180,11 @@ impl IntRange {
     Self::new_relation_query(field, min, max, QueryType::Contains)
   }
 
-  /// Create a query for matching indexed ranges that are within the defined range.
+  /// Matches indexed ranges that lie entirely within the query. Equal
+  /// bounds are allowed.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `i32::MIN`.
-  /// - `max`: array of max values. Accepts `i32::MAX`.
-  ///
-  /// # Returns
-  /// Query for matching ranges within the defined range.
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `i32::MIN`
+  /// or `i32::MAX` for an unbounded side.
   pub fn new_within_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -213,20 +194,12 @@ impl IntRange {
     Self::new_relation_query(field, min, max, QueryType::Within)
   }
 
-  /// Create a query for matching indexed ranges that cross the defined range. A cross relation is
-  /// any set of ranges that are not disjoint and not wholly contained by the query. Effectively,
-  /// it is the complement of union(WITHIN, DISJOINT).
+  /// Matches indexed ranges that intersect the query in every dimension
+  /// and extend beyond it in at least one dimension. This includes a range
+  /// that strictly contains the query.
   ///
-  /// # Parameters
-  /// - `field`: field name.
-  /// - `min`: array of min values. Accepts `i32::MIN`.
-  /// - `max`: array of max values. Accepts `i32::MAX`.
-  ///
-  /// # Returns
-  /// Query for matching ranges that cross the defined range.
-  ///
-  /// # Errors
-  /// Returns an error if `min` or `max` is invalid.
+  /// Supply one to four lower and upper bounds for `field`. Use `i32::MIN`
+  /// or `i32::MAX` for an unbounded side.
   pub fn new_crosses_query<T, L, U>(field: T, min: L, max: U) -> Result<RangeFieldQuery>
   where
     T: Into<String>,
@@ -437,6 +410,7 @@ impl RangeFieldQueryBase for IntRangeFieldQuery {
     Ok(to_string(value, dimension))
   }
 }
+/// Decodes the minimum and maximum of one dimension and formats them as `[min:max]`.
 fn to_string(ranges: &[u8], dimension: usize) -> String {
   format!(
     "[{} : {}]",

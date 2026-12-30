@@ -181,7 +181,7 @@ fn test_with_sort() -> Result<()> {
 
   let mut completed_subs: Vec<Vec<i32>> = vec![];
 
-  // Randomly assign global docIDs to subs
+  // Randomly assign merged document IDs to the input streams.
   for doc_id in 0..tot_doc_count {
     let sub = random.random_range(0..old_to_new.len());
     let mut upto = uptos[sub];

@@ -104,6 +104,7 @@ impl Packed64 {
 }
 
 impl Reader for Packed64 {
+  /// Decodes the value at `index`, combining two words when it crosses a word boundary.
   fn get(&self, index: usize) -> i64 {
     // The abstract index in a bit stream
     let major_bit_pos = (index as u64) * (self.bits_per_value as u64);

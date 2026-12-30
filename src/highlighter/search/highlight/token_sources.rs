@@ -41,8 +41,9 @@ pub type TokenSource<T> = TokenSourceStream<
 >;
 
 /// Obtains a [`TokenStream`] for the [`Highlighter`](super::highlighter::Highlighter)
-/// from term vectors with offsets and positions, or by using an [`Analyzer`]
-/// to parse the stored content again. See [`TokenStreamFromTermVector`].
+/// from a term vector with offsets. Positions are optional. If the vector
+/// or its offsets are missing, [`Self::get_token_stream`] uses an [`Analyzer`]
+/// to parse the text again. See [`TokenStreamFromTermVector`].
 pub struct TokenSources;
 
 #[allow(deprecated)]
@@ -72,6 +73,8 @@ impl TokenSources {
       return Ok(TokenSourceStream::TermVector(token_stream));
     }
     let token_stream = analyzer.token_stream_from_text(field, text.into())?;
+    // Offsets count UTF-16 code units. Avoid wrapping the stream when even
+    // the last code unit is within the inclusive start-offset limit.
     if max_start_offset >= 0 && max_start_offset < text.encode_utf16().count() as i32 - 1 {
       return Ok(TokenSourceStream::Limited(LimitTokenOffsetFilter::new(
         token_stream,

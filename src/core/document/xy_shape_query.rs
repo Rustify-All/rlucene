@@ -94,7 +94,7 @@ where
       NumericUtils::sortable_bytes_to_int(max_triangle, 3 * ShapeField::BYTES),
     ));
 
-    // check internal node against query
+    // Test the decoded Cartesian extent before visiting individual triangles.
     self.component2d.relate(min_x, max_x, min_y, max_y)
   }
 

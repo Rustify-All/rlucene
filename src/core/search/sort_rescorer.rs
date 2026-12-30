@@ -43,7 +43,7 @@ pub struct SortRescorer {
   sort: Arc<Sort>,
 }
 impl SortRescorer {
-  /// Sole constructor.
+  /// Stores the sort criteria used to reorder the first-pass hits.
   pub fn new<S: Into<Arc<Sort>>>(sort: S) -> Self {
     Self { sort: sort.into() }
   }
@@ -115,7 +115,9 @@ impl Rescorer for SortRescorer {
     drop(leaf_collector);
 
     let mut rescored_docs = collector.top_docs()?;
-    // Set scores from the original score docs.
+    // Restore scores through references sorted by document ID, leaving the
+    // result order intact. Pairing by index assumes that top_n retained every
+    // first-pass hit. A truncated result may contain a different set of IDs.
     debug_assert_eq!(hits.len(), rescored_docs.score_docs().len());
     let mut rescored_docs_clone: Vec<_> = rescored_docs
       .score_docs_mut()
@@ -163,7 +165,8 @@ impl Rescorer for SortRescorer {
 
     let fields = hits.score_docs()[0].fields()?;
 
-    // Add sort values.
+    // Show each sort key as text, using "null" for missing values. These
+    // details describe the order and contribute no score.
     let sort_fields = self.sort.get_sort();
     for (i, sort_field) in sort_fields.iter().enumerate() {
       let value = match &fields[i] {

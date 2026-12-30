@@ -100,7 +100,8 @@ impl LongPoint {
     }))
   }
 
-  /// Change the values of this field
+  /// Replaces all coordinates. The number of dimensions must match the
+  /// original point, even when its previous bytes have been taken.
   #[inline(always)]
   pub fn set_long_values<V>(&mut self, point: V) -> Result<()>
   where
@@ -129,7 +130,9 @@ impl LongPoint {
     Ok(())
   }
 
-  /// Packs an `i64` slice into bytes.
+  /// Packs one or more `i64` coordinates into a new byte sequence in dimension
+  /// order. Each coordinate occupies eight sortable bytes. An empty point
+  /// returns an error.
   pub fn pack<P>(point: P) -> Result<BytesRef<Vec<u8>>>
   where
     P: AsRef<[i64]>,
@@ -149,7 +152,9 @@ impl LongPoint {
     Ok(BytesRef::from_bytes(packed))
   }
 
-  /// Unpacks bytes into `i64` values.
+  /// Decodes one coordinate for each entry of `buf`. The byte index `start` is
+  /// absolute in `bytes_ref.bytes`, so include the reference's own offset when
+  /// decoding a subrange. Provide eight bytes per output coordinate.
   pub fn unpack(bytes_ref: &BytesRef<Vec<u8>>, start: usize, buf: &mut [i64]) {
     for (i, val) in buf.iter_mut().enumerate() {
       *val = Self::decode_dimension(&bytes_ref.bytes, start + i * BitUtil::LONG_BYTES);

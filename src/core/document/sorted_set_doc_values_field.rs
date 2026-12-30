@@ -59,26 +59,22 @@ static INDEXED_TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   ft
 });
 
-/// Field that stores a set of per-document [`BytesRef`] values, indexed for
-/// faceting, grouping, and joining.
-///
-/// Example usage:
+/// Adds a value to a document's sorted set of byte sequences for faceting,
+/// grouping and joining. Add multiple fields with the same name for a set.
 ///
 /// ```text
-/// document.add(SortedSetDocValuesField::new(name, BytesRef::from_string("hello")));
-/// document.add(SortedSetDocValuesField::new(name, BytesRef::from_string("world")));
+/// document.add(SortedSetDocValuesField::new("tag", "hello"));
+/// document.add(SortedSetDocValuesField::new("tag", "world"));
 /// ```
 ///
-/// If you also need to store the value, you should add a separate
-/// [`StoredField`](crate::core::document::stored_field::StoredField) instance.
-///
-/// Each value can be at most **32766 bytes** long.
+/// The index writer accepts up to 32,766 bytes per value. For stored
+/// retrieval add a separate [`StoredField`](super::stored_field::StoredField).
 pub struct SortedSetDocValuesField {
   parent_field: Field,
 }
 
 impl SortedSetDocValuesField {
-  /// Create a new sorted DocValues field.
+  /// Adds one byte sequence to a sorted-set doc values field.
   pub fn new<T, B>(name: T, bytes: B) -> Self
   where
     T: Into<Cow<'static, str>>,
@@ -107,17 +103,16 @@ impl SortedSetDocValuesField {
     Self { parent_field }
   }
 
-  /// Create a range query that matches all documents whose value is between
-  /// `lower_value` and `upper_value`.
+  /// Matches a document if any value falls within the byte range. For each
+  /// present endpoint, `lower_inclusive` or `upper_inclusive` controls whether
+  /// equality matches. Pass `None` for an unbounded end. With neither bound
+  /// the query rewrites to a field-existence query. Both sorted and sorted-set
+  /// doc values are supported.
   ///
-  /// This query also works with fields that have indexed [`SortedDocValuesField`](crate::core::document::sorted_doc_values_field::SortedDocValuesField)s.
-  ///
-  /// **NOTE**: Such queries cannot efficiently advance to the next match,
-  /// which makes them slow if they are not ANDed with a selective query. As a
-  /// consequence, they are best used wrapped in an
-  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery),
-  /// alongside a range query that executes on points, such as
-  /// [`BinaryPoint::new_range_query`](crate::core::document::binary_point::BinaryPoint::new_range_query).
+  /// Advancing to the next match can be slow. Combine this with a selective
+  /// clause or, for fixed-width indexed bytes, pair it with
+  /// [`BinaryPoint::new_range_query`](super::binary_point::BinaryPoint::new_range_query)
+  /// in an [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery).
   pub fn new_slow_range_query<T>(
     field: T,
     lower_value: Option<BytesRef<Vec<u8>>>,
@@ -137,16 +132,12 @@ impl SortedSetDocValuesField {
     )
   }
 
-  /// Create a query for matching an exact [`BytesRef`] value.
-  ///
-  /// This query also works with fields that have indexed [`SortedDocValuesField`](crate::core::document::sorted_doc_values_field::SortedDocValuesField)s.
-  ///
-  /// **NOTE**: Such queries cannot efficiently advance to the next match,
-  /// which makes them slow if they are not ANDed with a selective query. As a
-  /// consequence, they are best used wrapped in an
-  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery),
-  /// alongside a range query that executes on points, such as
-  /// [`BinaryPoint::new_exact_query`](crate::core::document::binary_point::BinaryPoint::new_exact_query).
+  /// Matches a supplied byte sequence using two equal inclusive bounds.
+  /// Passing `None` leaves both ends open and matches documents with a value.
+  /// This works with sorted and sorted-set doc values. As with
+  /// [`Self::new_slow_range_query`], combine it with a selective clause or
+  /// an indexed alternative such as
+  /// [`BinaryPoint::new_exact_query`](super::binary_point::BinaryPoint::new_exact_query).
   pub fn new_slow_exact_query<T>(
     field: T,
     value: Option<BytesRef<Vec<u8>>>,
@@ -157,17 +148,13 @@ impl SortedSetDocValuesField {
     SortedSetDocValuesRangeQuery::new(field.into(), value.clone(), value, true, true)
   }
 
-  /// Create a query matching any of the specified values.
+  /// Matches any supplied value using [`TermInSetQuery`] with the doc values
+  /// rewrite. This supports sorted and sorted-set doc values. For faster
+  /// advances, combine it with a selective clause or use a postings-based
+  /// [`TermInSetQuery`] as the indexed alternative in an
+  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery).
   ///
-  /// This query also works with fields that have indexed [`SortedDocValuesField`](crate::core::document::sorted_doc_values_field::SortedDocValuesField)s.
-  ///
-  /// **NOTE**: Such queries cannot efficiently advance to the next match,
-  /// which makes them slow if they are not ANDed with a selective query. As a
-  /// consequence, they are best used wrapped in an
-  /// [`IndexOrDocValuesQuery`](crate::core::search::index_or_doc_values_query::IndexOrDocValuesQuery),
-  /// alongside a set query that executes on postings, such as [`TermInSetQuery`].
-  ///
-  /// Accepts arrays, vectors, or iterators of text, bytes, or `BytesRef` values.
+  /// Accepts arrays, vectors or iterators of text, bytes or `BytesRef` values.
   /// For an empty set, pass `std::iter::empty::<&str>()`.
   pub fn new_slow_set_query<T, I, B>(field: T, values: I) -> Result<MultiTermQuerySet>
   where

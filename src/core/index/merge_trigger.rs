@@ -17,8 +17,8 @@
 #[cfg(test)]
 use rand::{Rng, RngExt};
 
-/// MergeTrigger is passed to `MergePolicy::find_merges(MergeTrigger, SegmentInfos, MergeContext)`
-/// to indicate the event that triggered the merge.
+/// Identifies the event that prompted merge selection or scheduling. Commits and
+/// near-real-time readers can request merges for a particular snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeTrigger {
   /// Merge was triggered by a segment flush.
@@ -28,13 +28,13 @@ pub enum MergeTrigger {
   /// NRT reader reopen or a close call on the index writer.
   FullFlush,
 
-  /// Merge has been triggered explicitly by the user.
+  /// The caller explicitly requested merge selection.
   Explicit,
 
   /// Merge was triggered by a successfully finished merge.
   MergeFinished,
 
-  /// Merge was triggered by a closing IndexWriter.
+  /// The writer is closing and asks the scheduler to process pending work.
   Closing,
 
   /// Merge was triggered on commit.
@@ -43,7 +43,7 @@ pub enum MergeTrigger {
   /// Merge was triggered on opening NRT readers.
   GetReader,
 
-  /// Merge was triggered by an `IndexWriter::add_indexes(CodecReader...)` operation.
+  /// The writer is importing codec readers through `IndexWriter::add_indexes_from_codec_readers`.
   AddIndexes,
 }
 #[cfg(test)]

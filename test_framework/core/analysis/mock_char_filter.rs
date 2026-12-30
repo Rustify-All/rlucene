@@ -19,7 +19,10 @@ use crate::core::analysis::reader::{Reader, ReaderEnum};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::BTreeMap;
 
-/// Produces out-of-bounds offsets if the analyzer skips or miscalculates offset correction.
+/// Duplicates BMP characters whose code point has the configured remainder
+/// modulo ten. Supplementary characters pass through once and advance the
+/// offset by two UTF-16 code units. Omitting the correction for duplicates
+/// can leave token offsets beyond the end of the original input.
 #[derive(Clone, Debug)]
 pub struct MockCharFilter {
   input: Box<ReaderEnum>,

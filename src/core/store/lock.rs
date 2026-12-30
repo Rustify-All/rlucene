@@ -79,7 +79,7 @@ impl Display for LockEnum {
 }
 
 impl CloseableRef for LockEnum {
-  /// Releases exclusive access, propagating any error from the underlying lock.
+  /// Delegates release to the active lock implementation and propagates any error.
   fn close(&self) -> Result<()> {
     match self {
       Self::Single(inner) => inner.close(),

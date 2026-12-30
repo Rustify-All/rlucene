@@ -19,25 +19,25 @@ use crate::core::store::IndexInput;
 use crate::core::util::error::lucene_error::Result;
 use wide::{i32x4, i32x8};
 
-/// Utility struct to decode postings.
+/// Splits packed postings blocks into document IDs, frequencies, positions or offsets.
 pub struct PostingDecodingUtil<I> {
-  /// The wrapped [`IndexInput`].
+  /// Input consumed as blocks are decoded.
   pub input: I,
 }
 
 impl<I: IndexInput> PostingDecodingUtil<I> {
-  /// Creates a new instance for use by implementations.
+  /// Takes ownership of the input at its current position.
   pub fn new(input: I) -> Self {
     PostingDecodingUtil { input }
   }
 
-  /// Core method for decoding blocks of docs / freqs / positions / offsets:
+  /// Reads `count` words at `c_index` in a shared buffer. For each positive shift
+  /// `s = b_shift - j * dec`, starting with `j = 0`, write `(word >> s) & b_mask` for each
+  /// word into the output block at `j * count`. Retain `word & c_mask` in the input range.
   ///
-  /// - Read `count` integers into `c[c_index..]`
-  /// - For all `i >= 0` such that `b_shift - i * dec > 0`:
-  ///   - Apply shift `b_shift - i * dec` to each value in `c`
-  ///   - Store the result in `b` at offset `count * i`
-  /// - Apply mask `c_mask` to each value in `c` starting at `c_index`
+  /// Use a positive decrement and place the input range after the output blocks so that
+  /// writing a block cannot overwrite words still needed by the decoder. See
+  /// [`Self::split_ints_diff`] for separate output buffers.
   #[allow(clippy::too_many_arguments)]
   pub fn split_ints_same(
     &mut self,
@@ -80,7 +80,7 @@ impl<I: IndexInput> PostingDecodingUtil<I> {
       b_and_c[c_index..c_index + 4].copy_from_slice(&decoded);
       return Ok(());
     }
-    // The eight-input, three-plane layout also has fixed shifts and offsets.
+    // Eight input words give three blocks of eight at shifts 6, 4 and 2.
     if count == 8
       && b_shift == 6
       && dec == 2
@@ -124,8 +124,8 @@ impl<I: IndexInput> PostingDecodingUtil<I> {
       }
       return Ok(());
     }
-    // Reuse each input vector across two or three output planes without an
-    // inner loop. The original path handles other layouts and invalid ranges.
+    // For two or three nonoverlapping output blocks, reuse each vector across shifts.
+    // Other layouts fall through to the general loop.
     if count.is_multiple_of(4)
       && (1..32).contains(&b_shift)
       && dec > 0
@@ -262,6 +262,9 @@ impl<I: IndexInput> PostingDecodingUtil<I> {
     Ok(())
   }
 
+  /// Like [`Self::split_ints_same`] with separate buffers. Read `count` words into `c` at
+  /// `c_index`, write the shifted blocks masked by `b_mask` to `b` starting at zero, and
+  /// keep the bits selected by `c_mask` in the original range of `c`.
   #[allow(clippy::too_many_arguments)]
   pub fn split_ints_diff(
     &mut self,
@@ -301,7 +304,7 @@ impl<I: IndexInput> PostingDecodingUtil<I> {
       c[c_index..c_index + 4].copy_from_slice(&decoded);
       return Ok(());
     }
-    // The eight-input, three-plane layout also has fixed shifts and offsets.
+    // Eight input words give three blocks of eight at shifts 6, 4 and 2.
     if count == 8
       && b_shift == 6
       && dec == 2
@@ -339,8 +342,8 @@ impl<I: IndexInput> PostingDecodingUtil<I> {
       }
       return Ok(());
     }
-    // Reuse each input vector across two or three output planes without an
-    // inner loop. The original path handles other layouts and invalid ranges.
+    // For two or three output blocks, reuse each vector across shifts. Other layouts
+    // fall through to the general loop.
     if count.is_multiple_of(4)
       && (1..32).contains(&b_shift)
       && dec > 0

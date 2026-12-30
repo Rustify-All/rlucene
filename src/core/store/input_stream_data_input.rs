@@ -23,7 +23,9 @@ use crate::core::store::data_input::DataInput;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::group_vint_util::GroupVIntUtil;
 
-/// A [`DataInput`] wrapping a plain [`Read`] and [`Seek`].
+/// A [`DataInput`] over a [`Read`] and [`Seek`] stream. `get_bytes` borrows
+/// reusable scratch storage. Skipping a negative distance is an error. A skip
+/// past the end leaves the stream at EOF and reports an error.
 pub struct InputStreamDataInput<R> {
   is: R,
   scratch: Vec<u8>,

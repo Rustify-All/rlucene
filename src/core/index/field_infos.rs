@@ -34,9 +34,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 
-/// Collection of FieldInfos (accessible by number or by name).
-///
-/// # Experimental
+/// Experimental collection of segment field metadata, indexed by name and number.
 #[derive(Default)]
 pub struct FieldInfos {
   has_freq: bool,
@@ -73,8 +71,8 @@ pub(crate) struct FilterFieldInfosHook {
   pub(crate) filtered_names: Arc<HashSet<String>>,
   pub(crate) filtered: Box<[Arc<FieldInfo>]>,
 
-  // Copy of the private fields from FieldInfos
-  // Renamed so as to be less confusing about which fields we're referring to
+  // Capabilities recomputed for the selected fields in a per-field merge.
+  // The vectors flag here refers to term vectors.
   pub(crate) filtered_has_vectors: bool,
   pub(crate) filtered_has_postings: bool,
   pub(crate) filtered_has_prox: bool,
@@ -334,7 +332,7 @@ impl FieldInfosHook {
       Self::Default => FieldInfosDefaults::field_info_by_name(in_, field_name),
       Self::Filter(hook) => {
         if !hook.filtered_names.contains(field_name) {
-          // Return `IllegalArgument` to match `field_info_by_number` for invalid numbers.
+          // Report an excluded name as an argument error, just as for a filtered-out number.
           let available_fields = AvailableFieldNames(&hook.filtered_names);
           return Err(LuceneError::illegal_argument(format!(
             "The field named '{field_name}' is not accessible in the current merge context, available ones are: [{available_fields}]"
@@ -493,7 +491,8 @@ impl FieldInfos {
       infos.shrink_to_fit();
       values = infos;
     } else if search_by_number {
-      // Searching the sorted fields avoids allocating slots for a mostly empty number range.
+      // With more than eight slots per entry, binary search avoids allocating a mostly
+      // empty table indexed by the largest field number.
       if !field_number_strictly_ascending {
         let mut seen = HashMap::with_capacity(infos.len());
         for field_info in &infos {
@@ -598,7 +597,9 @@ impl FieldInfos {
     })
   }
 
-  /// Returns true if any fields have freqs.
+  /// Returns whether any field in this view has index options other than
+  /// [`IndexOptions::Docs`]. This includes [`IndexOptions::None`], so the flag alone
+  /// does not guarantee that a particular field has postings with frequencies.
   pub fn has_freq(&self) -> bool {
     self.hook.has_freq(self)
   }
@@ -643,19 +644,18 @@ impl FieldInfos {
     self.hook.has_point_values(self)
   }
 
-  /// Returns true if any fields have vector values.
+  /// Returns whether the underlying collection has vector values. This flag also
+  /// covers fields outside a filtered merge view.
   pub fn has_vector_values(&self) -> bool {
     self.has_vector_values
   }
 
-  /// Returns the soft-deletes field name if it exists; otherwise returns
-  /// None.
+  /// Borrows the soft-deletes field name, if configured.
   pub fn get_soft_deletes_field(&self) -> Option<&String> {
     self.soft_deletes_field.as_ref().map(|info| &info.name)
   }
 
-  /// Returns the parent document field name if it exists; otherwise returns
-  /// None.
+  /// Borrows the parent document field name, if configured.
   pub fn get_parent_field(&self) -> Option<&String> {
     self.parent_field.as_ref().map(|info| &info.name)
   }
@@ -670,8 +670,8 @@ impl FieldInfos {
     self.hook.values(self).iter()
   }
 
-  /// Borrows the [`FieldInfo`] for this field name, or returns `Ok(None)`
-  /// if the field is absent.
+  /// Borrows the field metadata by name. An absent name normally yields `Ok(None)`.
+  /// A filtered merge view rejects names outside its selection.
   #[inline(always)]
   pub fn field_info_by_name(&self, field_name: &str) -> Result<Option<&Arc<FieldInfo>>> {
     match self.hook {
@@ -680,8 +680,9 @@ impl FieldInfos {
     }
   }
 
-  /// Borrows the [`FieldInfo`] for this field number, or returns `Ok(None)`
-  /// if the field is absent.
+  /// Borrows the field metadata by number. An unassigned nonnegative number yields
+  /// `Ok(None)`. Negative numbers and numbers of fields excluded by a merge filter
+  /// produce an argument error.
   #[inline(always)]
   pub fn field_info_by_number(&self, field_number: i32) -> Result<Option<&Arc<FieldInfo>>> {
     match self.hook {
@@ -767,8 +768,7 @@ where
 
   Ok(the_field)
 }
-/// Returns a set of field names that have a terms index.
-/// The order is undefined.
+/// Returns the unordered set of field names with postings enabled in at least one leaf.
 pub fn get_indexed_fields<IR>(reader: IR) -> Result<HashSet<String>>
 where
   IR: IndexReader,
@@ -874,10 +874,8 @@ impl FieldNumbers {
     Ok(())
   }
 
-  /// Returns the global field number for the given field name. If the name
-  /// does not exist yet it tries to add it with the given preferred field
-  /// number assigned if possible otherwise the first unassigned field
-  /// number is used as the field number.
+  /// Returns the registered number after verifying the field schema. For a new name,
+  /// uses its preferred number when available or assigns the first free number.
   pub(crate) fn add_or_get(&mut self, fi: &FieldInfo) -> Result<i32> {
     let field_name = fi.get_name();
     self.verify_soft_deleted_field_name(field_name, fi.is_soft_deletes_field())?;
@@ -1013,9 +1011,7 @@ impl FieldNumbers {
         _ => {},
       }
     } else if let Some(ref parent) = self.parent_field_name {
-      // this would be the case if the current index has a parent field
-      // that is not a parent field in the incoming index
-      // (think addIndices)
+      // An imported index may use our parent field name for an ordinary field.
       if parent == field_name {
         return Err(LuceneError::illegal_argument(format!(
           "can't add [{field_name}] as non parent document field; this IndexWriter is configured with [{parent}] as parent document field"
@@ -1091,21 +1087,14 @@ impl FieldNumbers {
     )?;
     Ok(())
   }
-  /// This function is called from [`IndexWriter`](crate::core::index::index_writer::IndexWriter) to verify if doc values of
-  /// the field can be updated. If a field with this name already exists,
-  /// it verifies that it is a doc-values-only field. If the field does
-  /// not exist and `field_must_exist` is `false`, a new field is created in
-  /// the global field numbers.
-  ///
-  /// # Parameters
-  /// - `field_name`: Name of the field.
-  /// - `dv_type`: Expected doc values type.
-  /// - `field_must_exist`: Whether the field must already exist.
+  /// Verifies that `field_name` can receive doc values updates of type `dv_type`.
+  /// If the field is missing and `field_must_exist` is false, registers a doc-values-only
+  /// field with the requested type.
   ///
   /// # Errors
-  /// - Returns an error if the field must exist but does not.
-  /// - Returns an error if the field exists but is not a doc-values-only
-  ///   field with the provided doc values type.
+  ///
+  /// Rejects a missing required field, a different type, or an existing field with a
+  /// range skip index, points, postings or indexed vectors.
   pub fn verify_or_create_dv_only_field(
     &mut self,
     field_name: &str,
@@ -1118,7 +1107,7 @@ impl FieldNumbers {
           "Can't update [{dv_type:?}] doc values; the field [{field_name}] doesn't exist."
         )));
       } else {
-        // create dv only field
+        // Register the new field without postings, points, vectors or a skip index.
         let fi = FieldInfo::new(
           field_name.to_string(),
           -1,
@@ -1185,19 +1174,10 @@ impl FieldNumbers {
     Ok(())
   }
 
-  /// Constructs a new [`FieldInfo`] based on the options in global field
-  /// numbers. This method needs no lock because all options it uses are immutable.
-  ///
-  /// # Parameters
-  /// - `field_name`: Name of the field.
-  /// - `dv_type`: Doc values type.
-  /// - `new_field_number`: A new field number.
-  ///
-  /// # Returns
-  /// - `None` if `field_name` does not exist in the map or is not of the same
-  ///   `dv_type`.
-  /// - Otherwise, returns a new [`FieldInfo`] based on the options in global
-  ///   field numbers.
+  /// Builds a doc-values-only [`FieldInfo`] using `new_field_number` and the configured
+  /// parent and soft-delete names. Returns `Ok(None)` if the name is unknown or its
+  /// doc values type differs from `dv_type`. The new definition starts with no updates,
+  /// codec attributes or skip index.
   pub fn construct_field_info(
     &self,
     field_name: &str,
@@ -1253,6 +1233,7 @@ impl FieldNumbers {
     self.assigned_prefix_end = -1;
   }
 }
+/// Builds segment field metadata using the shared field-number registry.
 pub struct Builder {
   by_name: HashMap<Box<str>, Arc<FieldInfo>>,
   global_field_numbers: FieldNumbersLock,
@@ -1286,6 +1267,8 @@ impl Builder {
     }
   }
 
+  /// Adds a new field with update generation `-1` or merges metadata into an existing
+  /// compatible definition without replacing its generation.
   pub fn add<F>(&mut self, fi: F) -> Result<Arc<FieldInfo>>
   where
     F: Borrow<FieldInfo>,
@@ -1312,7 +1295,7 @@ impl Builder {
       fi.has_term_vectors(),
       fi.omits_norms(),
       fi.has_payloads(),
-      // copy
+      // Copy the schema but use the assigned field number and requested update generation.
       *fi.get_index_options(),
       *fi.get_doc_values_type(),
       *fi.doc_values_skip_index_type(),
@@ -1369,10 +1352,11 @@ impl Builder {
     }
     Ok(None)
   }
+  /// Looks up a field by name and shares its current definition, or returns `None`.
   pub fn field_info(&self, field_name: &str) -> Option<Arc<FieldInfo>> {
     self.by_name.get(field_name).cloned()
   }
-  /// Used in assertions to catch changes after the builder has finished.
+  /// Reject adding a new field once the builder has been finished.
   fn assert_not_finished(&self) -> Result<()> {
     if self.finished.load(Relaxed) {
       return Err(LuceneError::illegal_state(

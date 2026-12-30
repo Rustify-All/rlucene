@@ -66,17 +66,15 @@ pub trait PerFieldPostingsFormatBase {
   fn get_postings_format_for_field(&self, field: &str) -> Result<&Self::Format>;
 }
 
-/// Enables per-field postings support.
+/// Selects a format for each field's postings. Fields assigned to the
+/// same format instance share a writer. A numeric suffix distinguishes
+/// instances with the same format name, as in `_1_Lucene101_0.doc`.
 ///
-/// The selected postings format's name is written into the index. In order for
-/// a field to be read, that name must resolve to the same implementation
-/// through [`PostingsFormat::for_name`].
+/// The field metadata records the name and suffix. On read, the name must
+/// resolve through [`PostingsFormat::for_name`]. Fields with the same full
+/// suffix share a producer.
 ///
-/// Files written by each postings format have an additional suffix containing
-/// the format name. For example, in a per-field configuration, a file named
-/// `_1.prx` would instead look like `_1_Lucene40_0.prx`.
-///
-/// # Experimental
+/// This API is experimental.
 pub struct PerFieldPostingsFormat<B> {
   base: Arc<B>,
   identity: Identity,
@@ -92,7 +90,8 @@ impl<B> Clone for PerFieldPostingsFormat<B> {
 }
 
 impl<B> PerFieldPostingsFormat<B> {
-  /// Sole constructor.
+  /// Wraps the field selector in a new format. Clones share the selector
+  /// and keep this format's identity.
   pub fn new(base: B) -> Self {
     Self {
       base: Arc::new(base),
@@ -165,7 +164,7 @@ fn get_full_segment_suffix(
   if outer_segment_suffix.is_empty() {
     Ok(segment_suffix)
   } else {
-    // return outerSegmentSuffix + "_" + segmentSuffix;
+    // Nested formats would need to combine the outer and inner suffixes.
     // TODO: Test nested formats before allowing an outer segment suffix here.
     Err(LuceneError::illegal_state(format!(
       "cannot embed PerFieldPostingsFormat inside itself (field \"{field_name}\" returned PerFieldPostingsFormat)"
@@ -203,13 +202,13 @@ where
     D1: Directory,
     I: IteratorExt<Item = &'fields String>,
   {
-    // Maps a PostingsFormat instance to the suffix it should use.
+    // Group fields by format identity. Each group has its own write state.
     let mut format_to_group_builders: HashMap<
       &'b Identity,
       (&'b B::Format, FieldsGroupBuilder<'a, 'fields, D1>),
     > = HashMap::new();
 
-    // Holds last suffix of each PostingsFormat name.
+    // Track the last numeric suffix separately for each format name.
     let mut suffixes: HashMap<&str, i32> = HashMap::new();
 
     // Assign field -> PostingsFormat.
@@ -231,7 +230,7 @@ where
       let group_builder = match format_to_group_builders.entry(identity) {
         Entry::Occupied(entry) => {
           let group_builder = &mut entry.into_mut().1;
-          // We've already seen this format, so just grab its suffix.
+          // Reuse the suffix assigned to this format instance.
           if !suffixes.contains_key(format_name) {
             return Err(LuceneError::illegal_state(format!(
               "no suffix for format name: {format_name}, expected: {}",
@@ -241,9 +240,9 @@ where
           group_builder
         },
         Entry::Vacant(entry) => {
-          // First time we are seeing this format; create a new instance.
+          // Start a group for this format instance.
 
-          // Bump the suffix.
+          // Start at zero, then increment for each distinct instance with this name.
           let suffix = match suffixes.get_mut(format_name) {
             Some(suffix) => {
               *suffix += 1;
@@ -469,7 +468,8 @@ where
         }
         let field_name = &field_info.name;
         let attributes = field_info.attributes();
-        // Field infos can share an immutable attribute snapshot.
+        // Identical attribute snapshots imply the same format and suffix.
+        // Reuse the previous slot without looking up either attribute.
         let slot = if let Some((last_attributes, slot)) = &last_route
           && Arc::ptr_eq(last_attributes, &attributes)
         {

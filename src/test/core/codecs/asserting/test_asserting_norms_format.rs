@@ -23,8 +23,8 @@ use crate::test_framework::core::util::lucene_test_case::random;
 use rand::Rng;
 use rand::prelude::StdRng;
 
-/// Test `AssertingNormsFormat` directly.
-#[allow(dead_code)] // for quick search
+/// Runs the shared norms format tests through `AssertingCodec`.
+#[allow(dead_code)] // Retain the Lucene test name on the Rust fixture.
 struct TestAssertingNormsFormat {
   codec: AssertingCodec,
 }
@@ -186,7 +186,7 @@ mod base_norms_format_test_case_tests {
   #[test]
   #[ignore = "MockRandom postings randomizes content on the fly"]
   fn test_merge_stability() -> Result<()> {
-    // This inherited test is intentionally skipped.
+    // MockRandom generates postings on demand, so the shared merge stability check is skipped.
     Ok(())
   }
 

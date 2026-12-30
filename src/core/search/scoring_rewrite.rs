@@ -99,8 +99,8 @@ pub trait ScoringRewrite: TermCollectingRewrite {
 
     self.build(builder)
   }
-  /// This method is called after every new term to check if the number of max clauses (e.g. in
-  /// [`BooleanQuery`](crate::core::search::boolean_query::BooleanQuery)) is not exceeded. Returns the corresponding error.
+  /// Checks the clause limit after collecting each new distinct term. Repeated
+  /// terms from other leaves update the existing state without adding a clause.
   fn check_max_clause_count(&self, count: usize) -> Result<()>;
 }
 /// A rewrite method that first translates each term into [`Occur::Should`] clause
@@ -313,10 +313,12 @@ where
     Ok(())
   }
 }
-/// Special implementation of `BytesStartArray` that keeps parallel arrays for boost and document frequency
+/// Stores term boosts and [`TermStates`] alongside the byte offsets, indexed by
+/// term ID. Each state accumulates statistics across leaves.
 struct TermFreqBoostByteStart {
   boost: Vec<f32>,
-  // New term IDs are consecutive; only successfully collected states occupy the prefix.
+  // New term IDs are consecutive. Reserve capacity separately and append
+  // entries as terms are collected.
   term_state: Vec<TermStates>,
   base: DirectBytesStartArray,
 }

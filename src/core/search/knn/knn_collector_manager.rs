@@ -19,10 +19,8 @@ use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::search::knn_collector::KnnCollector;
 use crate::core::util::error::lucene_error;
 
-/// KnnCollectorManager responsible for creating [`KnnCollector`] instances.
-///
-/// Useful to create [`KnnCollector`] instances that share global state across leaves,
-/// such a global queue of results collected so far.
+/// Creates a [`KnnCollector`] per leaf. The returned collector can borrow shared
+/// state from the manager, such as a heap of competitive scores across leaves.
 pub trait KnnCollectorManager {
   type KnnCollector<'a>: KnnCollector
   where

@@ -18,6 +18,7 @@ use crate::core::search::point_in_set_query::{PointInSetBase, PointInSetBaseEnum
 use crate::core::search::point_range_query::PointRangeBase;
 use crate::core::util::error::lucene_error::Result;
 
+/// Test range formatter that returns a fixed label for every dimension.
 #[derive(Debug, Clone)]
 pub struct PointRangeQueryBaseImpl;
 
@@ -27,6 +28,7 @@ impl PointRangeBase for PointRangeQueryBaseImpl {
   }
 }
 
+/// Formats a packed point by decoding each four-byte signed integer in dimension order.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MultiDimIntPointInSetQuery {
   num_dims: usize,

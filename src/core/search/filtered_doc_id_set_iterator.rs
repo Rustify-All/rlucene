@@ -17,24 +17,15 @@
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::error::lucene_error::Result;
-/// Decorator trait for a [`DocIdSetIterator`] that filters or validates documents on demand.
+/// Provides filtering helpers for a [`DocIdSetIterator`]. After an inner advance,
+/// check the first candidate and then step through subsequent documents until
+/// one passes the filter or the inner iterator is exhausted.
 pub trait FilteredDocIdSetIterator: DocIdSetIterator {
   type DocIdSetIterator: DocIdSetIterator;
   fn base(&self) -> &FilteredDocIdSetIteratorBase<Self::DocIdSetIterator>;
   fn base_mut(&mut self) -> &mut FilteredDocIdSetIteratorBase<Self::DocIdSetIterator>;
-  /// Validation method to determine whether a docid should be in the result set.
-  ///
-  /// # Arguments
-  ///
-  /// * `doc` - docid to be tested
-  ///
-  /// # Returns
-  ///
-  /// `true` if input docid should be in the result set, `false` otherwise.
-  ///
-  /// # See also
-  ///
-  /// [`FilteredDocIdSetIterator`]
+  /// Returns whether the current candidate `doc` should be included. The traversal
+  /// helpers never pass the end-of-iteration sentinel to this method.
   fn match_(&mut self, doc: i32) -> Result<bool>;
 
   fn doc_id(&self) -> i32 {
@@ -90,7 +81,7 @@ pub struct FilteredDocIdSetIteratorBase<D> {
   pub(crate) inner_iter: D,
 }
 impl<D> FilteredDocIdSetIteratorBase<D> {
-  /// Wraps `inner_iter`, initially positioned before the first document.
+  /// Stores `inner_iter` without advancing it and initializes the wrapper’s ID to `-1`.
   pub(crate) fn new(inner_iter: D) -> FilteredDocIdSetIteratorBase<D> {
     FilteredDocIdSetIteratorBase {
       doc: -1,

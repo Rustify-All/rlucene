@@ -40,6 +40,7 @@ use rand::Rng;
 use rand::RngExt;
 use std::sync::Arc;
 
+/// Chooses the target number of set bits by multiplying `num_bits` by `percent_set`.
 pub fn random_set<R>(random: &mut R, num_bits: usize, percent_set: f32) -> bit_set::BitSet
 where
   R: Rng + ?Sized,

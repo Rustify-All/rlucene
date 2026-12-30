@@ -29,8 +29,9 @@ pub trait PointsReader: CloseableRef {
   fn check_integrity(&self) -> Result<()>;
 
   type PointValuesType: PointValues;
-  /// Returns the point values for `field`. The field metadata must indicate
-  /// that points are indexed. Behavior for other fields is unspecified.
+  /// Returns the point values for `field`, or `None` if no values are available.
+  /// Check the segment's field metadata first. The Lucene90 reader reports
+  /// an error for an unknown field or one that does not index points.
   fn get_values(&self, field: &str) -> Result<Option<Self::PointValuesType>>;
 
   /// Whether this is a Lucene90 points reader whose leaves are sorted in the

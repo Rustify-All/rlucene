@@ -33,20 +33,16 @@ use crate::core::util::accountable::Accountable;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Codec API for writing stored fields:
+/// Writes stored fields for one segment.
 ///
-/// 1. For every document,
-///    [`start_document`](StoredFieldsWriter::start_document) is called,
-///    informing the Codec that a new document has started.
-/// 2. `write_field_*` is called for each field in the document.
-/// 3. After all documents have been written,
-///    [`finish`](StoredFieldsWriter::finish) is called for
-///    verification/sanity-checks.
-/// 4. Finally, the writer is closed.
+/// 1. Call [`Self::start_document`] for every document.
+/// 2. Call the appropriate `write_field_*` method for each stored value.
+/// 3. Call [`Self::finish_document`] even if there were no stored fields.
+/// 4. After the last document, call [`Self::finish`] to check the document
+///    count, then [`Closeable::close`].
 pub trait StoredFieldsWriter: Accountable + Closeable {
-  /// Called before writing the stored fields of the document.
-  /// `write_field` will be called for each stored field.
-  /// This is called even if the document has no stored fields.
+  /// Starts a document before any of its stored values are written.
+  /// A document without stored fields still needs its own entry.
   fn start_document(&mut self) -> Result<()>;
 
   /// Called when a document and all its fields have been added.
@@ -66,7 +62,8 @@ pub trait StoredFieldsWriter: Accountable + Closeable {
   /// Writes a stored `f64` value.
   fn write_field_f64(&mut self, field_info: &FieldInfo, value: f64) -> Result<()>;
 
-  /// Writes a stored binary value from a [`DataInput`] and a `length`.
+  /// Reads `length` bytes from `input` and passes the binary value to
+  /// [`Self::write_field_bytes`]. A length of zero writes an empty value.
   fn write_field_with_input<DI>(
     &mut self,
     field_info: &FieldInfo,
@@ -101,22 +98,18 @@ pub trait StoredFieldsWriter: Accountable + Closeable {
   /// Writes a stored string value.
   fn write_field_str(&mut self, field_info: &FieldInfo, value: &str) -> Result<()>;
 
-  /// Called before `Drop`, passing in the number of documents that were
-  /// written. Note that this is intentionally redundant (equivalent to
-  /// the number of calls to
-  /// [`start_document`](StoredFieldsWriter::start_document),
-  /// but a codec should check that this is the case to detect the runtime bug
-  /// described in LUCENE-1282.
+  /// Finalizes the segment before [`Closeable::close`]. The document count
+  /// is deliberately redundant. Check `num_docs` against the number of calls
+  /// to [`Self::start_document`] to catch lost documents (LUCENE-1282).
   fn finish<D>(&mut self, num_docs: i32, dir: &D) -> Result<()>
   where
     D: Directory;
 
-  /// Merges in the stored fields from the readers in `merge_state`. The
-  /// default implementation skips over deleted documents, and uses
-  /// [`start_document`](StoredFieldsWriter::start_document), `write_field_*`,
-  /// and [`finish`](StoredFieldsWriter::finish), returning the number of
-  /// documents that were written. Implementations can provide this
-  /// method for more sophisticated merging (bulk-byte copying, etc.).
+  /// Checks the source readers, then visits each surviving document in
+  /// merged document order. The default brackets each visit with
+  /// [`Self::start_document`] and [`Self::finish_document`], remapping field
+  /// numbers by name when needed. It passes the final count to [`Self::finish`]
+  /// and returns that count. Codecs may instead copy encoded blocks in bulk.
   fn merge<D, D1, CR>(&mut self, merge_state: &mut MergeState<D, CR>, dir: &D1) -> Result<i32>
   where
     D1: Directory,
@@ -262,8 +255,7 @@ impl<'a> MergeVisitor<'a> {
   }
   fn remap<'b>(&'b self, field: &'b FieldInfo) -> Result<&'b FieldInfo> {
     if let Some(remapper) = self.remapper {
-      // field numbers are not aligned, we need to remap to the new field
-      // number
+      // Field numbers differ, so resolve the merged field by its name.
       match remapper.field_info_by_name(&field.name)? {
         Some(new_field) => Ok(new_field),
         None => Err(LuceneError::illegal_state(format!(

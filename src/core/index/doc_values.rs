@@ -39,33 +39,32 @@ use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 pub type EmptySortedSet = SingletonSortedSetDocValues<EmptySorted>;
-/// This struct contains utility methods and constants for DocValues
+/// Helpers for reading doc values, adapting single-valued fields and testing cacheability.
 pub struct DocValues;
 impl DocValues {
-  /// An empty [`BinaryDocValues`] which returns no documents
+  /// Returns a binary iterator that yields no documents.
   pub fn empty_binary() -> EmptyBinary {
     EmptyBinary::new()
   }
-  /// An empty [`NumericDocValues`] which returns no documents
+  /// Returns a numeric iterator that yields no documents.
   pub fn empty_numeric() -> EmptyNumeric {
     EmptyNumeric::new()
   }
-  /// An empty SortedDocValues which returns empty BytesRef for every document
+  /// Returns a sorted iterator with no documents and no dictionary entries.
   pub fn empty_sorted() -> EmptySorted {
     EmptySorted::new()
   }
-  /// An empty SortedNumericDocValues which returns zero values for every
-  /// document.
+  /// Wraps an empty numeric iterator as sorted numeric values. No document has a value.
   pub fn empty_sorted_numeric() -> Result<SingletonSortedNumericDocValues<EmptyNumeric>> {
     Self::singleton_numeric(Self::empty_numeric())
   }
-  /// An empty SortedDocValues which returns empty [`BytesRef`] for every
-  /// document.
+  /// Wraps an empty sorted iterator as a sorted set with no documents or ordinals.
   pub fn empty_sorted_set() -> Result<SingletonSortedSetDocValues<EmptySorted>> {
     Self::singleton_sorted(Self::empty_sorted())
   }
 
-  /// Returns a multi-valued view over the provided SortedDocValues.
+  /// Wraps an unused sorted iterator as a sorted set with one ordinal per present
+  /// document. Returns an error if the iterator has already been positioned.
   pub fn singleton_sorted<S>(dv: S) -> Result<SingletonSortedSetDocValues<S>>
   where
     S: SortedDocValues,
@@ -73,9 +72,9 @@ impl DocValues {
     SingletonSortedSetDocValues::new(dv)
   }
 
-  /// Returns a single-valued view of the SortedSetDocValues, if it was
-  /// previously wrapped with
-  /// [`singleton_sorted`](DocValues::singleton_sorted), or None.
+  /// Requests the underlying sorted iterator. A wrapper from [`Self::singleton_sorted`]
+  /// transfers the unused iterator out once. An unsupported operation, an already
+  /// positioned iterator or a previous extraction can cause an error.
   pub fn unwrap_singleton_sorted<S>(dv: &mut S) -> Result<S::SortedDocValues>
   where
     S: SortedSetDocValues,
@@ -83,16 +82,17 @@ impl DocValues {
     dv.get_sorted_doc_values()
   }
 
-  /// Returns a single-valued view of the SortedNumericDocValues, if it was
-  /// previously wrapped with
-  /// [`singleton_numeric`](DocValues::singleton_numeric), or None.
+  /// Requests the underlying numeric iterator. A wrapper from [`Self::singleton_numeric`]
+  /// transfers the unused iterator out once. An unsupported operation, an already
+  /// positioned iterator or a previous extraction can cause an error.
   pub fn unwrap_singleton_numeric<SN>(dv: &mut SN) -> Result<SN::NumericDocValues>
   where
     SN: SortedNumericDocValues,
   {
     dv.get_numeric_doc_values()
   }
-  /// Returns a multi-valued view over the provided NumericDocValues.
+  /// Wraps an unused numeric iterator as sorted numeric values with one value per
+  /// present document. Returns an error if the iterator has already been positioned.
   pub fn singleton_numeric<N>(dv: N) -> Result<SingletonSortedNumericDocValues<N>>
   where
     N: NumericDocValues,
@@ -100,8 +100,8 @@ impl DocValues {
     SingletonSortedNumericDocValues::new(dv)
   }
 
-  // When a leaf returns no values, distinguish an absent field from a field indexed with an
-  // incompatible DocValues type.
+  // After all supported lookups returned None, only an absent field is eligible
+  // for an empty iterator. Report the declared type of any existing field.
   fn check_field<LR>(reader: &LR, field: &str, expected: &[DocValuesType]) -> Result<()>
   where
     LR: LeafReader,
@@ -124,16 +124,13 @@ impl DocValues {
     }
     Ok(())
   }
-  /// Returns [`NumericDocValues`] for the field, or [`Self::empty_numeric()`] if it has none.
+  /// Returns [`NumericDocValues`] for `field`.
+  /// An absent field yields an empty iterator as in [`Self::empty_numeric`].
   ///
-  /// # Returns
+  /// # Errors
   ///
-  /// A [`NumericDocValues`] instance, or an empty instance if `field` does not exist in this reader.
-  ///
-  /// # Error
-  ///
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` exists but was not indexed with doc values.
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` has doc values but the type is not [`DocValuesType::Numeric`].
+  /// Returns an illegal-state error if the field exists but has no doc values
+  /// or cannot supply [`DocValuesType::Numeric`].
   pub fn get_numeric<LR>(reader: &LR, field: &str) -> Result<Numeric<LR>>
   where
     LR: LeafReader,
@@ -146,16 +143,13 @@ impl DocValues {
       },
     }
   }
-  /// Returns [`BinaryDocValues`] for the field, or [`Self::empty_binary()`] if it has none.
+  /// Returns [`BinaryDocValues`] for `field`.
+  /// An absent field yields an empty iterator as in [`Self::empty_binary`].
   ///
-  /// # Returns
+  /// # Errors
   ///
-  /// A [`BinaryDocValues`] instance, or an empty instance if `field` does not exist in this reader.
-  ///
-  /// # Error
-  ///
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` exists but was not indexed with doc values.
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` has doc values but the type is not [`DocValuesType::Binary`].
+  /// Returns an illegal-state error if the field exists but has no doc values
+  /// or cannot supply [`DocValuesType::Binary`].
   pub fn get_binary<LR>(reader: &LR, field: &str) -> Result<Binary<LR>>
   where
     LR: LeafReader,
@@ -168,16 +162,13 @@ impl DocValues {
       },
     }
   }
-  /// Returns [`SortedDocValues`] for the field, or [`Self::empty_sorted()`] if it has none.
+  /// Returns [`SortedDocValues`] for `field`.
+  /// An absent field yields an empty iterator as in [`Self::empty_sorted`].
   ///
-  /// # Returns
+  /// # Errors
   ///
-  /// A [`SortedDocValues`] instance, or an empty instance if `field` does not exist in this reader.
-  ///
-  /// # Error
-  ///
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` exists but was not indexed with doc values.
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` has doc values but the type is not [`DocValuesType::Sorted`].
+  /// Returns an illegal-state error if the field exists but has no doc values
+  /// or cannot supply [`DocValuesType::Sorted`].
   pub fn get_sorted<LR>(reader: &LR, field: &str) -> Result<Sorted<LR>>
   where
     LR: LeafReader,
@@ -190,16 +181,14 @@ impl DocValues {
       },
     }
   }
-  /// Returns [`SortedNumericDocValues`] for the field, or [`Self::empty_sorted_numeric()`] if it has none.
+  /// Returns [`SortedNumericDocValues`] for `field`. A [`DocValuesType::Numeric`] field is
+  /// adapted as a singleton.
+  /// An absent field yields an empty iterator as in [`Self::empty_sorted_numeric`].
   ///
-  /// # Returns
+  /// # Errors
   ///
-  /// A [`SortedNumericDocValues`] instance, or an empty instance if `field` does not exist in this reader.
-  ///
-  /// # Error
-  ///
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` exists but was not indexed with doc values.
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` has doc values but the type is not [`DocValuesType::SortedNumeric`] or [`DocValuesType::Numeric`].
+  /// Returns an illegal-state error if the field exists but has no doc values
+  /// or cannot supply either [`DocValuesType::SortedNumeric`] or [`DocValuesType::Numeric`].
   pub fn get_sorted_numeric<LR>(reader: &LR, field: &str) -> Result<SortedNumeric<LR>>
   where
     LR: LeafReader,
@@ -223,16 +212,14 @@ impl DocValues {
       },
     }
   }
-  /// Returns [`SortedSetDocValues`] for the field, or [`Self::empty_sorted_set()`] if it has none.
+  /// Returns [`SortedSetDocValues`] for `field`. A [`DocValuesType::Sorted`] field is
+  /// adapted as a singleton.
+  /// An absent field yields an empty iterator as in [`Self::empty_sorted_set`].
   ///
-  /// # Returns
+  /// # Errors
   ///
-  /// A [`SortedSetDocValues`] instance, or an empty instance if `field` does not exist in this reader.
-  ///
-  /// # Error
-  ///
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` exists but was not indexed with doc values.
-  /// - [`LuceneErrorKind::IllegalState`](crate::core::util::error::lucene_error::LuceneErrorKind::IllegalState) if `field` has doc values but the type is not [`DocValuesType::SortedSet`] or [`DocValuesType::Sorted`].
+  /// Returns an illegal-state error if the field exists but has no doc values
+  /// or cannot supply either [`DocValuesType::SortedSet`] or [`DocValuesType::Sorted`].
   pub fn get_sorted_set<LR>(reader: &LR, field: &str) -> Result<SortedSet<LR>>
   where
     LR: LeafReader,
@@ -256,7 +243,8 @@ impl DocValues {
     }
   }
 
-  /// Returns `true` if the specified docvalues fields have not been updated
+  /// Returns `Ok(false)` if any named field in this leaf has a nonnegative doc values
+  /// update generation. Missing fields and an empty input list do not prevent caching.
   pub fn is_cacheable<LR, I, F>(ctx: &LeafReaderContext<LR>, fields: I) -> Result<bool>
   where
     LR: LeafReader,
@@ -287,7 +275,7 @@ pub type SortedSet<LR> = SortedSetDocValuesEnum2<
   <LR as LeafReader>::SortedSetDocValues,
   SingletonSortedSetDocValues<SortedDocValuesWithEmpty<<LR as LeafReader>::SortedDocValues>>,
 >;
-/// An empty [`BinaryDocValues`] which returns no documents  */
+/// An empty [`BinaryDocValues`] that yields no documents.
 pub struct EmptyBinary {
   doc: i32,
   bytes: BytesRef<Vec<u8>>,
@@ -437,7 +425,7 @@ where
     }
   }
 }
-/// An empty [`NumericDocValues`] which returns no documents  */
+/// An empty [`NumericDocValues`] that yields no documents.
 pub struct EmptyNumeric {
   doc: i32,
 }
@@ -903,8 +891,9 @@ where
   }
 }
 
-/// An empty SortedDocValues which returns empty [`BytesRef`] for every
-/// document.
+/// Sorted values with an empty dictionary. Iteration immediately reaches
+/// [`NO_MORE_DOCS`] and `advance_exact` always returns false. The empty bytes
+/// returned by `lookup_ord` do not represent a valid ordinal.
 pub struct EmptySorted {
   doc: i32,
   empty: BytesRef<Vec<u8>>,

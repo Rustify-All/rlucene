@@ -24,9 +24,9 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestGeoEncodingUtils;
 
-/// Checks successive decoded latitudes starting at −90 degrees, with
-/// one `LAT_DECODE` step per integer. Also checks boundary values
-/// and random floating-point values within the range.
+/// Samples 10,000 latitude codes. Compute each lower bound from −90° in
+/// steps of 180° / 2³². Where a successor exists, check both boundaries
+/// and the floor and ceiling of values strictly between them.
 #[test]
 fn test_latitude_quantization() -> Result<()> {
   let latitude_decode = 180.0f64 / ((1u64 << 32) as f64);
@@ -85,9 +85,9 @@ fn test_latitude_quantization() -> Result<()> {
   Ok(())
 }
 
-/// Checks successive decoded longitudes starting at −180 degrees, with
-/// one `LON_DECODE` step per integer. Also checks boundary values
-/// and random floating-point values within the range.
+/// Samples 10,000 longitude codes. Compute each lower bound from −180° in
+/// steps of 360° / 2³². Where a successor exists, check both boundaries
+/// and the floor and ceiling of values strictly between them.
 #[test]
 fn test_longitude_quantization() -> Result<()> {
   let longitude_decode = 360.0f64 / ((1u64 << 32) as f64);
@@ -147,7 +147,7 @@ fn test_longitude_quantization() -> Result<()> {
 
 #[test]
 fn test_encode_edge_cases() -> Result<()> {
-  // Check the limits of the coordinate encoding explicitly.
+  // Both encoders must map the inclusive coordinate limits to i32::MIN and i32::MAX.
   assert_eq!(
     i32::MIN,
     GeoEncodingUtils::encode_latitude(GeoUtils::MIN_LAT_INCL)?

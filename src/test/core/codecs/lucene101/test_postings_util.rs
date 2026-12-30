@@ -27,7 +27,7 @@ use crate::core::store::directory::Directory;
 use crate::core::util::error::lucene_error::Result;
 
 // checks for bug described in https://github.com/apache/lucene/issues/13373
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // The overflow regression is exercised below.
 struct TestPostingsUtil;
 #[test]
 fn test_integer_overflow() -> Result<()> {

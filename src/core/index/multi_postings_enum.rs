@@ -22,7 +22,8 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::{Display, Formatter};
-/// Exposes [`PostingsEnum`], merged from [`PostingsEnum`] API of sub-segments.
+/// Iterates through the contributing postings lists in slice order, adding each
+/// slice’s document base to its local document IDs.
 pub struct MultiPostingsEnum<PE> {
   parent: Identity,
   pub(crate) sub_postings_enums: Box<[Option<PE>]>,
@@ -52,11 +53,12 @@ impl<PE> MultiPostingsEnum<PE> {
       doc: -1,
     }
   }
-  /// Returns `true` if this instance can be reused by the provided `MultiTermsEnum`.
+  /// Returns `true` when `other` identifies the terms iterator that owns these postings.
   pub fn can_reuse(&self, other: &Identity) -> bool {
     self.parent == *other
   }
-  /// Re-use and reset this instance on the provided slices.
+  /// Copies the active slice descriptors and resets document iteration for a new term.
+  /// The per-reader postings slots remain available for reuse.
   pub fn reset(&mut self, subs: &[EnumWithSlice], num_subs: usize) {
     self.num_subs = num_subs;
 
@@ -70,12 +72,13 @@ impl<PE> MultiPostingsEnum<PE> {
     self.current = None;
   }
 
-  /// How many sub-readers we are merging.
+  /// Returns the number of active slices for this term.
   pub fn get_num_subs(&self) -> usize {
     self.num_subs
   }
 
-  /// Returns sub-readers we are merging.
+  /// Returns the descriptor storage. Only the first [`Self::get_num_subs`] entries
+  /// belong to the current term.
   pub fn get_subs(&self) -> &[EnumWithSlice] {
     &self.subs
   }
@@ -177,7 +180,7 @@ where
       if let Some(idx) = self.current {
         let pe_idx = self.subs[idx].postings_enum_idx;
         let doc = if target < self.current_base {
-          // target was in the previous slice but there was no matching doc after it
+          // The target precedes this slice, so its first match already qualifies.
           self.postings_enum_mut(pe_idx)?.next_doc()?
         } else {
           let target = target - self.current_base;
@@ -249,16 +252,16 @@ impl<PE> Display for MultiPostingsEnum<PE> {
     write!(f, "])")
   }
 }
-/// Holds a [`PostingsEnum`] along with the corresponding [`ReaderSlice`].
+/// Associates a slot in the postings array with the corresponding [`ReaderSlice`].
 #[derive(Clone)]
 pub struct EnumWithSlice {
-  /// [`PostingsEnum`]'s idx for this sub-reader
+  /// Index into the separately stored per-reader postings.
   pub(crate) postings_enum_idx: usize,
   /// [`ReaderSlice`] describing how this sub-reader fits into the composite reader.
   pub(crate) slice: ReaderSlice,
 }
 impl EnumWithSlice {
-  /// Creates a new [`EnumWithSlice`].
+  /// Creates a placeholder for slot zero with a default slice.
   pub fn new() -> Self {
     Self {
       postings_enum_idx: 0,

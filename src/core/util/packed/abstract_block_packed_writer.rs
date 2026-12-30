@@ -25,6 +25,10 @@ pub(crate) const MIN_BLOCK_SIZE: i32 = 64;
 pub(crate) const MAX_BLOCK_SIZE: i32 = 1 << (30 - 3);
 pub(crate) const MIN_VALUE_EQUALS_0: i32 = 1 << 0;
 pub(crate) const BPV_SHIFT: i32 = 1;
+/// Shared buffering and ordinal tracking for block-packed encoders.
+/// The encoder writes each block to the output supplied by the caller.
+/// Finish the stream to flush the last partial block, then reset before
+/// reusing the buffers for another stream.
 pub(crate) struct AbstractBlockPackedWriter<D> {
   values: Vec<i64>,
   blocks: Vec<u8>,
@@ -35,17 +39,9 @@ pub(crate) struct AbstractBlockPackedWriter<D> {
 }
 
 impl<D: AbstractBlockPackedWriterBase> AbstractBlockPackedWriter<D> {
-  /// Constructs a new `AbstractBlockPackedWriter`.
-  ///
-  /// # Arguments
-  ///
-  /// * `out` - The output stream.
-  /// * `block_size` - The number of values in a single block, must be a
-  ///   multiple of 64.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if `block_size` is not valid.
+  /// Buffers values in blocks encoded by `sub_writer`. The `block_size` must be
+  /// a power of two between `MIN_BLOCK_SIZE` and `MAX_BLOCK_SIZE`, inclusive.
+  /// Supply the output when adding values and finishing the stream.
   pub fn new(block_size: usize, sub_writer: D) -> Result<Self> {
     PackedInts::check_block_size(
       i32::try_from(block_size).map_err(|_| {
@@ -67,11 +63,8 @@ impl<D: AbstractBlockPackedWriterBase> AbstractBlockPackedWriter<D> {
     })
   }
 
-  /// Resets the writer with a new output.
-  ///
-  /// # Arguments
-  ///
-  /// * `out` - The new output stream.
+  /// Discards pending values, resets the ordinal to zero and allows writes after
+  /// [`Self::finish`]. The block buffers and encoder are retained.
   pub fn reset(&mut self) {
     self.off = 0;
     self.ord = 0;
@@ -88,7 +81,8 @@ impl<D: AbstractBlockPackedWriterBase> AbstractBlockPackedWriter<D> {
   ///
   /// # Arguments
   ///
-  /// * `value` - The value to append.
+  /// * `value` is the next integer.
+  /// * `out` receives the preceding block if it is full.
   ///
   /// # Errors
   ///

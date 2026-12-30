@@ -22,10 +22,14 @@ use crate::core::util::error::lucene_error::Result;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
+/// Exposes one leaf as a composite reader. The only child starts at document
+/// ID zero, so document IDs, field statistics and the cache helper can pass
+/// through unchanged.
 pub struct SingleLeafCompositeReader<LR> {
   leaf_reader: Arc<[LR]>,
 }
 impl<LR> SingleLeafCompositeReader<LR> {
+  /// Moves the reader into a one-element slice shared by the composite view.
   pub fn new(lr: LR) -> Self {
     Self {
       leaf_reader: Arc::from([lr]),
@@ -110,6 +114,7 @@ where
     &self.leaf_reader
   }
 
+  /// Visits the one leaf and propagates any error from the visitor.
   fn visit_leaves<F>(&self, visitor: &mut F) -> Result<()>
   where
     F: FnMut(&Self::LeafReader) -> Result<()>,

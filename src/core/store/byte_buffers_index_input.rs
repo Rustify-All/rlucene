@@ -34,8 +34,9 @@ pub type ByteBuffersIndexInputRef<'a> = ByteBuffersIndexInput<&'a [u8]>;
 /// A buffer-backed input sharing ownership of its byte storage.
 pub type ByteBuffersIndexInputOwned = ByteBuffersIndexInput<Arc<Vec<u8>>>;
 
-/// An [`IndexInput`] backed by [`ByteBuffersDataInput`] that also implements
-/// [`RandomAccessInput`].
+/// An [`IndexInput`] over [`ByteBuffersDataInput`] with [`RandomAccessInput`]
+/// support. Clones start at the current file pointer and slices start at zero.
+/// Each view has its own cursor and closed flag.
 pub struct ByteBuffersIndexInput<B> {
   in_: ByteBuffersDataInput<B>,
   resource_description: String,

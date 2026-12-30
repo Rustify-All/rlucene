@@ -45,7 +45,9 @@ pub struct BoostQuery {
   boost: f32,
 }
 impl BoostQuery {
-  /// Wraps `query` so that its scores are multiplied by `boost`.
+  /// Wraps `query` so that its scores are multiplied by `boost`. Accepts finite positive
+  /// values and positive zero. Negative values, negative zero, infinities and NaNs return
+  /// an error.
   pub fn new<T>(query: T, boost: f32) -> Result<Self>
   where
     T: IntoBoxQuery,
@@ -150,7 +152,8 @@ impl QueryBase for BoostQuery {
     if matches!(rewritten.as_ref(), Query::MatchNoDocs(_)) {
       return Ok(Some(rewritten.into_owned()));
     }
-    // A zero boost lets the wrapped query run without computing scores.
+    // A zero boost still needs the matching documents. Wrap the inner query in a
+    // constant-score query so it can skip computing its own scores.
     if self.boost == 0.0 && !matches!(rewritten.as_ref(), Query::ConstantScore(_)) {
       return Ok(Some(
         BoostQuery::new(ConstantScoreQuery::new(rewritten.into_owned()), 0.0)?.into(),

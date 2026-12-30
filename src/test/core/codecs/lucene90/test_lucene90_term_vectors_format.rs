@@ -50,8 +50,8 @@ pub struct TestLucene90TermVectorsFormat;
 #[test]
 fn test_skip_redundant_prefetches() -> Result<()> {
   let mut random = random();
-  // Use the "dummy" codec, which has the same base format as Lucene90TermVectorsFormat but allows
-  // configuring the number of docs per chunk.
+  // Exercise the same compressed term vector implementation as Lucene90
+  // with a configurable limit of two documents per chunk.
   let codec = DummyCompressingCodec::new(1 << 10, 2, false, 16)?;
   let orig_dir = new_directory(&mut random)?;
   let counter = Arc::new(AtomicUsize::new(0));
@@ -79,14 +79,14 @@ fn test_skip_redundant_prefetches() -> Result<()> {
   term_vectors.prefetch(0)?;
   assert_eq!(1, counter.load(Ordering::SeqCst));
   term_vectors.prefetch(1)?;
-  // This format has 2 docs per block, so the second prefetch is skipped.
+  // Documents 0 and 1 share a chunk, so the second request adds no I/O.
   assert_eq!(1, counter.load(Ordering::SeqCst));
   term_vectors.prefetch(15)?;
   assert_eq!(2, counter.load(Ordering::SeqCst));
   term_vectors.prefetch(14)?;
-  // 14 is in the same block as 15, so the prefetch was skipped.
+  // The request for document 15 already covered document 14.
   assert_eq!(2, counter.load(Ordering::SeqCst));
-  // Already prefetched in the past, so skipped again.
+  // Prefetching a different chunk must leave the first one in the cache.
   term_vectors.prefetch(1)?;
   assert_eq!(2, counter.load(Ordering::SeqCst));
   reader.close()?;

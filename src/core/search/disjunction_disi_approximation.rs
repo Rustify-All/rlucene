@@ -20,7 +20,9 @@ use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
 use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Iterates over the union of the sub-iterators' approximations.
+/// Iterates over the union of the sub-scorers’ candidate documents. Advancing all queue
+/// entries tied on the current document emits that document only once. The caller performs
+/// any required two-phase checks.
 ///
 /// This API is for internal use.
 pub struct DisjunctionDISIApproximation<S> {

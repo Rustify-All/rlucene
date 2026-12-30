@@ -36,12 +36,12 @@ pub const DEFAULT_MAX_CHUNK_SIZE: u64 = 1u64 << 28;
 /// be preloaded.
 pub type MMapPreloadPredicate = dyn Fn(&str, &IOContext) -> bool + Send + Sync;
 
-/// Configures which files should be preloaded into physical memory when they
-/// are opened.
+/// Selects files whose mappings should be touched when opened. The OS may
+/// evict their pages later.
 pub enum MMapPreload {
-  /// Preload every file that is opened.
+  /// Touch every file’s mappings at open time.
   AllFiles,
-  /// Do not preload files.
+  /// Skip explicit preloading, including for `RandomPreload` advice.
   NoFiles,
   /// Preload files whose [`IOContext`] uses [`ReadAdvice::RandomPreload`].
   BasedOnLoadIOContext,
@@ -204,8 +204,8 @@ impl MMapDirectory {
     1u64 << self.chunk_size_power
   }
 
-  /// Returns whether this platform supports advising the kernel with
-  /// `madvise`.
+  /// Reports `true` on Linux and macOS. This is a compile-time platform check,
+  /// not a probe of the kernel or the current mapping.
   pub fn supports_madvise() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
   }
@@ -232,8 +232,9 @@ impl Display for MMapDirectory {
 impl FSDirectoryBase for MMapDirectory {
   type Output = MemorySegmentIndexInput;
 
-  /// Creates an [`IndexInput`](crate::core::store::index_input::IndexInput) for
-  /// the file with the given name.
+  /// Joins `name` to the directory path and evaluates the preload policy with
+  /// the file name and context. Opens a mapped input using the configured chunk
+  /// size and the context’s read advice.
   fn open_input(&self, name: &str, context: &IOContext, path: &Path) -> Result<Self::Output> {
     let file_path = path.join(name);
     let preload = self.preload.test(name, context);

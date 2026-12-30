@@ -25,19 +25,20 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::impl_from_for_enum;
 
-/// Holds all state required for
-/// [`PostingsReaderBase`](crate::core::codecs::postings_reader_base::PostingsReaderBase)
-/// to produce a [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum)
-/// without re-seeking the terms dict.
+/// Common statistics and block position for a term. A postings reader can
+/// use the saved state together with its codec-specific metadata to produce
+/// a [`PostingsEnum`](crate::core::index::postings_enum::PostingsEnum)
+/// without seeking the term dictionary again.
 #[derive(Default, Clone)]
 pub struct BlockTermState {
-  /// how many docs have this term
+  /// Number of documents containing the term.
   pub doc_freq: i32,
-  /// total number of occurrences of this term
+  /// Total occurrences. The block-tree reader uses `doc_freq` when frequencies are omitted.
   pub total_term_freq: i64,
-  /// the term's ord in the current block
+  /// Number of terms through this term in the current block, excluding sub-block entries.
   pub term_block_ord: i32,
-  /// fp into the terms dict primary file (_X.tim) that holds this term
+  /// Reserved for the byte offset of the containing block in `.tim`.
+  /// The block-tree reader tracks the file pointer on its frame.
   pub block_file_pointer: i64,
   ord: OrdTermState,
 }

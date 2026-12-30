@@ -17,42 +17,29 @@
 use crate::core::search::doc_id_set_iterator::NO_MORE_DOCS;
 use crate::core::util::error::lucene_error::Result;
 
-/// Skipper for DocValues.
-///
-/// A skipper has a position that can only be advanced via
-/// [`advance(target)`](DocValuesSkipper::advance). The next advance position
-/// must be greater than [`max_doc_id(0)`](DocValuesSkipper::max_doc_id_with_level).
-/// A skipper's position, along with a `level`, determines the interval at which
-/// the skipper is currently situated.
+/// Forward-only iterator over nested intervals of doc values. Level zero is the
+/// finest interval. Higher levels cover that interval and can allow larger skips.
+/// Move by document ID with [`Self::advance`] or skip disjoint value ranges with
+/// [`Self::advance_with_range`].
 pub trait DocValuesSkipper {
-  /// Advance this skipper so that all levels contain the next document on or
-  /// after `target`.
-  ///
-  /// NOTE: The behavior is undefined if `target` is less than or equal to
-  /// `max_doc_id(0)`.
-  ///
-  /// NOTE: `min_doc_id(0)` may return a doc ID that is greater than `target`
-  /// if the target document doesn't have a value.
+  /// Advances to intervals covering the next document with a value at or after
+  /// `target`, or exhausts the skipper. The target must be strictly greater than
+  /// `max_doc_id_with_level(0)`. If the target has no value, the minimum document
+  /// ID of the new interval can be greater than the target.
   fn advance(&mut self, target: i32) -> Result<()>;
 
   /// Return the number of levels. This number may change when moving to a
   /// different interval.
   fn num_levels(&self) -> usize;
 
-  /// Return the minimum doc ID of the interval on the given level, inclusive.
-  ///
-  /// This returns `-1` if [`advance(target)`](DocValuesSkipper::advance) has
-  /// not been called yet and [`NO_MORE_DOCS`] if the iterator is exhausted.
-  /// This method is non-increasing when `level` increases.
-  /// In other words: `min_doc_id(level+1) <= min_doc_id(level)`.
+  /// Returns the inclusive lower document ID bound, `-1` before positioning or
+  /// [`NO_MORE_DOCS`] after exhaustion. Moving to a higher level can only decrease
+  /// this bound or leave it unchanged.
   fn min_doc_id_with_level(&self, level: usize) -> i32;
 
-  /// Return the maximum doc ID of the interval on the given level, inclusive.
-  ///
-  /// This returns `-1` if [`advance(target)`](DocValuesSkipper::advance) has
-  /// not been called yet and [`NO_MORE_DOCS`] if the iterator is
-  /// exhausted. This method is non-decreasing when `level` decreases.
-  /// In other words: `max_doc_id(level+1) >= max_doc_id(level)`.
+  /// Returns the inclusive upper document ID bound, `-1` before positioning or
+  /// [`NO_MORE_DOCS`] after exhaustion. Moving to a higher level can only increase
+  /// this bound or leave it unchanged.
   fn max_doc_id_with_level(&self, level: usize) -> i32;
 
   /// Return the minimum value of the interval at the given level, inclusive.
@@ -90,22 +77,22 @@ pub trait DocValuesSkipper {
   /// Return the global number of documents with a value for the field.
   fn doc_count(&self) -> i32;
 
-  /// Advance this skipper so that all levels intersect the range given by
-  /// `min_value` and `max_value`. If there are no intersecting levels,
-  /// the skipper is exhausted.
+  /// Skips intervals whose value bounds are disjoint from the inclusive query range.
+  /// Stops at a possible match at level zero or exhausts the skipper. Overlap alone
+  /// does not guarantee that a document has a matching value.
   fn advance_with_range(&mut self, min_value: i64, max_value: i64) -> Result<()> {
     if self.min_doc_id_with_level(0) == -1 {
-      // Initialize the skipper at document zero on the first call.
+      // Request the first interval at or after document zero on the first call.
       self.advance(0)?;
     }
-    // check if the current interval intersects the provided range
+    // Keep the current interval if its bounds overlap the requested range.
     while self.min_doc_id_with_level(0) != NO_MORE_DOCS
       && (self.min_value_with_level(0) > max_value || self.max_value_with_level(0) < min_value)
     {
       let mut max_doc_id = self.max_doc_id_with_level(0);
       let mut next_level = 1;
-      // check if the next levels intersect to skip as many docs as
-      // possible
+      // Climb through disjoint enclosing intervals and advance past the largest one
+      // that can be ruled out. Stop climbing at the first possible overlap.
       while next_level < self.num_levels()
         && (self.min_value_with_level(next_level) > max_value
           || self.max_value_with_level(next_level) < min_value)

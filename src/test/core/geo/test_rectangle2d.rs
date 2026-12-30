@@ -23,7 +23,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::geo::ShapeTestUtil;
 use crate::test_framework::core::util::lucene_test_case::random;
 use rand::RngExt;
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // Rectangle and triangle relations.
 struct TestRectangle2D;
 
 #[test]

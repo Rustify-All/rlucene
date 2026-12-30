@@ -47,7 +47,9 @@ where
   MS: MergeStateAccess,
   N: Borrow<String>,
 {
-  /// Creates a new merge-state view from `in_` that only exposes `fields`.
+  /// Restricts the merged and per-segment field metadata and postings producers
+  /// to `fields`. The view borrows the original document maps and doc values
+  /// producers, so each delegate sees the same document numbering.
   pub(crate) fn restrict_fields(in_: &'a MS, fields: &'a [N]) -> Result<Self> {
     let filtered_names = Arc::new(
       fields
@@ -79,7 +81,8 @@ where
     src: &FieldInfos,
     filtered_names: &Arc<HashSet<String>>,
   ) -> Result<Arc<FieldInfos>> {
-    // Copy all input field metadata to keep the field numbering consistent
+    // Build the complete field-number table first. The filter controls
+    // iteration and field capabilities without renumbering the subset.
     let mut field_infos = FieldInfos::new(src.iter().cloned().collect())?;
 
     let mut has_vectors = false;

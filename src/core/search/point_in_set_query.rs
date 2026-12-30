@@ -64,12 +64,9 @@ use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Base query trait for finding documents whose indexed point values are
-/// contained in the specified set.
-///
-/// This works on the underlying binary encoding. Point field types should add
-/// factory methods that pack typed values and pass a matching
-/// [`PointInSetBase`] implementation for display.
+/// Matches documents with at least one indexed point in a set of packed binary
+/// values. Typed field factories pack the points and select a [`PointInSetBase`]
+/// implementation for formatting them.
 #[derive(Debug, Clone)]
 pub struct PointInSetQuery {
   id: Identity,
@@ -84,7 +81,10 @@ pub struct PointInSetQuery {
 }
 
 impl PointInSetQuery {
-  /// The `packed_points` iterator must be in sorted order.
+  /// Consumes packed points in nondecreasing unsigned byte order and skips duplicates.
+  /// Each point must contain exactly `num_dims * bytes_per_dim` bytes. Invalid widths
+  /// or dimension counts are argument errors. Out-of-order points return an
+  /// unsupported-operation error, mirroring Lucene 10.1.
   pub fn new<S, I, FName>(
     field: FName,
     num_dims: usize,
@@ -134,8 +134,8 @@ impl PointInSetQuery {
         match prev.as_bytes().cmp(current.as_bytes()) {
           std::cmp::Ordering::Equal => continue,
           std::cmp::Ordering::Greater => {
-            // Preserve Lucene 10.1's error for out-of-order points. Formatting
-            // the previous byte builder fails before the argument error is built.
+            // Lucene 10.1 fails while formatting the previous BytesRefBuilder
+            // for its argument error. Return that failure directly here.
             return Err(LuceneError::unsupported_operation(""));
           },
           std::cmp::Ordering::Less => {},
@@ -520,9 +520,10 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // Estimate the crossing cost lazily and reuse it for subsequent calls.
+    // Estimate the one-dimensional merge cost once on demand.
     if self.cost == -1 {
-      // Computing the cost may be expensive, so only do it if necessary.
+      // Use a fresh visitor because estimating the intersection advances its
+      // query-point cursor.
       let max_doc = self
         .max_doc
         .map_or_else(|| context.reader().max_doc(), Ok)?;
@@ -640,7 +641,8 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    // Compute the estimated cost only once, and only if requested.
+    // Cache the sum of the per-point document estimates on first request.
+    // A document matching several points can contribute more than once.
     if self.cost == -1 {
       let max_doc = self
         .max_doc
@@ -666,8 +668,8 @@ where
   }
 }
 
-/// Essentially does a merge sort, collecting hits when the indexed point and
-/// query point are the same. This is an optimization for the 1D case.
+/// Merges the sorted one-dimensional query points with the index traversal.
+/// Keep the query point on equality so repeated indexed values can all match.
 pub struct MergePointVisitor<'a, C = ByteArrayComparatorEnum> {
   result: DocIdSetBuilder,
   iterator: RefCell<TermIteratorRef<'a>>,
@@ -817,7 +819,7 @@ impl<C: ByteArrayComparator> IntersectVisitor for MergePointVisitor<'_, C> {
   }
 }
 
-/// IntersectVisitor that queries against a single point, used in the > 1D case.
+/// Checks one packed query point at a time for multidimensional fields.
 pub struct SinglePointVisitor<C = ByteArrayComparatorEnum> {
   result: DocIdSetBuilder,
   comparator: C,

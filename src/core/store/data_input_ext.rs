@@ -16,11 +16,13 @@
  */
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Optional positioning capability for data inputs.
+/// Optional positioning operations for data inputs.
 ///
-/// Ordinary data inputs use the defaults: `false` from `is_index_input` and
-/// unsupported positioning operations. Index inputs implement all three methods
-/// by forwarding to `IndexInput`; wrappers preserve their underlying capability.
+/// Check `is_index_input` before seeking or requesting the file pointer. It
+/// defaults to `false`. The default positioning methods assert support in debug
+/// builds and otherwise return an unsupported-operation error. The index input
+/// macro reports `true` and delegates both operations to `IndexInput`. Mutable
+/// references and boxes preserve the underlying capability.
 pub trait DataInputExt {
   /// Reports whether this input supports the [`IndexInput`](crate::core::store::index_input::IndexInput)-specific seek path.
   /// This lets callers check for seek support without a runtime downcast.

@@ -29,34 +29,32 @@ use crate::core::util::ints_ref_builder::IntsRefBuilder;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// A [`FilteredTermsEnum`] that enumerates terms based on what is accepted by a
-/// DFA.
+/// Filters a term dictionary with a compiled automaton through [`FilteredTermsEnum`].
 ///
-/// The algorithm works as follows:
+/// Check the common suffix, if any, before running the automaton. In seek mode,
+/// request a new seek after both hits and misses. Advance the byte string in
+/// lexicographic order and follow the smallest viable transitions. A cycle can
+/// prevent that walk from reaching a first accepted string, so a seek target
+/// may be just a viable prefix.
 ///
-/// 1. As long as matches are successful, keep reading sequentially.
-/// 2. When a match fails, skip to the next string in lexicographic order that
-///    does **not** enter a reject state.
-///
-/// Note:
-/// - The algorithm does **not** attempt to skip directly to the next completely
-///   accepted string, which is not possible when the language accepted by the
-///   DFA is infinite (e.g., due to `*` operator).
+/// On detecting a cycle, scan the dictionary sequentially. Continue past hits
+/// and past misses below the exclusive bound. A miss at or above that bound
+/// requests another seek.
 pub struct AutomatonTermsEnum {
-  /// A tableized array-based form of the DFA.
-  /// array of sorted transitions for each state, indexed by state number
+  /// Supplies byte transitions and ordered transition ranges through either a
+  /// byte automaton or an NFA runner that computes states on demand.
   automaton: AutomatonEnum,
-  /// Common suffix of the automaton.
+  /// Optional byte suffix shared by all accepted terms.
   common_suffix_ref: Option<Arc<BytesRef<Vec<u8>>>>,
-  // true if the automaton accepts a finite language
+  // Whether the automaton accepts a finite language.
   finite: bool,
   // Record the generation of each state's last visit so most walks need no table reset.
   visited: Vec<u16>,
   cur_gen: u16,
-  // the reference used for seeking forwards through the term dictionary
+  // Reusable buffer for the next dictionary seek target.
   seek_bytes_ref: BytesRefBuilder<Vec<u8>>,
-  // A cycle can produce an infinite range of candidates. Scan the term dictionary
-  // sequentially until linear_upper_bound instead of seeking for each candidate.
+  // When a cycle is detected, scan sequentially until a rejected term
+  // reaches or passes `linear_upper_bound`.
   linear: bool,
   linear_upper_bound: BytesRef<Vec<u8>>,
   transition: Transition,
@@ -64,8 +62,8 @@ pub struct AutomatonTermsEnum {
   start_term: Option<BytesRef<Vec<u8>>>,
 }
 impl AutomatonTermsEnum {
-  /// Creates an experimental filtered iterator over the terms of the supplied
-  /// field, accepting those matched by the compiled automaton.
+  /// Creates an experimental filtered iterator over `tenum` for a compiled automaton
+  /// of type `Normal`. Other automaton types require their own enumeration strategy.
   pub fn new<TE>(tenum: TE, compiled: &CompiledAutomaton) -> Result<FilteredTermsEnum<TE, Self>>
   where
     TE: TermsEnum,
@@ -111,7 +109,7 @@ impl AutomatonTermsEnum {
     Ok(FilteredTermsEnum::new(tenum, sub))
   }
 
-  /// Records the given state has been visited.
+  /// Marks this state for the current walk when cycle detection is enabled.
   fn set_visited(&mut self, state: i32) -> Result<()> {
     debug_assert!(state >= 0);
     let state = state as usize;
@@ -123,18 +121,16 @@ impl AutomatonTermsEnum {
     }
     Ok(())
   }
-  /// Indicates whether the given state has been visited.
+  /// Reports whether cycle detection recorded this state during the current walk.
   fn is_visited(&self, state: i32) -> bool {
     debug_assert!(state >= 0);
     let state = state as usize;
     !self.finite && state < self.visited.len() && self.visited[state] == self.cur_gen
   }
 
-  /// Sets the enum to operate in linear fashion after detecting a looping
-  /// transition at a given position.
-  ///
-  /// This sets an upper bound and behaves like a [`TermRangeQuery`](crate::core::search::term_range_query::TermRangeQuery) for this
-  /// portion of the term space.
+  /// Enables sequential enumeration after a looping transition at `position`.
+  /// Builds the exclusive bound for the range where even a rejected term can
+  /// be followed by a sequential read.
   fn set_linear(&mut self, position: usize) -> Result<()> {
     debug_assert!(!self.linear);
 
@@ -160,11 +156,11 @@ impl AutomatonTermsEnum {
         break;
       }
     }
-    // 0xff terms don't get the optimization... not worth the trouble.
+    // Saturate at 0xff. A miss at that byte will request a seek instead of
+    // carrying into the prefix to extend the linear range.
     max_interval = max_interval.saturating_add(1);
 
-    // The exclusive upper bound keeps the prefix and one byte for the end of the transition
-    // interval.
+    // Keep the prefix and append the saturated successor of the transition maximum.
     let length = position + 1;
 
     if self.linear_upper_bound.bytes.len() < length {
@@ -182,17 +178,11 @@ impl AutomatonTermsEnum {
     self.linear = true;
     Ok(())
   }
-  /// Increments the byte buffer to the next string in binary order after `s`
-  /// that will not put the machine into a reject state. If no such string
-  /// exists, returns `false`.
+  /// Advances the seek buffer to a lexicographically greater candidate. Returns
+  /// `Ok(false)` when backtracking exhausts the possible prefixes.
   ///
-  /// The correctness of this method depends on:
-  /// - The automaton being deterministic
-  /// - No transitions leading to dead states
-  ///
-  /// Returns:
-  /// - `true` if more possible solutions exist for the DFA; otherwise,
-  ///   `false`.
+  /// The walk relies on deterministic byte steps and transitions that cannot lead
+  /// to dead states. It may stop at a cycle before the candidate is accepted.
   pub fn next_string(&mut self) -> Result<bool> {
     let mut state;
     let mut pos: usize = 0;
@@ -204,15 +194,15 @@ impl AutomatonTermsEnum {
       if !self.finite {
         self.cur_gen = self.cur_gen.wrapping_add(1);
         if self.cur_gen == 0 {
-          // Clear the visited states every time cur_gen wraps (so very infrequently to not
-          // impact average perf).
+          // Reset the marks only on generation wraparound. The new generation is zero,
+          // so no state marked with u16::MAX will appear visited in this pass.
           self.visited.fill(u16::MAX);
         }
       }
 
       self.linear = false;
 
-      // walk the automaton until a character is rejected
+      // Cache each state reached before the first rejected byte or the end of the term.
       state = self.saved_states.int_at(pos);
       while pos < self.seek_bytes_ref.length() {
         self.set_visited(state)?;
@@ -230,14 +220,13 @@ impl AutomatonTermsEnum {
         pos += 1;
       }
 
-      // take the useful portion, and the last non-reject state, and attempt to
-      // append characters that will match.
+      // Keep the viable prefix and try to extend it from its last state.
       if self.next_string_with_position(state, pos)? {
         return Ok(true);
       } else {
-        /* no more solutions exist from this useful portion, backtrack  */
+        /* No extension works here. Try incrementing an earlier byte. */
         let Some(previous_position) = self.backtrack(pos) else {
-          /* no more solutions at all  */
+          /* No earlier byte can be incremented. */
           return Ok(false);
         };
         pos = previous_position;
@@ -247,7 +236,7 @@ impl AutomatonTermsEnum {
         let new_state = self.automaton.step(prev_state, byte)?;
 
         if new_state >= 0 && self.automaton.is_accept(new_state)? {
-          /* String is good to go as-is  */
+          /* The incremented prefix is already accepted. */
           return Ok(true);
         }
 
@@ -260,35 +249,18 @@ impl AutomatonTermsEnum {
     }
   }
 
-  /// Returns the next string in lexicographic order that will not put the
-  /// machine into a reject state.
+  /// Tries to advance the seek target while keeping the bytes before `position`.
+  /// `state` is the state reached by that prefix. Choose the smallest viable byte
+  /// above the current one, or start at zero when extending the buffer. Follow
+  /// minimum transitions until an accepting state or a cycle is reached.
   ///
-  /// This method traverses the DFA from the given position in the string,
-  /// starting at the given state.
-  ///
-  /// If the machine cannot be satisfied from this position, returns `false`.
-  /// The traversal follows the minimal path in lexicographic order as far
-  /// as possible.
-  ///
-  /// Note:
-  /// - If this method returns `false`, there might still be more solutions;
-  ///   it is necessary to backtrack to continue the search.
-  ///
-  /// Parameters:
-  /// - `state`: The current non-reject state.
-  /// - `position`: The portion of the string to use.
-  ///
-  /// Returns:
-  /// - `true` if more possible solutions exist for the DFA from this
-  ///   position.
+  /// On `Ok(false)` the caller must backtrack to try an earlier position.
   fn next_string_with_position(&mut self, mut state: i32, position: usize) -> Result<bool> {
-    // The next lexicographic character must be greater than the existing character.
+    // Start at zero for a new byte, or strictly above the rejected byte at this position.
     let mut c = 0;
     if position < self.seek_bytes_ref.length() {
       c = self.seek_bytes_ref.byte_at(position);
-      // if the next byte is 0xff and is not part of the useful portion,
-      // then by definition it puts us in a reject state, and therefore this
-      // path is dead. there cannot be any higher transitions. backtrack.
+      // No byte sorts after 0xff, so the caller must advance an earlier byte.
       if c == 0xFF {
         return Ok(false);
       }
@@ -303,31 +275,27 @@ impl AutomatonTermsEnum {
       .automaton
       .init_transition(state, &mut self.transition)?;
 
-    // find the minimal path (lexicographic order) that is >= c
+    // Find the first transition whose range contains a byte at least as large as c.
     let c = c as i32;
     for _ in 0..num_transitions {
       self.automaton.get_next_transition(&mut self.transition)?;
       if self.transition.max >= c {
         let next_char = self.transition.min.max(c);
-        // append either the next sequential char, or the minimum transition
+        // Append the smallest byte in that range that meets the lower bound.
         self.seek_bytes_ref.append_byte(next_char as u8)?;
         state = self.transition.dest;
-        // as long as is possible, continue down the minimal path in
-        // lexicographic order. if a loop or accept state is encountered, stop.
-        // descend minimal lex path until loop or accept state
+        // Follow minimum transitions until acceptance or a repeated state.
         while !self.is_visited(state) && !self.automaton.is_accept(state)? {
           self.set_visited(state)?;
-          // Note: we work with a DFA with no transitions to dead states.
-          // so the below is ok, if it is not an accept state,
-          // then there MUST be at least one transition.
+          // Dead states have been removed, so a non-accepting state must have an outgoing transition.
           self
             .automaton
             .init_transition(state, &mut self.transition)?;
           self.automaton.get_next_transition(&mut self.transition)?;
           state = self.transition.dest;
-          // append the minimum transition
+          // Append the smallest byte of the first transition.
           self.seek_bytes_ref.append_byte(self.transition.min as u8)?;
-          // we found a loop, record it for faster enumeration
+          // A cycle lets us switch to a linear scan of this range.
           if !self.linear && self.is_visited(state) {
             self.set_linear(self.seek_bytes_ref.length() - 1)?;
           }
@@ -339,23 +307,15 @@ impl AutomatonTermsEnum {
     Ok(false)
   }
 
-  /// Attempts to backtrack through the string after encountering a dead end
-  /// at the given position. Returns `None` if no more possible strings
-  /// can match.
-  ///
-  /// Parameters:
-  /// - `position`: The current position in the input string.
-  ///
-  /// Returns:
-  /// - A position if more possible solutions exist for the DFA;
-  ///   otherwise, returns `None`.
+  /// Increments the rightmost byte before `position` that is below `0xff` and
+  /// truncates the buffer after it. Returns the index to recheck against the
+  /// automaton, or `None` if the prefix cannot be incremented.
   fn backtrack(&mut self, mut position: usize) -> Option<usize> {
     debug_assert!(position < i32::MAX as usize);
     while position > 0 {
       position -= 1;
       let next_char = self.seek_bytes_ref.byte_at(position);
-      // if a character is 0xff it's a dead-end too,
-      // because there is no higher character in binary sort order.
+      // Skip 0xff bytes because they have no successor in byte order.
       if next_char != 0xFF {
         self.seek_bytes_ref.set_byte_at(position, next_char + 1);
         self.seek_bytes_ref.set_length(position + 1);
@@ -405,7 +365,7 @@ impl FilteredTermsEnumBase for AutomatonTermsEnum {
         Some(ref t) => self.seek_bytes_ref.copy_bytes_from_ref(t)?,
         None => {
           debug_assert_eq!(self.seek_bytes_ref.length(), 0);
-          // return the empty term, as it's valid
+          // Without a start term, include the empty term if the initial state accepts it.
           if self.automaton.is_accept(0)? {
             return Ok(Some(Cow::Borrowed(self.seek_bytes_ref.get_bytes_ref())));
           }

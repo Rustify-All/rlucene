@@ -55,9 +55,11 @@ use crate::join::{BitSetProducer, QueryBitSetProducer};
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
-/// Searches float vectors and returns the nearest child document for each matching parent.
-/// Rewrite the query first to obtain scored children, then use
-/// [`ToParentBlockJoinQuery`](crate::join::ToParentBlockJoinQuery) to score their parents.
+/// Searches float vectors for the top `k` children, keeping at most one hit per parent.
+/// Rewriting executes the vector search and produces child document IDs and scores.
+/// To score their parents, pass the rewritten query and the same parent filter to
+/// [`ToParentBlockJoinQuery`](crate::join::ToParentBlockJoinQuery) with
+/// [`Max`](crate::join::ScoreMode::Max).
 #[derive(Clone, Debug)]
 pub struct DiversifyingChildrenFloatKnnVectorQuery {
   base: KnnFloatVectorQuery,
@@ -65,7 +67,8 @@ pub struct DiversifyingChildrenFloatKnnVectorQuery {
 }
 
 impl DiversifyingChildrenFloatKnnVectorQuery {
-  /// Returns up to `k` children from distinct parents, subject to the optional child filter.
+  /// Searches `field` for vectors nearest to `query`. The optional `child_filter` limits
+  /// eligible children. Supply `parents_filter` to identify the end of each block.
   pub fn new<T, V>(
     field: T,
     query: V,
@@ -349,6 +352,8 @@ impl<'a, I: DocIdSetIterator, B: BitSet, S: VectorScorer>
   }
 
   fn next_parent(&mut self) -> Result<i32> {
+    // After the first block the iterator already points to the next accepted child
+    // or to the end of the leaf.
     let mut next_child = self.accepted_children_iterator.doc_id();
     if next_child == -1 {
       next_child = self.accepted_children_iterator.next_doc()?;
@@ -358,11 +363,13 @@ impl<'a, I: DocIdSetIterator, B: BitSet, S: VectorScorer>
       return Ok(self.current_parent);
     }
     self.current_score = f32::NEG_INFINITY;
+    // The next parent marks the end of this block of children.
     self.current_parent = self.parent_bit_set.next_set_bit(next_child as usize) as i32;
     loop {
       // VectorScorer is also its iterator.
       self.vector_scorer.advance(next_child)?;
       let score = self.vector_scorer.score()?;
+      // On a tie keep the first child in document order.
       if score > self.current_score {
         self.best_child = next_child;
         self.current_score = score;
@@ -403,7 +410,7 @@ impl<'a, I: DocIdSetIterator, B: BitSet, S: VectorScorer>
     let mut relation = Relation::EqualTo;
     if let Some(mut top_doc) = queue.top_mut() {
       while self.next_parent()? != NO_MORE_DOCS {
-        // Mark results as partial if timeout is met.
+        // On timeout, report partial results without queuing this parent.
         if should_exit() {
           relation = Relation::GreaterThanOrEqualTo;
           break;
@@ -426,6 +433,7 @@ impl<'a, I: DocIdSetIterator, B: BitSet, S: VectorScorer>
       top_score_docs[i] = queue.pop_unchecked()?;
     }
 
+    // Exact search uses the cost of the accepted child iterator as the hit count.
     let total_hits = TotalHits::new(
       self.accepted_children_iterator.cost()?.try_convert()?,
       relation,

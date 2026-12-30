@@ -27,13 +27,9 @@ use crate::core::util::error::lucene_error::Result;
 /// that `matches` rejects. Scorers without two-phase matching return `Ok(true)`
 /// from `matches` and `0.0` from `match_cost`.
 pub trait TwoPhaseIterator: ApproximationDISI + ApproximationBitSetAccess {
-  /// Return whether the current doc ID that `approx_doc_id()` identifies matches.
-  ///
-  /// This method should only be called when the iterator is positioned
-  /// (i.e. not when `approx_doc_id()` is `-1` or [`NO_MORE_DOCS`]) and at most once.
-  ///
-  /// # Errors
-  /// Returns an error if an I/O error occurs.
+  /// Confirms the candidate identified by `approx_doc_id()`. Call at most once
+  /// per candidate, after positioning and before reaching [`NO_MORE_DOCS`].
+  /// Confirmation can propagate I/O errors.
   fn matches(&mut self) -> Result<bool>;
 
   /// An estimate of the expected cost to determine that a single
@@ -47,6 +43,8 @@ pub trait TwoPhaseIterator: ApproximationDISI + ApproximationBitSetAccess {
 }
 #[derive(Default)]
 pub struct EmptyTPI {
+  /// Reset before each mutable operation. Read-only requests use a separate
+  /// empty cursor.
   approximation: EmptyDISI,
 }
 impl ApproximationDISI for EmptyTPI {
@@ -60,7 +58,7 @@ impl ApproximationDISI for EmptyTPI {
 
   fn approx_next_doc(&mut self) -> Result<i32> {
     ({
-      // Preserve the fresh empty cursor returned by this placeholder on every access.
+      // Start each request with a fresh empty iterator.
       self.approximation = EmptyDISI::new();
       &mut self.approximation
     })
@@ -69,7 +67,7 @@ impl ApproximationDISI for EmptyTPI {
 
   fn approx_advance(&mut self, target: i32) -> Result<i32> {
     ({
-      // Preserve the fresh empty cursor returned by this placeholder on every access.
+      // Advance from the initial state regardless of previous requests.
       self.approximation = EmptyDISI::new();
       &mut self.approximation
     })
@@ -78,7 +76,7 @@ impl ApproximationDISI for EmptyTPI {
 
   fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
     ({
-      // Preserve the fresh empty cursor returned by this placeholder on every access.
+      // Slow advancement also starts from the initial state.
       self.approximation = EmptyDISI::new();
       &mut self.approximation
     })
@@ -112,7 +110,7 @@ impl ApproximationBitSetAccess for EmptyTPI {
 
   fn approx_set_doc_id(&mut self, doc: i32) -> Result<()> {
     ({
-      // Preserve the fresh empty cursor returned by this placeholder on every access.
+      // Apply this request to a fresh scratch cursor.
       self.approximation = EmptyDISI::new();
       &mut self.approximation
     })
@@ -230,7 +228,7 @@ where
     self.two_phase_iterator.approx_cost()
   }
 }
-/// Return a DocIdSetIterator view of the provided TwoPhaseIterator.
+/// Wraps the supplied iterator and skips candidates rejected by `matches`.
 pub fn as_doc_id_set_iterator<TPI>(tpi: TPI) -> TwoPhaseIteratorAsDocIdSetIterator<TPI>
 where
   TPI: TwoPhaseIterator,

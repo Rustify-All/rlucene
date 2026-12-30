@@ -20,9 +20,9 @@ use crate::core::util::SloppyMath;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::fmt::Write as _;
 
-/// Plots shapes on the Earth with [WebGL Earth](http://www.webglearth.org).
-/// Create a debugger, add the shapes and call `finish`. Save the returned
-/// HTML and open it in a browser to view the result.
+/// Builds an HTML page for plotting shapes with [WebGL Earth](http://www.webglearth.org).
+/// Add the shapes, call `finish` once and save the returned HTML for viewing
+/// in a browser. A second call returns an error.
 pub struct EarthDebugger {
   b: String,
   next_shape: i32,
@@ -108,7 +108,8 @@ impl EarthDebugger {
   const MAX_KM_PER_STEP: f64 = 100.0;
 
   fn get_step_count(&self, min_lat: f64, max_lat: f64, min_lon: f64, max_lon: f64) -> i32 {
-    // Subdivide long chords so the globe renderer does not draw them through the earth.
+    // Subdivide long chords to keep the rendered edges near the globe. Round
+    // the distance to the nearest 100 km and always draw at least one segment.
     let distance_meters = SloppyMath::haversin_meters(min_lat, min_lon, max_lat, max_lon);
     i32::max(
       1,
@@ -178,7 +179,8 @@ impl EarthDebugger {
     writeln!(self.b, "        {}.addTo(earth);", name).expect("writing to a String cannot fail");
   }
 
-  /// Draws a fixed latitude between the minimum and maximum longitudes.
+  /// Traces a parallel in both directions. The longitude interval must give
+  /// a positive step large enough to change the current longitude.
   pub fn add_lat_line(&mut self, lat: f64, min_lon: f64, max_lon: f64) {
     let name = format!("latline{}", self.next_shape);
     self.next_shape += 1;
@@ -203,7 +205,8 @@ impl EarthDebugger {
     writeln!(self.b, "        {}.addTo(earth);", name).expect("writing to a String cannot fail");
   }
 
-  /// Draws a fixed longitude between the minimum and maximum latitudes.
+  /// Traces a meridian in both directions. The latitude interval must give
+  /// a positive step large enough to change the current latitude.
   #[allow(dead_code)]
   pub fn add_lon_line(&mut self, min_lat: f64, max_lat: f64, lon: f64) {
     let name = format!("lonline{}", self.next_shape);
@@ -332,11 +335,13 @@ impl EarthDebugger {
         }
         last_distance_meters = distance_meters;
 
+        // Emit a vertex once the radius error is below ten centimeters.
         if (distance_meters - radius_meters).abs() < 0.1 {
           writeln!(b, "          [{}, {}],", lat, lon).expect("writing to a String cannot fail");
           break;
         }
-        // Move inward or outward and halve the step whenever we cross the target radius.
+        // Move by the current step. After a change in direction, halve the step
+        // for the next adjustment.
         if distance_meters > radius_meters {
           factor -= step;
           if last == 1 {
@@ -356,7 +361,7 @@ impl EarthDebugger {
     }
   }
 
-  // Wrap coordinates for plotting when a step crosses a pole or the dateline.
+  // Reflect the latitude once at a pole for plotting.
   fn wrap_lat(lat: f64) -> f64 {
     if lat > 90.0 {
       180.0 - lat
@@ -367,6 +372,7 @@ impl EarthDebugger {
     }
   }
 
+  // Shift the longitude by one full turn if it crosses the date line.
   fn wrap_lon(lon: f64) -> f64 {
     if lon > 180.0 {
       lon - 360.0

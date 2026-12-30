@@ -19,7 +19,7 @@ use std::fmt;
 use std::hash::Hash;
 
 use crate::core::util::number::{Number, format_java_float};
-/// Expert: Describes the score computation for document and query.
+/// Describes a match or non-match and the calculation of its value for a document.
 #[derive(Clone)]
 pub struct Explanation {
   matched: bool,
@@ -68,7 +68,8 @@ impl Explanation {
   pub fn get_details(&self) -> &[Explanation] {
     &self.details
   }
-  /// Render an explanation as text.
+  /// Writes the value and description, then indents each level of child explanations
+  /// by two more spaces.
   fn to_string_with_depth<W: fmt::Write + ?Sized>(
     &self,
     depth: usize,
@@ -118,7 +119,7 @@ impl Explanation {
   {
     Self::no_match(description, vec![])
   }
-  /// Create a new explanation for a document which does not match.
+  /// Explains a non-match with value `0.0f32` and the supplied child explanations.
   pub fn no_match<S, I>(description: S, details: I) -> Explanation
   where
     S: Into<Cow<'static, str>>,

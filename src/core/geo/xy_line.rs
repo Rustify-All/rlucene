@@ -24,8 +24,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::number::format_java_float;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
-/// Represents a line in Cartesian space. You can construct the line directly from `f32` x and y
-/// coordinate slices.
+/// A Cartesian line string with owned vectors of `f32` coordinates.
+/// Passing vectors moves them into the line. Borrowed slices are copied.
 #[derive(Debug, Clone)]
 pub struct XYLine {
   /// Array of x coordinates.
@@ -48,7 +48,8 @@ pub struct XYLine {
 }
 
 impl XYLine {
-  /// Creates a new [`XYLine`] from the supplied X/Y array.
+  /// Pairs coordinates by position. Both inputs must have the same length
+  /// and supply at least two vertices. All coordinates must be finite.
   pub fn new<A, B>(x: A, y: B) -> Result<Self>
   where
     A: Into<Vec<f32>>,

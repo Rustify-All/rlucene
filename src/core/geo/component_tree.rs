@@ -20,24 +20,28 @@ use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::cmp::Ordering;
 
-/// An interval tree of 2D geometry components. Ordering the components
-/// and constructing the tree takes `O(n log n)` time.
+/// An interval tree of 2D geometry components. Partitioning around
+/// successive medians and building the tree takes `O(n log n)` time.
+/// Only the root exposes complete bounds. Each subtree propagates its
+/// maxima for pruning.
+///
+/// The `within_point`, `within_line` and `within_triangle` tests require a
+/// single component and return an error on a node with children.
 #[derive(Default)]
 pub struct ComponentTree<T> {
-  /// minimum Y of this geometry's bounding box area
+  /// Minimum y of the local component, replaced at the root by the global minimum.
   min_y: f64,
 
-  /// maximum Y of this geometry's bounding box area
+  /// Maximum y across the entire subtree.
   max_y: f64,
 
-  /// minimum X of this geometry's bounding box area
+  /// Minimum x of the local component, replaced at the root by the global minimum.
   min_x: f64,
 
-  /// maximum X of this geometry's bounding box area
+  /// Maximum x across the entire subtree.
   max_x: f64,
 
-  /// Internal nodes need not have complete bounding boxes. Only the root's
-  /// bounds may be used outside this implementation.
+  /// Components preceding the median on this node’s split axis.
   left: Option<Box<ComponentTree<T>>>,
   right: Option<Box<ComponentTree<T>>>,
 
@@ -379,6 +383,9 @@ where
   Ok(root)
 }
 
+/// Partition by the component minimum, breaking ties with the maximum
+/// on the same axis. The median remains between its two partitions so
+/// the next pass can consume the elements in order without cloning.
 fn partition_components<T>(components: &mut [T], low: usize, high: usize, split_x: bool)
 where
   T: Component2D,
@@ -401,7 +408,7 @@ where
   }
 }
 
-/// Consumes the next `component_count` ordered components to build a subtree.
+/// Consumes the next `component_count` elements in median-partitioned order.
 fn create_tree<T, I>(
   components: &mut I,
   component_count: usize,

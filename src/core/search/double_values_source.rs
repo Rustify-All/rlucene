@@ -107,14 +107,9 @@ pub trait DoubleValuesSource: Clone + Display {
   /// Return `true` if document scores are needed to calculate values.
   fn needs_scores(&self) -> bool;
 
-  /// An explanation of the value for the named document.
-  ///
-  /// # Parameters
-  /// - `ctx`: the reader's context to create the [`Explanation`] for.
-  /// - `doc_id`: the document's id relative to the given context's reader.
-  ///
-  /// # Returns
-  /// An [`Explanation`] for the value.
+  /// Explains the value at leaf-relative `doc_id` in `ctx`. The default implementation
+  /// uses the numeric value in `score_explanation` as a constant input score. It
+  /// returns a non-match if this source has no value for the document.
   fn explain<LR: LeafReader>(
     &self,
     ctx: &LeafReaderContext<LR>,
@@ -174,7 +169,8 @@ pub trait DoubleValuesSource: Clone + Display {
     LongDoubleValuesSource { inner: self }
   }
 
-  /// Converts this source using [`NumericUtils::double_to_sortable_long`].
+  /// Encodes values with [`NumericUtils::double_to_sortable_long`]. Rewriting this
+  /// adapter yields the ordinary `f64` to `i64` cast, as in Lucene 10.1.
   fn to_sortable_long_double_values_source(self) -> SortableLongDoubleValuesSource<Self> {
     SortableLongDoubleValuesSource { inner: self }
   }
@@ -403,9 +399,8 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity>
   }
 }
 
-/// Built-in sources for queries that take a [`DoubleValuesSource`].
-///
-/// Resolve the source once per leaf so scoring does not have to match this enum per document.
+/// Built-in sources for queries that take a [`DoubleValuesSource`]. Resolve the
+/// source once per leaf so consumers can select the concrete cursor before scoring.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum DoubleValuesSourceEnum<Q = QueryDoubleValuesSource> {
   DoubleField(DoubleFieldDoubleValuesSource),
@@ -809,11 +804,11 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> RewrittenDoubleValuesSo
   }
 }
 
-/// Returns similarity scores for each document against the byte query vector.
+/// Returns similarities to the byte query vector for documents with a vector in this leaf.
 ///
-/// `ctx` identifies the leaf and `vector_field` names its byte vector field.
-/// `None` acts like [`double_values::EMPTY`](crate::core::search::double_values::EMPTY).
-/// Callers scanning a leaf can skip it before entering the document loop.
+/// An unknown field or a different vector encoding is an error. If the field is known
+/// but there is no vector scorer, `None` acts like [`double_values::EMPTY`](crate::core::search::double_values::EMPTY)
+/// and the caller can skip the leaf.
 pub fn similarity_to_query_vector_u8<LR: LeafReader>(
   ctx: &LeafReaderContext<LR>,
   query_vector: &[u8],
@@ -832,11 +827,11 @@ pub fn similarity_to_query_vector_u8<LR: LeafReader>(
   ByteVectorSimilarityValuesSource::new(query_vector, vector_field).get_values(ctx, None)
 }
 
-/// Returns similarity scores for each document against the float query vector.
+/// Returns similarities to the `f32` query vector for documents with a vector in this leaf.
 ///
-/// `ctx` identifies the leaf and `vector_field` names its `f32` vector field.
-/// `None` acts like [`double_values::EMPTY`](crate::core::search::double_values::EMPTY).
-/// Callers scanning a leaf can skip it before entering the document loop.
+/// An unknown field or a different vector encoding is an error. If the field is known
+/// but there is no vector scorer, `None` acts like [`double_values::EMPTY`](crate::core::search::double_values::EMPTY)
+/// and the caller can skip the leaf.
 pub fn similarity_to_query_vector_f32<LR: LeafReader>(
   ctx: &LeafReaderContext<LR>,
   query_vector: &[f32],
@@ -1042,7 +1037,8 @@ impl Display for ConstantValuesSource {
     if value.is_nan() || value == 0.0 {
       return write!(f, "constant({value:?})");
     }
-    // Format at the shortest precision and use an even last digit on a tie.
+    // For magnitudes in [0.001, 10⁷), use the fractional digit count from
+    // Rust’s short decimal representation to round at that precision.
     if (1e-3..1e7).contains(&value.abs()) {
       let decimal = format!("{value:?}");
       let precision = decimal
@@ -1084,7 +1080,8 @@ pub fn from_scorer<S: Scorable>(scorer: S) -> ScorerDoubleValues<S> {
   ScorerDoubleValues { scorer }
 }
 
-/// Values backed by a scorer at its current document.
+/// Reads the current score. `advance_exact` always returns `true` without
+/// moving the scorer, so its caller must position the scorer first.
 pub struct ScorerDoubleValues<S> {
   scorer: S,
 }
@@ -1519,7 +1516,7 @@ impl<IRC: IndexReaderContext> SegmentCacheable<IRC> for QueryDoubleValuesSource 
   }
 }
 
-/// A rewritten query value source that creates a scorer for each leaf.
+/// A rewritten query source that asks its weight for an optional scorer per leaf.
 pub struct WeightDoubleValuesSource<IRC: IndexReaderContext + 'static, SIM: Similarity> {
   weight: QueryWeight<IRC, SIM>,
 }
@@ -1629,7 +1626,7 @@ impl<S: Scorer> DoubleValues for QueryDoubleValues<S> {
 /// Values from a query that must verify its approximation before scoring.
 pub struct TwoPhaseQueryDoubleValues<S> {
   scorer: S,
-  // Cache matches() for repeated score requests on the same candidate.
+  // Cache the confirmation for repeated advance_exact calls on this candidate.
   two_phase_match: Option<bool>,
 }
 

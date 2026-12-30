@@ -19,10 +19,12 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::util::test_util::{DefaultCodec, TestUtil};
 use std::fmt::{Display, Formatter};
 
-#[allow(dead_code)] // for quick search
+#[allow(dead_code)] // The empty-document tests use both codecs below.
 struct TestMinimalCodec;
 
-/// Minimal codec implementation for working with the most basic documents.
+/// Supports empty documents by delegating only stored fields, field metadata
+/// and segment metadata to the wrapped codec. Requesting another format
+/// panics so the test catches unexpected dependencies.
 #[derive(Clone)]
 pub struct MinimalCodec {
   wrapped_codec: DefaultCodec,
@@ -118,8 +120,8 @@ impl Codec for MinimalCodec {
   }
 }
 
-/// Minimal codec implementation for working with the most basic documents, supporting compound
-/// formats.
+/// Extends the formats supported by `MinimalCodec` with the wrapped codec's
+/// compound file format so the same empty documents can use compound segments.
 #[derive(Clone)]
 pub struct MinimalCompoundCodec {
   base: MinimalCodec,

@@ -55,22 +55,23 @@ where
     &mut self.bytes_ref
   }
 
-  /// Return the number of bytes in this buffer.
+  /// Returns the active length in bytes, which can be smaller than the backing buffer.
   pub fn length(&self) -> usize {
     self.bytes_ref.length
   }
 
-  /// Set the length.
+  /// Sets the active length without resizing or checking the buffer. Call [`Self::grow`]
+  /// first if the new length might exceed the available space.
   pub fn set_length(&mut self, length: usize) {
     self.bytes_ref.length = length;
   }
 
-  /// Return the byte at the given offset.
+  /// Reads the byte at `index` in the backing buffer, without checking the active length.
   pub fn byte_at(&self, index: usize) -> u8 {
     self.bytes_ref.bytes.access(|bytes| bytes[index])
   }
 
-  /// Set a byte.
+  /// Overwrites a byte in the backing buffer without changing the active length.
   pub fn set_byte_at(&mut self, offset: usize, value: u8)
   where
     AV: WritableVec<u8>,
@@ -115,7 +116,7 @@ where
     Ok(())
   }
 
-  /// Append the provided bytes to this builder.
+  /// Appends `len` bytes from `b` starting at byte offset `off`.
   pub fn append_with_range(&mut self, b: &[u8], off: usize, len: usize) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -132,7 +133,7 @@ where
     Ok(())
   }
 
-  /// Append the provided bytes to this builder.
+  /// Appends the active byte range of `b`.
   pub fn append(&mut self, b: &BytesRef<AV>) -> Result<()>
   where
     AV: WritableVec<u8>,
@@ -230,6 +231,8 @@ where
     let source = &s[off..off + len];
     self.bytes_ref.length = self.bytes_ref.bytes.access_mut(|bytes| {
       bytes.clear();
+      // Check eight scalar values at a time. The bitwise OR stays below 0x80 exactly
+      // when every value in the group fits in one ASCII byte. Check the tail separately.
       let (groups, tail) = source.as_chunks::<8>();
       let ascii = groups.iter().all(|g| {
         ((g[0] as u32)
@@ -297,15 +300,15 @@ where
     );
     &self.bytes_ref
   }
-  /// Takes the accumulated bytes and leaves the builder empty.
-  /// Use this method only with `BytesRef<Vec<u8>>`.
+  /// Moves the entire [`BytesRef`] out of the builder without copying the active bytes.
+  /// The builder is left with a default, empty value.
   pub fn get_bytes_owner(&mut self) -> BytesRef<AV>
   where
     AV: WritableVec<u8>,
   {
     std::mem::take(&mut self.bytes_ref)
   }
-  /// Build a new BytesRef that has the same content as this buffer.
+  /// Copies the active prefix into independent storage with offset zero.
   pub fn get_bytes_ref_copy(&self) -> Result<BytesRef<AV>> {
     self.bytes_ref.bytes.access(|bytes| {
       CoreHelper::check_from_index_size(0, self.bytes_ref.length, bytes.len())?;

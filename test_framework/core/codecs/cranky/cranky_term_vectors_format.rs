@@ -105,8 +105,8 @@ impl<TVW> TermVectorsWriter for CrankyTermVectorsWriter<TVW>
 where
   TVW: TermVectorsWriter,
 {
-  // Per-document, field, term and position operations run frequently, so use
-  // a lower probability of injecting an error on each call.
+  // Document, field, term and position operations run frequently. Inject
+  // errors on 1 in 10,000 calls on average, compared with 1 in 100 at finish.
   fn start_document(&mut self, num_vector_fields: i32) -> Result<()> {
     if self.random.lock().random_range(0..10000) == 0 {
       return Err(LuceneError::io(Error::other(

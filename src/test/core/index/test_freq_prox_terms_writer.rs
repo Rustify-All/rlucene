@@ -66,6 +66,8 @@ fn assert_sorted_and_synced(docs: &[i32], offsets: &[usize], original_map: &Hash
   }
 }
 
+/// Vary the temporary space available to the sorter. Each document must
+/// retain its original postings offset as the document IDs are reordered.
 #[test]
 fn test_doc_offset_sorter_basic() {
   let mut random = random();

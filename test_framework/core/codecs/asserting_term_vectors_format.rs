@@ -34,7 +34,8 @@ use crate::test_framework::core::index::asserting_leaf_reader::AssertingFields;
 use crate::test_framework::core::util::test_util::{DefaultTermVectorsFormat, TestUtil};
 use std::sync::Arc;
 
-/// Just like the default vectors format but with additional asserts.
+/// Wraps the default term vector format. Checks the nesting and counts of
+/// documents, fields, terms and positions as vectors are written.
 pub struct AssertingTermVectorsFormat {
   in_: DefaultTermVectorsFormat,
 }

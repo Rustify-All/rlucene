@@ -41,11 +41,12 @@ use rand::Rng;
 use rand::prelude::SliceRandom;
 use std::fmt::{Display, Formatter};
 
-/// Tests the maxTermFrequency statistic in FieldInvertState
+/// Tests the maximum term frequency recorded in `FieldInvertState`.
 #[allow(dead_code)] // for quick search
 pub struct TestMaxTermFrequency;
 
-/// Simple similarity that encodes maxTermFrequency directly as a byte
+/// Returns the maximum term frequency directly as the `i64` norm.
+/// The test keeps frequencies within one byte and checks the low eight bits.
 #[derive(Default, Clone)]
 struct TestSimilarity;
 
@@ -80,10 +81,10 @@ impl SimScorer for TestSimScorer {
   }
 }
 
-/// Makes a bunch of single-char tokens (the max freq will at most be 255).
-/// Shuffles them around, and returns the whole list with debug formatting.
-/// This works fine because we use lettertokenizer. Puts the max-frequency term
-/// into expected, to be checked against the norm.
+/// Shuffle single-letter tokens with at most 255 copies of any letter.
+/// The simple tokenizer ignores punctuation in the formatted list.
+/// Append the largest repetition count to `expected` for comparison with
+/// this document's norm.
 fn add_value<R: Rng + ?Sized>(random: &mut R, expected: &mut Vec<i32>) -> String {
   let mut terms = Vec::new();
   let max_ceiling = TestUtil::next_int(random, 0, 255);

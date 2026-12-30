@@ -940,8 +940,7 @@ where
   }
 
   fn num_docs(&self) -> Result<i32> {
-    // Compute the number of docs lazily, in case some leaves need to recompute it the first time it
-    // is called; see `BaseCompositeReader::num_docs`.
+    // Cache the sum on first use. Computing a leaf’s live document count may itself be expensive.
     let mut inner = self.inner.lock();
     if inner.num_docs == -1 {
       let mut total = 0;
@@ -2450,8 +2449,8 @@ where
         && let Some(reader) = &self.readers[i]
         && let Some(v) = reader.get_values(field)?
       {
-        // Apparently FieldInfo can claim a field has points, yet the returned
-        // PointValues is None
+        // A field can declare point dimensions even when this leaf has no point values.
+        // Only leaves that returned values contribute to the composite view.
         values.push(PointValuesSub::new(v, self.doc_starts[i] as i32));
       }
     }
@@ -2598,7 +2597,9 @@ where
               min_packed_value.as_ref(),
               off,
             );
-            // unsigned byte-wise compare (lexicographic)
+            // Compare this dimension as unsigned bytes. The copy below uses the entire packed
+            // minimum. With multiple dimensions it can overwrite other minima at offset zero
+            // or exceed the remaining destination at a later offset.
             if v < 0 {
               let (copy_target, copy_source, copy_offset) = (
                 &mut (min_packed_value.to_mut())[..],
@@ -2641,7 +2642,9 @@ where
               max_packed_value.as_ref(),
               off,
             );
-            // unsigned byte-wise compare (lexicographic)
+            // Compare this dimension as unsigned bytes. The copy below uses the entire packed
+            // maximum. With multiple dimensions it can overwrite other maxima at offset zero
+            // or exceed the remaining destination at a later offset.
             if v > 0 {
               let (copy_target, copy_source, copy_offset) = (
                 &mut (max_packed_value.to_mut())[..],

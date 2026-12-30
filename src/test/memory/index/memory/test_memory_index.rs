@@ -110,7 +110,8 @@ struct TestMemoryIndex;
 
 fn setup() -> MockAnalyzer {
   let mut analyzer = MockAnalyzer::new(&mut random());
-  // MemoryIndex may close a TokenStream on an initialization error.
+  // Once field setup succeeds, MemoryIndex closes the stream even if
+  // reset fails. Allow close without the usual end-of-stream sequence.
   analyzer.set_enable_checks(false);
   analyzer
 }
@@ -125,13 +126,14 @@ fn test_freeze_api() -> Result<()> {
     0.,
     mi.search(TermQuery::new(Term::from_text("f1", "some")))?
   );
-  // Check that we can add a new field after searching.
+  // The temporary searcher has been dropped, so the index can accept
+  // another field before it is frozen.
   mi.add_field("f2", "some more text", &analyzer)?;
   assert_ne!(
     0.,
     mi.search(TermQuery::new(Term::from_text("f2", "some")))?
   );
-  // Freeze the index.
+  // Freezing rejects both new fields and similarity changes but still allows searches.
   mi.freeze()?;
   assert!(
     mi.add_field("f3", "and yet more", &analyzer)

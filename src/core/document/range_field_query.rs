@@ -115,7 +115,8 @@ impl RangeFieldQuery {
     Ok(())
   }
 
-  /// Checks the indexed dimension count against the number of query ranges.
+  /// Checks that the field has the requested number of logical dimensions.
+  /// Each range dimension uses two indexed point dimensions.
   fn check_field_info(&self, field_info: &FieldInfo) -> Result<()> {
     if field_info.get_point_dimension_count() / 2 != self.num_dims {
       return Err(LuceneError::illegal_argument(format!(
@@ -329,6 +330,9 @@ impl RangeFieldWeight {
     SS: From<RangeFieldAllScorerSupplier> + From<RangeFieldScorerSupplier<LR::PointValues, C>>,
   {
     let query = self.parent_query.as_ref();
+    // The bounding box alone cannot account for missing values. Only
+    // use an all-documents scorer if every document has indexed ranges
+    // and the relation holds for the entire cell.
     let all_docs_match = values.get_doc_count()? == reader.max_doc()?
       && query.query_type.compare(
         &query.ranges,
@@ -521,6 +525,7 @@ where
 pub struct RangeFieldIntersectVisitor<'a, C = ByteArrayComparatorEnum> {
   result: &'a mut DocIdSetBuilder,
   query: &'a RangeFieldQuery,
+  /// Compares the fixed-width encoded endpoints for a single dimension.
   comparator: &'a C,
 }
 
@@ -593,6 +598,7 @@ impl<C: ByteArrayComparator> IntersectVisitor for RangeFieldIntersectVisitor<'_,
   }
 }
 pub trait RangeFieldQueryBase {
+  /// Formats the lower and upper bounds of one dimension of a packed range.
   fn to_string(&self, value: &[u8], dimension: usize) -> Result<String>;
 }
 
@@ -631,13 +637,13 @@ impl RangeFieldQueryBase for RangeFieldQueryBaseEnum {
 /// Used by [`RangeFieldQuery`] to check how each internal or leaf node relates to the query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueryType {
-  /// Use this for intersects queries.
+  /// The indexed range and query overlap in every dimension, including at a boundary.
   Intersects,
-  /// Use this for within queries.
+  /// The entire indexed range lies inside the query, allowing equal bounds.
   Within,
-  /// Use this for contains queries.
+  /// The indexed range covers the entire query, allowing equal bounds.
   Contains,
-  /// Use this for crosses queries.
+  /// The ranges intersect and the indexed range extends outside the query.
   Crosses,
 }
 
@@ -805,8 +811,10 @@ impl QueryType {
     }
   }
 
-  /// Compares every dim for 2 encoded ranges and returns true if all dims match.
-  /// Matching implementation is based on the [`QueryType`].
+  /// Compares the indexed range with the query. Intersection, containment
+  /// and inclusion each require a match in every dimension. Crossing requires
+  /// intersection in every dimension and at least one dimension in which
+  /// the indexed range extends outside the query.
   pub fn matches<C: ByteArrayComparator>(
     &self,
     query_packed_value: &[u8],

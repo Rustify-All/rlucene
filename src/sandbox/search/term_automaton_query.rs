@@ -158,12 +158,17 @@ impl TermAutomatonQuery {
     self.builder.add_transition_label(source, dest, term_id)
   }
 
-  /// Call this once you are done adding states/transitions.
+  /// Finishes the automaton with the default determinization work limit.
+  /// Call this once after adding all states and transitions. For a different
+  /// limit, use [`Self::finish_with_work_limit`].
   pub fn finish(&mut self) -> Result<()> {
     self.finish_with_work_limit(Operations::DEFAULT_DETERMINIZE_WORK_LIMIT)
   }
 
-  /// Call this once you are done adding states/transitions.
+  /// Checks that no path starts or ends with an any-term transition.
+  /// Expands such transitions inside the path to cover all term IDs, then
+  /// determinizes the automaton and removes dead states. An automaton
+  /// that accepts the empty string is rejected.
   ///
   /// `determinize_work_limit` is the maximum effort to spend determinizing the automaton. Higher
   /// limits allow more complex automata at the cost of potentially higher memory use.

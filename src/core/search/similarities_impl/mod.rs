@@ -34,7 +34,8 @@
 //! # Changing the similarity
 //!
 //! Choose compatible similarities **before both indexing and searching**.
-//! The effect of switching halfway through either operation is undefined.
+//! Existing norms keep their original encoding. Changing how lengths are
+//! encoded requires reindexing if the new model expects a different encoding.
 //! For example, applications that treat short and long documents alike can set
 //! BM25's `b` parameter to zero.
 //!
@@ -49,8 +50,8 @@
 //! [`BM25Similarity::with_k1_b`](bm25_similarity::BM25Similarity::with_k1_b) takes two parameters.
 //!
 //! * `k1` controls term frequency saturation. It must be finite and nonnegative
-//!   and defaults to `1.2`. Zero ignores term frequency, leaving only the inverse
-//!   document frequencies of matched terms for scoring. Larger values give term
+//!   and defaults to `1.2`. With zero, a positive frequency contributes the
+//!   query boost times IDF, independent of field length. Larger values give term
 //!   frequency more influence.
 //! * `b` controls the effect of document length on term frequency. It must be in
 //!   `0..=1` and defaults to `0.75`. Zero disables length normalization.

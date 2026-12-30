@@ -31,7 +31,8 @@ use crate::core::util::error::lucene_error::Result;
 pub struct RateLimitedIndexOutput<O, R> {
   out: O,
   rate_limiter: R,
-  /// How many bytes we've written since we last called [`RateLimiter::pause`].
+  /// Bytes charged since the last successful pause check that reset this
+  /// counter. Charge each requested write before delegating it.
   bytes_since_last_pause: i64,
   /// Cache the pause threshold to avoid reading shared state on every write.
   current_min_pause_check_bytes: i64,
@@ -86,9 +87,8 @@ where
   fn write_bytes_range(&mut self, b: &[u8], offset: usize, length: usize) -> Result<()> {
     self.bytes_since_last_pause += length as i64;
     self.check_rate()?;
-    // The bytes array slice is written without pauses.
-    // This can cause instant write rate to breach rate limit if there have
-    // been no writes for enough time to keep the average write rate within limit.
+    // Check once for the whole slice before delegating. A large write can
+    // still exceed the target momentarily because there is no pause inside it.
     // See https://issues.apache.org/jira/browse/LUCENE-10448
     self.out.write_bytes_range(b, offset, length)
   }

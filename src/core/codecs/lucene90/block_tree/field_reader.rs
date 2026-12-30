@@ -85,7 +85,8 @@ where
     I1: IndexInput,
   {
     debug_assert!(num_terms > 0);
-    // Read FST metadata and build the index
+    // Read the FST metadata now. Attach the shared .tip input later
+    // in init_field_reader, after the file lengths have been checked.
     let metadata = read_metadata(meta_in, ByteSequenceOutputs::get_singleton().clone())?;
     let tmp = {
       TmpData {
@@ -307,7 +308,7 @@ where
   I: IndexInput,
   PR: PostingsReaderBase,
 {
-  // used to init SegmentTermsEnum
+  // Both ordinary and intersecting term iterators need an initialized index.
   fn try_clone(&self) -> Result<Self> {
     if self.index.is_none() {
       return Err(LuceneError::illegal_state(
@@ -321,9 +322,7 @@ where
 /// Decodes variable-length bytes in MSB order back to an `i64`,
 /// as written by
 /// [`Lucene90BlockTreeTermsWriter::write_msb_vlong`](crate::core::codecs::lucene90::block_tree::lucene90_block_tree_terms_writer::write_msb_vlong).
-///
-///
-/// Visible within the crate for testing.
+/// This also decodes block pointers from current term indexes.
 pub(crate) fn read_msb_vlong<DI>(input: &mut DI) -> Result<i64>
 where
   DI: DataInput,

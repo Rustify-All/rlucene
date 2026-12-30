@@ -46,8 +46,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
 use crate::core::index::segment_reader::DefaultLeafReader;
 use crate::core::util::comparator::Comparator;
 
-/// Holds all configuration used by [`IndexWriter`](crate::core::index::index_writer::IndexWriter), with a small set of setters
-/// for settings that can be changed on an [`IndexWriter`](crate::core::index::index_writer::IndexWriter) instance live.
+/// Exposes settings used by an [`IndexWriter`](crate::core::index::index_writer::IndexWriter).
+/// Some settings can be changed through a shared reference while the writer is open.
+/// Replacing the flush policy or diagnostic stream requires exclusive access.
 pub trait LiveIndexWriterConfig: Display {
   type Directory: Directory;
 
@@ -68,9 +69,8 @@ pub trait LiveIndexWriterConfig: Display {
 
   /// Returns the comparator used to order leaf readers.
   fn get_leaf_sorter(&self) -> Option<&LeafSorter<Self::Directory>>;
-  /// Returns `true` iff newly written segments are packed in a compound file.
-  ///
-  /// The default is `true`.
+  /// Returns whether newly flushed segments use compound files. The default is `true`.
+  /// The merge policy decides separately for merge outputs.
   fn get_use_compound_file(&self) -> bool;
 
   /// Returns the soft deletes field, or `None` if soft deletes are disabled.
@@ -97,44 +97,34 @@ pub trait LiveIndexWriterConfig: Display {
   /// [`FlushByRamOrCountsPolicy`].
   fn get_flush_policy(&self) -> &FlushPolicyEnum;
 
-  /// Returns the RAM buffer size in MB if enabled.
+  /// Returns the RAM flush threshold in MiB or the disabled sentinel.
   fn get_ram_buffer_size_mb(&self) -> f64;
 
-  /// Returns the max amount of memory each documents writer thread can consume
-  /// before it is forcefully flushed.
+  /// Returns the hard limit in MiB for a single per-thread document writer.
+  /// Exceeding it triggers a flush even when the regular policy did not request one.
   fn get_ram_per_thread_hard_limit_mb(&self) -> i32;
 
-  /// Returns the number of buffered added documents that will trigger a flush if
-  /// document-count flushing is enabled.
+  /// Returns the document count threshold per writer or the disabled sentinel.
   fn get_max_buffered_docs(&self) -> i32;
 
-  /// Expert: returns whether indexing threads check for pending flushes on
-  /// update in order to help flush indexing buffers to disk.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Returns whether indexing threads look for queued flushes during updates.
+  /// This API is experimental.
   fn get_check_pending_flush_on_update(&self) -> bool;
 
-  /// Expert: sets whether indexing threads check for pending flushes on update
-  /// in order to help flush indexing buffers to disk.
-  ///
-  /// As a consequence, threads that open a changed reader or flush the writer
-  /// will be the only threads writing segments to disk unless flushes are
-  /// falling behind. If indexing is stalled due to too many pending flushes,
-  /// indexing threads will help write pending segment flushes to disk.
-  ///
-  /// Experimental: this API follows the original Lucene experimental status.
+  /// Enables or disables opportunistic flushing by indexing threads during updates.
+  /// When enabled, threads look for queued work before an update and may take more
+  /// work afterward. When disabled, a thread can still flush the writer selected by
+  /// its own update and help clear a stall. This API is experimental.
   fn set_check_pending_flush_update(&self, check_pending_flush_on_update: bool) -> &Self;
 
   /// Returns the [`IndexDeletionPolicyEnum`] specified on this configuration, or
   /// the default keep-only-last-commit deletion policy.
   fn get_index_deletion_policy(&self) -> &IndexDeletionPolicyEnum<Self::Directory>;
 
-  /// Expert: returns the amount of time to wait for merges returned by
+  /// Returns the maximum wait in milliseconds for merges selected by
   /// [`MergePolicy::find_full_flush_merges`](crate::core::index::merge_policy::MergePolicy::find_full_flush_merges).
-  ///
-  /// If this time is reached, commit proceeds based on segments merged up to
-  /// that point. The merges are not cancelled and may still run to completion
-  /// independent of the commit.
+  /// At the deadline a commit can proceed with the segments available so far.
+  /// Outstanding merges can continue independently.
   fn get_max_full_flush_merge_wait_millis(&self) -> i64;
 
   /// Returns the [`IndexWriterEventListenerEnum`] callback that tracks the key
@@ -150,7 +140,7 @@ pub trait LiveIndexWriterConfig: Display {
   /// Returns the [`OpenMode`] that [`IndexWriter`](crate::core::index::index_writer::IndexWriter) is opened with.
   fn get_open_mode(&self) -> &OpenMode;
 
-  /// Returns the compatibility version to use for this index.
+  /// Returns the index creation major version used for compatibility checks.
   fn get_index_created_version_major(&self) -> i32;
 
   /// Returns `true` if [`IndexWriter`](crate::core::index::index_writer::IndexWriter) should pool readers even if opening a
@@ -160,53 +150,28 @@ pub trait LiveIndexWriterConfig: Display {
   /// Returns mutable access to the base live configuration storage.
   fn get_base_mut(&mut self) -> &mut LiveIndexWriterConfigBase<Self::Directory>;
 
-  /// Determines the amount of RAM that may be used for buffering added
-  /// documents and deletions before they are flushed to the directory.
+  /// Sets the RAM threshold for buffering documents and deletions in MiB. The default
+  /// is [`DEFAULT_RAM_BUFFER_SIZE_MB`]. Pass [`DISABLE_AUTO_FLUSH`](crate::core::index::index_writer_config::DISABLE_AUTO_FLUSH)
+  /// to disable this trigger. The new value is visible to subsequent flush decisions.
+  /// Changing the threshold does not itself flush the writer.
   ///
-  /// Generally, for faster indexing performance it is best to flush by RAM
-  /// usage instead of document count and use as large a RAM buffer as possible.
+  /// The default policy checks the per-writer document limit first. It can request
+  /// that deletes be applied, schedule a buffered writer for flushing, or do both.
+  /// A flush may release only part of the buffered data. A larger RAM budget can
+  /// improve indexing throughput, but concurrent flushing and indexing require
+  /// additional headroom beyond this threshold.
   ///
-  /// When this is set, the writer will flush whenever buffered documents and
-  /// deletions use this much RAM. Pass [`DISABLE_AUTO_FLUSH`](crate::core::index::index_writer_config::DISABLE_AUTO_FLUSH) to prevent
-  /// triggering a flush due to RAM usage. If flushing by document count is also
-  /// enabled, the flush is triggered by whichever limit comes first.
-  ///
-  /// The maximum RAM limit is inherently determined by available memory. An
-  /// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) session can consume significantly more memory than this
-  /// limit, since the limit only indicates when to flush memory-resident
-  /// documents. Flushes may happen concurrently while other threads add
-  /// documents, so available memory should be significantly larger than the RAM
-  /// buffer used for indexing.
-  ///
-  /// NOTE: RAM accounting for pending deletions is approximate. Deletes by query
-  /// cannot measure individual query RAM usage, so accounting may
-  /// underestimate; applications should compensate by committing or refreshing
-  /// periodically if needed.
-  ///
-  /// NOTE: It is not guaranteed that all memory-resident documents are flushed
-  /// once this limit is exceeded. Depending on the configured flush policy, only
-  /// a subset of buffered documents may be flushed and only part of the RAM
-  /// buffer released.
-  ///
-  /// The default value is [`DEFAULT_RAM_BUFFER_SIZE_MB`].
-  ///
-  /// Takes effect immediately, but only the next time a document is added,
-  /// updated, or deleted.
+  /// Memory accounting for pending deletes is approximate, especially for queries.
+  /// If it underestimates usage, periodic refreshes or commits can help.
   fn set_ram_buffer_size_mb(&self, ram_buffer_size_mb: f64) -> &Self;
 
-  /// Determines the minimal number of documents required before buffered
-  /// in-memory documents are flushed as a new segment.
+  /// Sets the number of buffered documents at which the default flush policy marks
+  /// a per-thread writer for flushing. A batch can cross the threshold in one update.
+  /// A RAM limit may trigger an earlier flush. Larger batches can improve throughput.
   ///
-  /// Large values generally give faster indexing. When this is set, the writer
-  /// flushes every `max_buffered_docs` added documents. Pass
-  /// [`DISABLE_AUTO_FLUSH`](crate::core::index::index_writer_config::DISABLE_AUTO_FLUSH) to prevent triggering a flush due to the number of
-  /// buffered documents. If flushing by RAM usage is also enabled, the flush is
-  /// triggered by whichever limit comes first.
-  ///
-  /// Disabled by default because the writer flushes by RAM usage.
-  ///
-  /// Takes effect immediately, but only the next time a document is added,
-  /// updated, or deleted.
+  /// Pass [`DISABLE_AUTO_FLUSH`](crate::core::index::index_writer_config::DISABLE_AUTO_FLUSH)
+  /// to disable this trigger, as in the default RAM-based configuration. Subsequent
+  /// flush decisions see the new value.
   fn set_max_buffered_docs(&self, max_buffered_docs: i32) -> &Self;
 
   /// Sets whether the [`IndexWriter`](crate::core::index::index_writer::IndexWriter) should pack newly written segments in a
@@ -251,9 +216,8 @@ pub trait LiveIndexWriterConfig: Display {
     self
   }
 
-  /// Sets the merged segment warmer.
-  ///
-  /// Takes effect on the next merge.
+  /// Sets or clears the optional warmer. Merges consult it before publishing their
+  /// output when reader pooling is enabled.
   fn set_merged_segment_warmer(
     &self,
     merge_segment_warmer: Option<IndexReaderWarmerEnum<Self::Directory>>,
@@ -322,7 +286,7 @@ where
   pub analyzer: AnalyzerEnum,
   /// RAM buffer size in MB, stored as atomic `f64::to_bits()` for live reads.
   pub ram_buffer_size_mb: AtomicU64,
-  /// Number of buffered added documents that triggers a flush.
+  /// Document-count flush threshold per writer, or the disabled sentinel.
   pub max_buffered_docs: AtomicI32,
   /// [`IndexDeletionPolicyEnum`] controlling when commit points are deleted.
   pub index_deletion_policy: IndexDeletionPolicyEnum<D>,
@@ -336,31 +300,29 @@ where
   pub info_stream: InfoStreamMT,
   /// [`MergePolicyEnum`] for selecting merges.
   pub merge_policy: RwLock<Arc<MergePolicyEnum<D>>>,
-  /// Flushing behavior; the default is [`FlushByRamOrCountsPolicy`].
+  /// Flush policy, initially [`FlushByRamOrCountsPolicy`].
   pub flush_policy: Arc<FlushPolicyEnum>,
   /// True if readers should be pooled.
   pub reader_pooling: bool,
-  /// Hard upper bound on RAM usage for a single thread, after which the segment
-  /// is forced to flush.
+  /// Per-writer RAM threshold in MiB for forcing a flush independently of the policy.
   pub per_thread_hard_limit_mb: i32,
   /// Compatibility version to use for this index.
   pub created_version_major: i32,
   /// Soft deletes field, or `None` if soft deletes are disabled.
   pub soft_deletes_field: Option<String>,
-  /// Amount of time to wait for merges returned by full-flush merge selection.
+  /// Maximum wait in milliseconds for merges selected during a full flush.
   pub max_full_flush_merge_wait_millis: AtomicI64,
   /// [`IndexWriterEventListenerEnum`] for recording key [`IndexWriter`](crate::core::index::index_writer::IndexWriter) events.
   pub event_listener: IndexWriterEventListenerEnum,
-  /// Warmer called for newly merged segments before they are committed.
+  /// Optional warmer for merged segments when reader pooling is enabled.
   pub merged_segment_warmer: RwLock<Option<Arc<IndexReaderWarmerEnum<D>>>>,
   /// True if calls to [`IndexWriter::close`](crate::core::index::index_writer::IndexWriter::close) should first do a commit.
   pub commit_on_close: bool,
-  /// True if an indexing thread should check for pending flushes on update in
-  /// order to help with a full flush.
+  /// Whether indexing threads check for queued flushes during updates.
   pub check_pending_flush_on_update: AtomicBool,
   /// Parent document field name.
   pub parent_field: Option<String>,
-  /// Sort order to use to write merged segments.
+  /// Document order for flushed and merged segments, if configured.
   pub index_sort: Option<Arc<Sort>>,
   /// Field names involved in the index sort.
   pub index_sort_fields: HashSet<String>,

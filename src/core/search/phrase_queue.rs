@@ -33,8 +33,8 @@ impl Compare<usize> for PhraseQueueCmp {
     let pp1 = &self.phrase_positions[*a];
     let pp2 = &self.phrase_positions[*b];
     if pp1.position == pp2.position {
-      // same doc and pp.position, so decide by actual term positions.
-      // rely on: pp.position == tp.position - offset.
+      // At equal adjusted positions, a smaller phrase offset means an earlier
+      // actual occurrence. Break any remaining tie by the matcher-local ordinal.
       if pp1.offset == pp2.offset {
         Ok(pp1.ord < pp2.ord)
       } else {

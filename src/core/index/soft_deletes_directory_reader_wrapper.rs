@@ -44,9 +44,8 @@ use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-/// This reader filters out documents that have a doc values value in the given field and treats
-/// these documents as soft deleted. Hard deleted documents are also filtered out in the live docs of
-/// this reader.
+/// Hides documents with a DocValues entry for the configured soft-delete field. The live-docs
+/// mask also excludes documents already hidden by hard deletes.
 pub struct SoftDeletesDirectoryReaderWrapper<DR>
 where
   DR: DirectoryReader,
@@ -373,7 +372,8 @@ where
   }
 }
 
-/// Wrap a codec reader with soft-deletes live docs for the provided field.
+/// Clear the soft-deleted documents from a copy of the live-docs mask. Reuse the original
+/// reader when there is no DocValues iterator for the field or no additional live bit is cleared.
 pub(crate) fn wrap<CR>(reader: CR, field: &str) -> Result<SoftDeletesCodecReader<CR>>
 where
   CR: CodecReader + Clone,

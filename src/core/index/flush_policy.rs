@@ -40,7 +40,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// - Number of RAM resident documents – configured via [`IndexWriterConfig::set_max_buffered_docs`](crate::core::index::index_writer_config::IndexWriterConfig::set_max_buffered_docs)
 ///
 /// [`IndexWriter`](crate::core::index::index_writer::IndexWriter) consults the provided [`FlushPolicy`] to control the flushing process.
-/// The policy is informed for each added or updated document as well as for each delete term.
+/// Flush control consults the policy for global deletes and when accounting for changes
+/// to active per-thread writers.
 ///
 /// Based on the [`FlushPolicy`], the information provided via [`DocumentsWriterPerThread`] and
 /// [`DocumentsWriterFlushControl`], the [`FlushPolicy`] decides if a [`DocumentsWriterPerThread`]
@@ -52,12 +53,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// - [`DocumentsWriterPerThread`]
 /// - [`IndexWriterConfig::set_flush_policy`](crate::core::index::index_writer_config::IndexWriterConfig::set_flush_policy)
 pub trait FlushPolicy {
-  /// Called for each delete, insert or update.
-  /// For pure deletes, the given [`DocumentsWriterPerThread`] may be `None`.
-  ///
-  /// This method is called while the given [`DocumentsWriterFlushControl`] is locked.
-  /// and it is guaranteed that the calling thread holds the lock on the given
-  /// [`DocumentsWriterPerThread`].
+  /// Evaluates an insert, update or delete while flush control holds its inner lock.
+  /// A per-thread change also carries a guard for the writer. Global deletes pass `None`.
   fn on_change<D, L>(
     &self,
     control: &DocumentsWriterFlushControl<D>,
@@ -70,10 +67,9 @@ pub trait FlushPolicy {
   where
     D: Directory,
     L: LiveIndexWriterConfig;
-  /// Returns the current most RAM consuming non-pending [`DocumentsWriterPerThread`]
-  /// with at least one indexed document.
-  ///
-  /// This method will never return `None`.
+  /// Returns the non-pending writer with the most committed bytes among those with
+  /// buffered documents, or `Ok(None)` if no writer qualifies. The caller supplies
+  /// a nonempty writer, but the selection considers the whole pool.
   fn find_largest_non_pending_writer_for_thread<D>(
     &self,
     control: &DocumentsWriterFlushControl<D>,
@@ -87,7 +83,7 @@ pub trait FlushPolicy {
       per_thread.state.get_num_docs_in_ram() > 0,
       "expected per_thread to have >0 docs in RAM"
     );
-    // the dwpt which needs to be flushed eventually
+    // Rank all eligible writers using their last committed byte counts.
     let max_ram_using_writer = control.find_largest_non_pending_writer(Some(inner))?;
     let assert_message = self.assert_message(
       "set largest ram consuming thread pending on lower watermark",

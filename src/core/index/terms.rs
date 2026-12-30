@@ -30,29 +30,21 @@ use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Trait representing base term statistics and access.
+/// Provides access to the sorted term dictionary, its postings features and field statistics.
 pub trait Terms {
   type TermsEnum: TermsEnum;
-  /// Returns an iterator that will step through all terms. This method will
-  /// not return None.
+  /// Returns an iterator over all terms, including an empty iterator for an empty dictionary.
   fn iterator(&self) -> Result<Self::TermsEnum>;
 
   type IntersectIter: TermsEnum<PostingsEnum = <Self::TermsEnum as TermsEnum>::PostingsEnum>;
-  /// Returns a [`TermsEnum`] that iterates over all terms and documents
-  /// accepted by the given [`CompiledAutomaton`].
+  /// Iterates over terms accepted by the compiled automaton. Access matching postings through
+  /// the returned [`TermsEnum`]. Call `next` before reading the first term. If supplied,
+  /// `start_term` must be accepted by the automaton and is excluded from the results.
   ///
-  /// If `start_term` is provided, the returned enum will only return terms
-  /// strictly greater than `start_term`, but you must still call `next()`
-  /// first to advance to the first term. The provided `start_term` must
-  /// be accepted by the automaton.
-  ///
-  /// This is an expert-level, low-level API that only works for
-  /// [`AutomatonType::Normal`](crate::core::util::automation::compiled_automaton::AutomatonType::Normal) compiled automata. To handle any type of
-  /// compiled automaton, use
-  /// [`CompiledAutomaton::get_terms_enum`]
-  /// instead.
-  ///
-  /// **Note**: The returned [`TermsEnum`] does **not** support seeking.
+  /// This low-level operation is for
+  /// [`AutomatonType::Normal`](crate::core::util::automation::compiled_automaton::AutomatonType::Normal).
+  /// Use [`CompiledAutomaton::get_terms_enum`] to handle all automaton types. The intersection
+  /// iterator does not support seeking.
   fn intersect(
     &self,
     compiled: &CompiledAutomaton,
@@ -78,28 +70,18 @@ pub trait Terms {
       AutomatonTermsEnum::new(terms_enum, compiled)
     }
   }
-  /// Returns the number of terms for this field, or `-1` if this measure
-  /// isn't stored by the codec.
-  ///
-  /// Note that, like other term measures, this value does **not** take
-  /// deleted documents into account.
+  /// Returns the dictionary size, or `-1` if unknown. Terms that occur only in deleted
+  /// documents can still contribute.
   fn size(&self) -> Result<i64>;
 
-  /// Returns the sum of
-  /// [`TermsEnum::total_term_freq`]
-  /// for all terms in this field. Note that, like other term measures,
-  /// this value does **not** take deleted documents into account.
+  /// Sums [`TermsEnum::total_term_freq`] over the field without filtering deleted documents.
   fn get_sum_total_term_freq(&self) -> Result<i64>;
 
-  /// Returns the sum of
-  /// [`TermsEnum::doc_freq`]
-  /// for all terms in this field. Note that, like other term measures,
-  /// this value does **not** take deleted documents into account.
+  /// Sums [`TermsEnum::doc_freq`] over the field without filtering deleted documents.
+  /// A document contributes once for each distinct term it contains.
   fn get_sum_doc_freq(&self) -> Result<i64>;
 
-  /// Returns the number of documents that have at least one term for this
-  /// field. Note that, like other term measures, this value does **not**
-  /// take deleted documents into account.
+  /// Counts documents containing at least one term in this field, including deleted documents.
   fn get_doc_count(&self) -> Result<i32>;
 
   /// Returns `true` if documents in this field store per-document term
@@ -149,7 +131,8 @@ pub trait Terms {
       },
       std::cmp::Ordering::Less => {},
     }
-    // otherwise: binary search
+    // An unknown size or an unsupported ordinal seek requires a byte-wise search. Other
+    // errors from the ordinal lookup propagate to the caller.
     let mut iterator = self.iterator()?;
     let v = iterator.next()?;
     // A filtered iterator may be empty even when the underlying dictionary is not.
@@ -160,12 +143,11 @@ pub trait Terms {
 
     let mut scratch = BytesRefBuilder::new();
     scratch.append_byte(0)?;
-    // Iterates over digits:
+    // Extend the maximum prefix one unsigned byte at a time.
     loop {
       let mut low = 0;
       let mut high = 256;
-      // Binary search current digit to find the highest
-      // digit before END:
+      // Binary search for the largest byte whose prefix still has a ceiling term.
       while low != high {
         let mid = (((low + high) as u32) >> 1) as i32;
         scratch.set_byte_at(scratch.length() - 1, mid as u8);
@@ -196,7 +178,7 @@ pub trait Terms {
     }
   }
 
-  /// Returns debugging statistics string.
+  /// Formats the implementation type, dictionary size, document count and aggregate frequencies.
   fn get_stats(&self) -> Result<String> {
     Ok(format!(
       "impl={},size={},docCount={},sumTotalTermFreq={},sumDocFreq={}",
@@ -456,6 +438,7 @@ pub type TermsEnum2Type<T> = TermsWithEmpty<T>;
 
 pub enum TermsWithEmpty<T> {
   Terms(T),
+  /// An empty term dictionary, used when there are no terms to enumerate.
   Empty(EmptyTerms),
 }
 

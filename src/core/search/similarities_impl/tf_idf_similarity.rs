@@ -224,9 +224,8 @@ impl Similarity for TFIDFSimilarity {
   }
 }
 
-/// Scores documents using TF-IDF. Inverse document frequency is the only
-/// collection statistic required by this model. The scorer also retains the
-/// query boost and a lookup table for decoding norms.
+/// Scores documents using the query boost, the IDF explanation and a table of
+/// length factors computed from the decoded norm bytes.
 pub struct TFIDFScorer {
   /// Inverse document frequency and its explanation.
   idf: Explanation,
@@ -374,45 +373,14 @@ impl TFIDFSimilarityBase for TFIDFSubEnum {
   }
 }
 pub trait TFIDFSimilarityBase {
-  /// Computes a score factor based on a term or phrase's frequency in a document. This value is
-  /// multiplied by the [`Self::idf`] factor for each term in the query and these products
-  /// are then summed to form the initial score for a document.
-  ///
-  /// Terms and phrases repeated in a document indicate the topic of the document, so
-  /// implementations of this method usually return larger values when `freq` is large,
-  /// and smaller values when `freq` is small.
-  ///
-  /// # Arguments
-  ///
-  /// * `freq` - the frequency of a term within a document
-  ///
-  /// # Returns
-  ///
-  /// A score factor based on a term's within-document frequency
+  /// Computes the term-frequency factor for a term or phrase. Larger frequencies
+  /// typically indicate more topical documents. The scorer multiplies this factor
+  /// by the query weight and the field-length factor. For a phrase, the default
+  /// query weight uses the sum of the constituent terms’ IDFs.
   fn tf(&self, freq: f32) -> f32;
-  /// Computes a score factor for a simple term and returns an explanation for that score factor.
-  ///
-  /// The default implementation uses:
-  ///
-  /// ```text
-  /// idf(doc_freq, doc_count)
-  /// ```
-  ///
-  /// Note that [`CollectionStatistics::get_doc_count`] is used instead of
-  /// `IndexReader::num_docs()` because also [`TermStatistics::get_doc_freq`] is used,
-  /// and when the latter is inaccurate, so is [`CollectionStatistics::get_doc_count`],
-  /// and in the same direction. In addition, [`CollectionStatistics::get_doc_count`]
-  /// does not skew when fields are sparse.
-  ///
-  /// # Arguments
-  ///
-  /// * `collection_stats` - collection-level statistics
-  /// * `term_stats` - term-level statistics for the term
-  ///
-  /// # Returns
-  ///
-  /// An [`Explanation`] that includes both an idf score factor and an explanation
-  /// for the term.
+  /// Explains [`Self::idf`] using the term’s document frequency and the number of
+  /// documents with this field. Both statistics can include deleted documents.
+  /// Using the field count avoids overestimating IDF when the field is sparse.
   fn idf_explain(
     &self,
     collection_stats: &CollectionStatistics,
@@ -469,31 +437,12 @@ pub trait TFIDFSimilarityBase {
     }
     Explanation::match_(idf as f32, "idf(), sum of:", subs)
   }
-  /// Computes a score factor based on a term's document frequency (the number of documents which
-  /// contain the term). This value is multiplied by the [`Self::tf`] factor for each term in
-  /// the query and these products are then summed to form the initial score for a document.
-  ///
-  /// Terms that occur in fewer documents are better indicators of topic, so implementations of
-  /// this method usually return larger values for rare terms, and smaller values for common terms.
-  ///
-  /// # Arguments
-  ///
-  /// * `doc_freq` - the number of documents which contain the term
-  /// * `doc_count` - the total number of documents in the collection
-  ///
-  /// # Returns
-  ///
-  /// A score factor based on the term's document frequency.
+  /// Computes inverse document frequency from `doc_freq`, the number of documents
+  /// containing this term, and `doc_count`, the number with indexed terms in this
+  /// field. Rarer terms generally receive a larger factor in the query weight.
   fn idf(&self, doc_freq: i64, doc_count: i64) -> f32;
-  /// Compute an index-time normalization value for this field instance.
-  ///
-  /// # Arguments
-  ///
-  /// * `length` - the number of terms in the field, optionally
-  ///   [`Similarity::get_discount_overlaps`] discounting overlaps
-  ///
-  /// # Returns
-  ///
-  /// A length normalization value.
+  /// Computes the scoring factor for a decoded field length. The scorer calls
+  /// this when building its norm table. The stored length already reflects the
+  /// index-time term counting and overlap policy.
   fn length_norm(&self, length: i32) -> f32;
 }

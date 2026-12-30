@@ -40,10 +40,9 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::numeric_utils::NumericUtils;
 use crate::core::util::ram_usage_estimator::QUERY_DEFAULT_RAM_BYTES_USED;
 
-/// Finds all previously indexed geo shapes that intersect the specified bounding box.
-///
-/// Each document must be indexed using the fields created by
-/// [`LatLonShape`](crate::core::document::lat_lon_shape::LatLonShape).
+/// Applies a [`QueryRelation`] to an encoded latitude/longitude box and
+/// the triangles indexed by [`LatLonShape`](crate::core::document::lat_lon_shape::LatLonShape).
+/// The visitor tests encoded bounds before decoding individual triangles.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LatLonShapeBoundingBoxQuery {
   base: SpatialQuery<Rectangle>,
@@ -189,7 +188,7 @@ impl SpatialVisitor for SpatialVisitorImpl {
 
   fn contains(&self, triangle: &[u8]) -> Result<WithinRelation> {
     let mut scratch_triangle = DecodedTriangle::new();
-    // decode indexed triangle
+    // Use the decoded edge flags to distinguish polygon edges from interior diagonals.
     decode_triangle(triangle, &mut scratch_triangle)?;
     let encoded_rectangle = &self.encoded_rectangle.base;
     Ok(match scratch_triangle.type_ {
@@ -301,7 +300,7 @@ impl EncodedLatLonRectangle {
     let mut bbox = [0; 4 * BYTES];
     let mut west = None;
     if base.wraps_coordinate_system {
-      // crossing dateline is split into east/west boxes
+      // Keep the eastern half in bbox and the western half in a second packed box.
       let west_box = west.insert([0; 4 * BYTES]);
       Self::encode(
         *MIN_LON_ENCODED,
@@ -323,7 +322,8 @@ impl EncodedLatLonRectangle {
     Ok(Self { base, bbox, west })
   }
 
-  /// Returns a valid minLon (-180) if the bbox splits the dateline.
+  /// If a box crosses the dateline and starts at +180°, use the equivalent
+  /// −180° endpoint. Leave every other minimum longitude unchanged.
   fn validate_min_lon(min_lon: f64, max_lon: f64) -> f64 {
     if min_lon == 180.0 && min_lon > max_lon {
       return -180.0;
@@ -331,7 +331,7 @@ impl EncodedLatLonRectangle {
     min_lon
   }
 
-  /// Encodes a bounding box into the provided byte array.
+  /// Writes minimum latitude, minimum longitude, maximum latitude and maximum longitude in order.
   fn encode(min_x: i32, max_x: i32, min_y: i32, max_y: i32, b: &mut [u8; 4 * BYTES]) {
     NumericUtils::int_to_sortable_bytes(min_y, b, 0);
     NumericUtils::int_to_sortable_bytes(min_x, b, BYTES);
@@ -343,7 +343,8 @@ impl EncodedLatLonRectangle {
     self.base.wraps_coordinate_system
   }
 
-  /// Compares this to a provided range bounding box.
+  /// Classifies the triangle cell against the main box. For a wrapped box,
+  /// check the western half only if the eastern half was disjoint.
   fn relate_range_bbox(
     &self,
     min_x_offset: usize,
@@ -379,7 +380,8 @@ impl EncodedLatLonRectangle {
     east_relation
   }
 
-  /// Intersects this with a provided range bounding box.
+  /// Tests cell bounds for intersection or disjointness. In a wrapped box
+  /// the western half can still intersect a cell that misses the eastern half.
   fn intersect_range_bbox(
     &self,
     min_x_offset: usize,
@@ -415,7 +417,8 @@ impl EncodedLatLonRectangle {
     east_relation
   }
 
-  /// Compares a bbox with a range of triangles (just the bbox of the triangle collection).
+  /// Returns an inside relation only if the cell's full extent lies inside
+  /// the box. A partial overlap requires descending into the cell.
   #[allow(clippy::too_many_arguments)]
   fn compare_bbox_to_range_bbox(
     &self,
@@ -427,7 +430,7 @@ impl EncodedLatLonRectangle {
     max_y_offset: usize,
     max_triangle: &[u8],
   ) -> Relation {
-    // check bounding box (DISJOINT)
+    // Separation along either axis rules out the entire cell.
     if self.disjoint(
       bbox,
       min_x_offset,
@@ -451,8 +454,9 @@ impl EncodedLatLonRectangle {
     Relation::CellCrossesQuery
   }
 
-  /// Compares a bbox with a range of triangles (just the bbox of the triangle collection)
-  /// for intersection.
+  /// For intersection tests, compare the ranges of the individual triangle
+  /// extrema. These can prove that every triangle intersects the box even
+  /// when the cell as a whole extends beyond it.
   #[allow(clippy::too_many_arguments)]
   fn intersect_bbox_with_range_bbox(
     &self,
@@ -464,7 +468,7 @@ impl EncodedLatLonRectangle {
     max_y_offset: usize,
     max_triangle: &[u8],
   ) -> Relation {
-    // check bounding box (DISJOINT)
+    // Separation along either axis rules out the entire cell.
     if self.disjoint(
       bbox,
       min_x_offset,
@@ -510,7 +514,7 @@ impl EncodedLatLonRectangle {
     Relation::CellCrossesQuery
   }
 
-  /// Checks if a bbox is disjoint with a range of triangles.
+  /// Returns true if a strict gap separates the box and the cell along either axis.
   #[allow(clippy::too_many_arguments)]
   fn disjoint(
     &self,

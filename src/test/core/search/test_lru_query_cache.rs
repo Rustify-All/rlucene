@@ -1120,18 +1120,14 @@ fn test_random() -> Result<()> {
     let cached_searcher = cached_searcher
       .as_ref()
       .ok_or_else(|| LuceneError::illegal_state("cached searcher should be initialized"))?;
-    /*
-     * Counts are the same. If the query has already been cached
-     * it uses the O(1) `Weight::count` method.
-     */
+    // A cached result can supply a constant-time count. Check it against
+    // the result of counting with the cache disabled.
     assert_eq!(
       uncached_searcher.count(q.clone())?,
       cached_searcher.count(q.clone())?
     );
-    /*
-     * Just to make sure we can iterate every time also check that the
-     * same docs are returned in the same order.
-     */
+    // Counting alone does not test iteration. Request a random number
+    // of hits and compare the documents and their order as well.
     let size = 1 + random.random_range(0..1000);
     let uncached_hits = uncached_searcher.search(q.clone(), size)?.score_docs;
     let cached_hits = cached_searcher.search(q.clone(), size)?.score_docs;

@@ -23,9 +23,7 @@ use crate::core::util::bkd::point_value::{PointValue, PointValueRef};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// One-pass iterator through all points previously written with a PointWriter,
-/// abstracting away whether points are read from offline disk or from arrays in
-/// heap.
+/// One-pass iterator over a range of points stored in memory or on disk.
 pub(crate) trait PointReader: Closeable {
   /// Advances the iterator.
   ///
@@ -34,13 +32,14 @@ pub(crate) trait PointReader: Closeable {
   ///
   /// # Errors
   ///
-  /// Returns an `io::Error` if an I/O error occurs during iteration.
+  /// Propagates errors encountered while reading the next point.
   fn next(&mut self) -> Result<bool>;
 
-  /// Returns the current point value.
+  /// Point representation, which may borrow from the reader.
   type Value<'a>: PointValue
   where
     Self: 'a;
+  /// Returns the current point after a successful call to [`Self::next`].
   fn point_value(&mut self) -> Result<Self::Value<'_>>;
 }
 

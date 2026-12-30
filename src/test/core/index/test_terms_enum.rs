@@ -616,7 +616,7 @@ where
       (t, idx as isize, None)
     };
 
-    // seekExact or seekCeil
+    // Choose between an exact lookup and a seek to the first term at or above the target.
     let do_seek_exact = random.random_bool(0.5);
     if let Some(state) = term_state {
       te.seek_exact_with_state(&t, state)?;

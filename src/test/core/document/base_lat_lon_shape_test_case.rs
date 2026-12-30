@@ -141,7 +141,7 @@ impl BaseLatLonShapeTestCaseDefaults {
       writer.force_merge(random, 1)?;
     }
 
-    ///// Search //////
+    // Compare box and geometry hit counts for all four relations on the same rectangle.
     let reader = Arc::new(writer.get_reader(random)?);
     writer.close(random)?;
     let searcher = new_searcher(random, reader.clone())?;
@@ -188,6 +188,8 @@ impl BaseLatLonShapeTestCaseDefaults {
       box_.min_lon,
       box_.max_lon,
     )?;
+    // For Contains across the date line, the geometry builder delegates to
+    // the box query, which requires a match on both halves.
     let q2: Query = if box_.crosses_dateline() {
       LatLonShape::new_geometry_query(FIELD_NAME, QueryRelation::Contains, [box_.clone()])?
     } else {
@@ -246,7 +248,7 @@ impl BaseLatLonShapeTestCaseDefaults {
       rectangle.max_lat,
     )?;
     QueryUtils::check_equal(&q1, &q2);
-    // Different field name.
+    // Changing only the field name must make the queries unequal.
     let q3 = test_case.new_rect_query(
       "bar",
       query_relation,
@@ -256,7 +258,7 @@ impl BaseLatLonShapeTestCaseDefaults {
       rectangle.max_lat,
     )?;
     QueryUtils::check_unequal(&q1, &q3);
-    // Different query relation.
+    // Draw another relation. The queries remain equal if the draw repeats the original.
     let new_query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
     let q4 = test_case.new_rect_query(
       field_name,
@@ -271,7 +273,7 @@ impl BaseLatLonShapeTestCaseDefaults {
     } else {
       QueryUtils::check_unequal(&q1, &q4);
     }
-    // Different shape.
+    // Compare by geometry value, since the generator can return the same shape again.
     let new_rectangle = GeoTestUtil::next_box(random)?;
     let q5 = test_case.new_rect_query(
       field_name,
@@ -300,10 +302,10 @@ impl BaseLatLonShapeTestCaseDefaults {
     let q1 = test_case.new_line_query(field_name, query_relation, vec![line.clone()])?;
     let q2 = test_case.new_line_query(field_name, query_relation, vec![line.clone()])?;
     QueryUtils::check_equal(&q1, &q2);
-    // Different field name.
+    // Changing only the field name must make the queries unequal.
     let q3 = test_case.new_line_query("bar", query_relation, vec![line.clone()])?;
     QueryUtils::check_unequal(&q1, &q3);
-    // Different query relation.
+    // Draw another relation. The queries remain equal if the draw repeats the original.
     let new_query_relation =
       POINT_LINE_RELATIONS[random.random_range(0..POINT_LINE_RELATIONS.len())];
     let q4 = test_case.new_line_query(field_name, new_query_relation, vec![line.clone()])?;
@@ -312,7 +314,7 @@ impl BaseLatLonShapeTestCaseDefaults {
     } else {
       QueryUtils::check_unequal(&q1, &q4);
     }
-    // Different shape.
+    // Compare by geometry value, since the generator can return the same shape again.
     let new_line = test_case.next_line(random)?;
     let q5 = test_case.new_line_query(field_name, query_relation, vec![new_line.clone()])?;
     if line == new_line {
@@ -331,7 +333,7 @@ impl BaseLatLonShapeTestCaseDefaults {
     let polygon = GeoTestUtil::next_polygon(random)?;
     let query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
     let field_name = "foo";
-    // The Polygon argument selects the inherited Polygon... overload.
+    // Build both queries from separate copies of the same polygon to check value equality.
     let q1 = BaseLatLonSpatialTestCaseDefaults::new_polygon_query(
       field_name,
       query_relation,
@@ -343,14 +345,14 @@ impl BaseLatLonShapeTestCaseDefaults {
       vec![polygon.clone()],
     )?;
     QueryUtils::check_equal(&q1, &q2);
-    // Different field name.
+    // Changing only the field name must make the queries unequal.
     let q3 = BaseLatLonSpatialTestCaseDefaults::new_polygon_query(
       "bar",
       query_relation,
       vec![polygon.clone()],
     )?;
     QueryUtils::check_unequal(&q1, &q3);
-    // Different query relation.
+    // Draw another relation. The queries remain equal if the draw repeats the original.
     let new_query_relation = QUERY_RELATIONS[random.random_range(0..QUERY_RELATIONS.len())];
     let q4 = BaseLatLonSpatialTestCaseDefaults::new_polygon_query(
       field_name,
@@ -362,7 +364,7 @@ impl BaseLatLonShapeTestCaseDefaults {
     } else {
       QueryUtils::check_unequal(&q1, &q4);
     }
-    // Different shape.
+    // Compare by geometry value, since the generator can return the same shape again.
     let new_polygon = GeoTestUtil::next_polygon(random)?;
     let q5 = BaseLatLonSpatialTestCaseDefaults::new_polygon_query(
       field_name,

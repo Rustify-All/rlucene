@@ -45,6 +45,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestBlockJoinSorting;
 
+/// Checks child value selection independently of parent sort direction and child filtering.
 #[test]
 fn test_nested_sorting() -> Result<()> {
   let mut random = random();
@@ -285,7 +286,7 @@ fn test_nested_sorting() -> Result<()> {
     ScoreMode::None,
   );
 
-  // Sort by field ascending, order first
+  // Sort parents by their lowest matching child value, in ascending order.
   let mut sort_field = ToParentBlockJoinSortField::new(
     "field2",
     SortFieldType::String,
@@ -338,7 +339,7 @@ fn test_nested_sorting() -> Result<()> {
       .utf8_to_string()?
   );
 
-  // Sort by field ascending, order last
+  // Select the highest child value while keeping the parents in ascending order.
   sort_field = not_equal(&sort_field, || {
     ToParentBlockJoinSortField::new_with_order(
       "field2",
@@ -395,7 +396,7 @@ fn test_nested_sorting() -> Result<()> {
       .utf8_to_string()?
   );
 
-  // Sort by field descending, order last
+  // Sort parents by their highest matching child value, in descending order.
   sort_field = not_equal(&sort_field, || {
     ToParentBlockJoinSortField::new(
       "field2",
@@ -450,7 +451,7 @@ fn test_nested_sorting() -> Result<()> {
       .utf8_to_string()?
   );
 
-  // Sort by field descending, order last, sort filter (filter_1:T)
+  // Restrict matching and maximum selection to children with filter_1:T, then sort descending.
   let child_filter_1_t = QueryBitSetProducer::new(TermQuery::new(Term::from_text("filter_1", "T")));
   query = ToParentBlockJoinQuery::new(
     TermQuery::new(Term::from_text("filter_1", "T")),

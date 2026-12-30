@@ -21,18 +21,15 @@ use crate::core::store::flush_info::FlushInfo;
 use crate::core::store::merge_info::MergeInfo;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Default context for normal reads and writes. Use [`IOContext::with_read_advice`]
-/// to choose a different access pattern.
-///
-/// The default is [`ReadAdvice::Random`] unless the environment variable
-/// `apache.lucene.store.defaultReadAdvice` selects another pattern.
+/// Lazily initialized context for ordinary reads and writes. The environment
+/// variable `apache.lucene.store.defaultReadAdvice` selects the read pattern.
+/// An absent variable selects [`ReadAdvice::Random`]. An invalid setting yields
+/// an error. Use [`IOContext::with_read_advice`] to specify the pattern directly.
 pub static IO_CONTEXT_DEFAULT: LazyLock<Result<IOContext>> =
   LazyLock::new(|| IOContext::with_read_advice(ReadAdvice::default_read_advice()?));
-/// A default context for reads with [`ReadAdvice::Sequential`].
-///
-/// # Note
-/// This context should only be used when the read operations will be performed
-/// in the same thread as the thread that opens the underlying storage.
+/// Default operation with [`ReadAdvice::Sequential`] for a single pass on the
+/// opening thread. The context carries no thread identity and does not enforce
+/// this usage convention.
 pub static IO_CONTEXT_READ_ONCE: LazyLock<IOContext> = LazyLock::new(|| {
   expect_invariant!(
     IOContext::read_once_io_context(),
@@ -134,9 +131,9 @@ impl IOContext {
     )
   }
 
-  /// Applies `read_advice` to a default context so that search inputs can use
-  /// any access pattern. Clones other contexts unchanged to preserve sequential
-  /// reads during merges and flushes.
+  /// For [`Context::Default`], creates a fresh context with `read_advice` and no
+  /// merge or flush metadata. Clones merge and flush contexts unchanged so
+  /// their advice remains sequential.
   pub fn with_read_advice_self(&self, read_advice: ReadAdvice) -> Result<IOContext> {
     if matches!(self.context, Context::Default) {
       // TODO: maybe should statically define all types of context

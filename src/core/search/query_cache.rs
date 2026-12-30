@@ -30,11 +30,10 @@ pub trait QueryCache<
   SIM: Similarity,
   IRC: IndexReaderContext + 'static,
 {
-  /// Return a wrapper around the provided `weight` that will cache matching documents
-  /// per-segment according to the given `policy`.
-  /// **Note:** The returned weight will only be equivalent if scores are not needed.
-  ///
-  /// See also [`Collector::score_mode`](crate::core::search::collector::Collector::score_mode).
+  /// Wraps `weight` so eligible leaves can reuse matching document sets according
+  /// to `policy`. Cached sets preserve matches only. Use this wrapper with a
+  /// [score mode](crate::core::search::collector::Collector::score_mode) that does
+  /// not require scores.
   fn do_cache(
     &self,
     weight: QueryWeight<IRC, SIM>,
