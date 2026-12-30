@@ -71,6 +71,11 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::number::Number;
+use crate::facet::FacetField;
+use crate::facet::sortedset::SortedSetDocValuesFacetField;
+use crate::facet::taxonomy::{
+  AssociationFacetField, FloatAssociationFacetField, IntAssociationFacetField,
+};
 use crate::impl_from_for_enum;
 use crate::sandbox::document::big_integer_point::BigIntegerPoint;
 use crate::sandbox::document::half_float_point::HalfFloatPoint;
@@ -97,6 +102,11 @@ pub enum Fields {
   DoublePoint(DoublePoint),
   DoubleRange(DoubleRange),
   DoubleRangeDocValues(DoubleRangeDocValuesField),
+  Facet(FacetField),
+  SortedSetDocValuesFacet(SortedSetDocValuesFacetField),
+  AssociationFacet(AssociationFacetField),
+  IntAssociationFacet(IntAssociationFacetField),
+  FloatAssociationFacet(FloatAssociationFacetField),
   Feature(FeatureField),
   Field(Field),
   #[cfg(test)]
@@ -157,6 +167,11 @@ macro_rules! dispatch_fields {
       Fields::DoublePoint($inner) => $body,
       Fields::DoubleRange($inner) => $body,
       Fields::DoubleRangeDocValues($inner) => $body,
+      Fields::Facet($inner) => $body,
+      Fields::SortedSetDocValuesFacet($inner) => $body,
+      Fields::AssociationFacet($inner) => $body,
+      Fields::IntAssociationFacet($inner) => $body,
+      Fields::FloatAssociationFacet($inner) => $body,
       Fields::Feature($inner) => $body,
       Fields::Field($inner) => $body,
       #[cfg(test)]
@@ -220,6 +235,11 @@ impl_from_for_enum!(
     DoublePoint => DoublePoint,
     DoubleRange => DoubleRange,
     DoubleRangeDocValuesField => DoubleRangeDocValues,
+    FacetField => Facet,
+    SortedSetDocValuesFacetField => SortedSetDocValuesFacet,
+    AssociationFacetField => AssociationFacet,
+    IntAssociationFacetField => IntAssociationFacet,
+    FloatAssociationFacetField => FloatAssociationFacet,
     FeatureField => Feature,
     Field => Field,
     FloatDocValuesField => FloatDocValues,

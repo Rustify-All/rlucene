@@ -19,6 +19,7 @@
 pub(crate) mod analysis;
 pub(crate) mod codec;
 pub(crate) mod core;
+pub(crate) mod facet;
 pub(crate) mod highlighter;
 pub(crate) mod join;
 pub(crate) mod memory;

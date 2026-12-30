@@ -28,6 +28,7 @@ mod macros;
 pub mod analysis;
 pub mod codec;
 pub mod core;
+pub mod facet;
 pub mod highlighter;
 pub mod join;
 pub mod memory;
