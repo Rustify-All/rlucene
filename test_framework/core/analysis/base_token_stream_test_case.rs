@@ -1386,7 +1386,7 @@ pub(crate) fn check_random_data<R: Rng + ?Sized, A: Analyzer + 'static>(
 
 /// Exercises a token stream with randomized inputs to uncover unexpected behavior.
 /// Prefer varied Unicode input. Set `simple` to restrict the test to ASCII.
-fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
+pub(crate) fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
   random: &mut R,
   a: &Arc<A>,
   iterations: i32,

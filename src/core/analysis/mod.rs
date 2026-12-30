@@ -643,6 +643,7 @@ pub mod caching_token_filter;
 pub(crate) mod char_array_map;
 pub mod char_array_set;
 pub mod char_filter;
+pub mod char_filter_factory;
 pub(crate) mod character;
 pub mod character_utils;
 pub mod delegating_analyzer_wrapper;

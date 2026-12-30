@@ -103,6 +103,13 @@ pub fn with_all(
   base.sub.set_position_length(pos_length)?;
   Ok(base)
 }
+impl TokenBase {
+  /// Returns the payload to a filter for reuse before the next token clears it.
+  pub(crate) fn take_payload(&mut self) -> Option<BytesRef<Vec<u8>>> {
+    self.payload.take()
+  }
+}
+
 impl Default for TokenBase {
   fn default() -> Self {
     let mut v = TokenBase {

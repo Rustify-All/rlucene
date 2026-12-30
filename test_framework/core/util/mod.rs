@@ -45,6 +45,7 @@ pub mod index_package_access;
 pub mod line_file_docs;
 pub mod lucene_test_case;
 pub mod null_info_stream;
+pub mod string_mock_resource_loader;
 pub mod test_util;
 pub mod test_vector_util;
 pub mod throttled_index_output;

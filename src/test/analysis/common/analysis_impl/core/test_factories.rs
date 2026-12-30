@@ -1,0 +1,235 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use crate::analysis::common::analysis_impl::core::{
+  decimal_digit_filter_factory::DecimalDigitFilterFactory,
+  keyword_tokenizer_factory::KeywordTokenizerFactory, letter_tokenizer::LetterTokenizer,
+  letter_tokenizer_factory::LetterTokenizerFactory,
+  lower_case_filter_factory::LowerCaseFilterFactory, stop_filter_factory::StopFilterFactory,
+  type_token_filter_factory::TypeTokenFilterFactory,
+  upper_case_filter_factory::UpperCaseFilterFactory,
+  whitespace_tokenizer_factory::WhitespaceTokenizerFactory,
+};
+use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
+use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
+use crate::core::analysis::char_filter_factory::CharFilterFactory;
+use crate::core::analysis::reader::ReaderEnum;
+use crate::core::analysis::token_filter_factory::TokenFilterFactory;
+use crate::core::analysis::token_stream::AnalyzerTokenStreams;
+use crate::core::analysis::tokenizer_factory::TokenizerFactory;
+use crate::core::analysis::util::char_tokenizer::CharTokenizer;
+use crate::core::util::attribute_source::Attributes;
+use crate::core::util::close::Closeable;
+use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
+use crate::core::util::resource_loader_aware::ResourceLoaderAware;
+use crate::core::util::version::LATEST;
+use crate::test_framework::core::analysis::base_token_stream_test_case::{
+  check_random_data_with_options, new_attribute_factory,
+};
+use crate::test_framework::core::analysis::mock_tokenizer::MockTokenizer;
+use crate::test_framework::core::util::lucene_test_case::random;
+use crate::test_framework::core::util::string_mock_resource_loader::StringMockResourceLoader;
+use rand::rngs::StdRng;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[allow(dead_code)] // for quick search
+struct TestFactories;
+
+#[test]
+#[cfg_attr(not(feature = "nightly"), ignore = "nightly")]
+fn test() -> Result<()> {
+  do_test_tokenizer(initialize(KeywordTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(LetterTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(WhitespaceTokenizerFactory::new)?)?;
+
+  // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
+  do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
+  do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
+  do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
+  do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;
+  do_test_token_filter(initialize(UpperCaseFilterFactory::new)?)?;
+  Ok(())
+}
+
+fn do_test_tokenizer<T>(factory: Option<T>) -> Result<()>
+where
+  T: TokenizerFactory + Send + Sync + 'static,
+  T::Stream: Into<AnalyzerTokenStreams>,
+{
+  if let Some(factory) = factory {
+    FactoryAnalyzer::new(factory, (), NoCharFilter).check()?;
+  }
+  Ok(())
+}
+
+fn do_test_token_filter<F>(factory: Option<F>) -> Result<()>
+where
+  F: TokenFilterFactory + Send + Sync + 'static,
+  F::Stream<MockTokenizer<StdRng>>: Send + Sync + 'static,
+{
+  if let Some(factory) = factory {
+    FactoryAnalyzer::new(AssertingTokenizer, factory, ()).check()?;
+  }
+  Ok(())
+}
+
+// No character filter factories have been ported yet.
+#[allow(dead_code)]
+fn do_test_char_filter<F: CharFilterFactory + 'static>(factory: Option<F>) -> Result<()> {
+  if let Some(factory) = factory {
+    FactoryAnalyzer::new(AssertingTokenizer, (), factory).check()?;
+  }
+  Ok(())
+}
+
+// Try to initialize a factory with no arguments.
+fn initialize<F, C>(constructor: C) -> Result<Option<F>>
+where
+  C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
+{
+  let mut args = HashMap::from([(
+    AbstractAnalysisFactory::LUCENE_MATCH_VERSION_PARAM.to_owned(),
+    LATEST.to_string(),
+  )]);
+  match constructor(&mut args) {
+    Ok(factory) => Ok(Some(factory)),
+    // The factory may require arguments we did not provide.
+    Err(e) if matches!(e.kind(), LuceneErrorKind::IllegalArgument(_)) => Ok(None),
+    Err(e) => Err(e),
+  }
+}
+
+fn inform<F: ResourceLoaderAware>(factory: Option<F>) -> Result<Option<F::Loaded>> {
+  let Some(factory) = factory else {
+    return Ok(None);
+  };
+  match factory.inform(&StringMockResourceLoader::new("")) {
+    Ok(loaded) => Ok(Some(loaded)),
+    Err(e)
+      if matches!(
+        e.kind(),
+        LuceneErrorKind::Io { .. } | LuceneErrorKind::IllegalArgument(_)
+      ) =>
+    {
+      Ok(None)
+    },
+    Err(e) => Err(e),
+  }
+}
+
+struct AssertingTokenizer;
+
+impl TokenizerFactory for AssertingTokenizer {
+  type Stream = MockTokenizer<StdRng>;
+
+  fn create_with_att(&self, att: Attributes) -> Result<Self::Stream> {
+    Ok(MockTokenizer::with_att(random(), att))
+  }
+}
+
+// Only bare tokenizers without a built-in stream variant need a custom sink.
+impl From<CharTokenizer<LetterTokenizer>> for AnalyzerTokenStreams {
+  fn from(tokenizer: CharTokenizer<LetterTokenizer>) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+
+impl From<MockTokenizer<StdRng>> for AnalyzerTokenStreams {
+  fn from(tokenizer: MockTokenizer<StdRng>) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+
+struct NoCharFilter;
+
+impl CharFilterFactory for NoCharFilter {
+  fn create(&self, input: ReaderEnum) -> ReaderEnum {
+    input
+  }
+}
+
+struct FactoryAnalyzer<T, F, C> {
+  tokenizer: T,
+  token_filter: F,
+  char_filter: C,
+  stored_value: AnalyzerStoredValue,
+}
+
+impl<T, F, C> FactoryAnalyzer<T, F, C> {
+  fn new(tokenizer: T, token_filter: F, char_filter: C) -> Self {
+    Self {
+      tokenizer,
+      token_filter,
+      char_filter,
+      stored_value: AnalyzerStoredValue::new(),
+    }
+  }
+
+  fn check(self) -> Result<()>
+  where
+    Self: Analyzer + 'static,
+  {
+    let a = Arc::new(self);
+    check_random_data_with_options(&mut random(), &a, 3, 20, false, false)?;
+    Arc::into_inner(a).expect("released analyzer").close()
+  }
+}
+
+impl<T, C> Analyzer for FactoryAnalyzer<T, (), C>
+where
+  T: TokenizerFactory + Send + Sync,
+  T::Stream: Into<AnalyzerTokenStreams>,
+  C: CharFilterFactory,
+{
+  fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
+    let tf = self.tokenizer.create_with_att(new_attribute_factory()?)?;
+    Ok(TokenStreamComponents::new(tf, None))
+  }
+
+  fn init_reader(&self, _field_name: &str, reader: ReaderEnum) -> ReaderEnum {
+    self.char_filter.create(reader)
+  }
+
+  fn stored_value(&self) -> &AnalyzerStoredValue {
+    &self.stored_value
+  }
+}
+
+impl<F> Analyzer for FactoryAnalyzer<AssertingTokenizer, F, ()>
+where
+  F: TokenFilterFactory + Send + Sync,
+  F::Stream<MockTokenizer<StdRng>>: Send + Sync + 'static,
+{
+  fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
+    let tf = self.tokenizer.create_with_att(new_attribute_factory()?)?;
+    let filtered = self.token_filter.create(tf);
+    Ok(TokenStreamComponents::new(
+      AnalyzerTokenStreams::Custom(Box::new(filtered)),
+      None,
+    ))
+  }
+
+  fn stored_value(&self) -> &AnalyzerStoredValue {
+    &self.stored_value
+  }
+}
+
+impl<T, F, C> Closeable for FactoryAnalyzer<T, F, C> {
+  fn close(&mut self) -> Result<()> {
+    self.stored_value.close()
+  }
+}

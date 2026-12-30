@@ -17,7 +17,7 @@
 use crate::core::analysis::reader::{Reader, ReaderEnum};
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::analysis::tokenizer::{Tokenizer, TokenizerBase};
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
 use crate::core::util::automation::character_run_automaton::CharacterRunAutomaton;
 use crate::core::util::automation::operations::Operations;
 use crate::core::util::automation::reg_exp::RegExp;
@@ -124,7 +124,23 @@ where
     lower_case: bool,
     max_token_length: i32,
   ) -> Self {
-    let attr = Attributes::default();
+    Self::with_automaton_and_att(
+      random,
+      Attributes::new(),
+      run_automaton,
+      lower_case,
+      max_token_length,
+    )
+  }
+
+  fn with_automaton_and_att(
+    random: R,
+    mut attr: Attributes,
+    run_automaton: CharacterRunAutomaton,
+    lower_case: bool,
+    max_token_length: i32,
+  ) -> Self {
+    attr.ensure_packed_token_attributes(&[AttributeKey::CharTerm, AttributeKey::Offset]);
     Self {
       tokenizer_base: TokenizerBase::new(attr),
       run_automaton,
@@ -151,6 +167,17 @@ where
   /// Calls [`MockTokenizer::with_default_max_token_length`] with `WHITESPACE` and `true`.
   pub fn new(random: R) -> Self {
     Self::with_default_max_token_length(random, WHITESPACE.clone(), true)
+  }
+
+  /// Creates a lowercasing whitespace tokenizer with the supplied attributes.
+  pub fn with_att(random: R, att: Attributes) -> Self {
+    Self::with_automaton_and_att(
+      random,
+      att,
+      WHITESPACE.clone(),
+      true,
+      DEFAULT_MAX_TOKEN_LENGTH,
+    )
   }
 
   /// Toggle consumer workflow checking: if your test consumes tokenstreams normally you should leave this enabled.
@@ -303,15 +330,18 @@ where
         break;
       } else if self.is_token_char(cp) {
         let mut end_offset;
+        // CharTermAttribute.length() counts UTF-16 code units in Lucene.
+        let mut term_length = 0;
         loop {
           let normalized = self.normalize(cp);
           let ch = char::from_u32(normalized as u32).ok_or_else(|| {
             LuceneError::illegal_state(format!("invalid code point: {normalized}"))
           })?;
           self.tokenizer_base.token_stream_base.att.append_char(ch)?;
+          term_length += ch.len_utf16() as i32;
 
           end_offset = self.off;
-          if self.tokenizer_base.token_stream_base.att.length()? as i32 >= self.max_token_length {
+          if term_length >= self.max_token_length {
             break;
           }
 
@@ -321,7 +351,7 @@ where
           }
         }
 
-        if (self.tokenizer_base.token_stream_base.att.length()? as i32) < self.max_token_length {
+        if term_length < self.max_token_length {
           // Replay a rejected code point. At EOF `cp` is already the
           // empty-buffer sentinel.
           self.buffered_code_point = cp;

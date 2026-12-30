@@ -14,9 +14,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod test_analyzers;
 pub(crate) mod test_core_factories;
 pub(crate) mod test_decimal_digit_filter;
 pub(crate) mod test_decimal_digit_filter_factory;
+pub(crate) mod test_dueling_analyzers;
+pub(crate) mod test_factories;
 pub(crate) mod test_keyword_analyzer;
 pub(crate) mod test_keyword_tokenizer;
 pub(crate) mod test_stop_analyzer;
