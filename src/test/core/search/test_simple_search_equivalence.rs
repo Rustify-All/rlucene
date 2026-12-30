@@ -20,6 +20,7 @@ use crate::core::search::boost_query::BoostQuery;
 use crate::core::search::disjunction_max_query::DisjunctionMaxQuery;
 use crate::core::search::multi_phrase_query::MultiPhraseQuery;
 use crate::core::search::phrase_query::{Builder as PhraseQueryBuilder, PhraseQuery};
+use crate::core::search::synonym_query::Builder as SynonymQueryBuilder;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::search::asserting_query::AssertingQuery;
@@ -346,9 +347,20 @@ fn test_boolean_boost_propagation() -> Result<()> {
 }
 
 #[test]
-#[ignore = "SynonymQuery has a known bug"]
 fn test_boolean_or_vs_synonym() -> Result<()> {
-  // TODO IMPORTANT: SynonymQuery currently has a known bug, so this equivalence test cannot be
-  // converted yet.
-  test_not_required_in_rust_lucene!();
+  let mut random = random();
+  let case = TestSimpleSearchEquivalence::new(&mut random);
+  let t1 = case.random_term(&mut random);
+  let t2 = case.random_term(&mut random);
+  assert_eq!(t1.field(), t2.field());
+  let mut synonyms = SynonymQueryBuilder::new(t1.field());
+  synonyms.add_term(&t1)?.add_term(&t2)?;
+  let mut disjunction = BooleanQueryBuilder::new();
+  disjunction.add(TermQuery::new(t1), Occur::Should)?;
+  disjunction.add(TermQuery::new(t2), Occur::Should)?;
+  case.assert_same_set(
+    &mut random,
+    &synonyms.build().into(),
+    &disjunction.build().into(),
+  )
 }

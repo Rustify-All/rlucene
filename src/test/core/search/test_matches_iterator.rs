@@ -40,6 +40,7 @@ use crate::core::search::prefix_query::PrefixQuery;
 use crate::core::search::query::{IntoQuery, Query, QueryBase, QueryWeightMatchesIterator};
 use crate::core::search::regexp_query::RegexpQuery;
 use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::synonym_query::Builder as SynonymQueryBuilder;
 use crate::core::search::term_query::TermQuery;
 use crate::core::util::access::ByteSource;
 use crate::core::util::error::lucene_error::Result;
@@ -396,14 +397,35 @@ impl TestMatchesIterator {
   }
 
   fn test_synonym_query(&self) -> Result<()> {
-    // TODO: Check the positions and offsets of w1 and w2 as synonyms
-    // and verify that the resulting match is a leaf.
-    Ok(())
+    let mut builder = SynonymQueryBuilder::new(FIELD_WITH_OFFSETS);
+    builder.add_term(Term::from_text(FIELD_WITH_OFFSETS, "w1"))?;
+    builder.add_term(Term::from_text(FIELD_WITH_OFFSETS, "w2"))?;
+    let query: Query = builder.build().into();
+    self.check_matches(
+      query.clone(),
+      FIELD_WITH_OFFSETS,
+      &[
+        &[0, 0, 0, 0, 2, 1, 1, 3, 5],
+        &[1, 0, 0, 0, 2, 2, 2, 6, 8],
+        &[2, 0, 0, 0, 2, 2, 2, 6, 8],
+        &[3, 0, 0, 0, 2, 1, 1, 3, 5, 2, 2, 6, 8, 4, 4, 12, 14],
+        &[4],
+      ],
+    )?;
+    self.assert_is_leaf_match(query, FIELD_WITH_OFFSETS)
   }
 
   fn test_synonym_query_no_positions(&self) -> Result<()> {
-    // TODO: Without positions, w1 and w2 as synonyms should match documents
-    // 0 through 3 but skip document 4, with or without frequencies.
+    for field in [FIELD_FREQS, FIELD_DOCS_ONLY] {
+      let mut builder = SynonymQueryBuilder::new(field);
+      builder.add_term(Term::from_text(field, "w1"))?;
+      builder.add_term(Term::from_text(field, "w2"))?;
+      self.check_no_positions_matches(
+        builder.build().into(),
+        field,
+        &[true, true, true, true, false],
+      )?;
+    }
     Ok(())
   }
 
@@ -1257,13 +1279,11 @@ fn test_wildcards_no_positions() -> Result<()> {
 }
 
 #[test]
-#[ignore = "SynonymQuery has a known bug"]
 fn test_synonym_query() -> Result<()> {
   run_case(TestMatchesIterator::test_synonym_query)
 }
 
 #[test]
-#[ignore = "SynonymQuery has a known bug"]
 fn test_synonym_query_no_positions() -> Result<()> {
   run_case(TestMatchesIterator::test_synonym_query_no_positions)
 }

@@ -232,6 +232,11 @@ where
       state: PostingsTermState { max_score_cache },
     }
   }
+
+  /// Transfer the cursor to a disjunction that scores the combined frequency itself.
+  pub(crate) fn into_postings(self) -> PE {
+    self.state.max_score_cache.impacts_source.delegate
+  }
 }
 
 impl<IE, SS, N> TermScorer<ImpactsTermState<IE, SS>, N>

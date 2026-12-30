@@ -14,19 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::search::query::QueryRef;
-
-use crate::core::search::approximation_disi::ApproximationBitSetAccess;
-use crate::core::search::approximation_disi::ApproximationDISI;
-use crate::core::search::constant_score_scorer::ConstantScoreDisiScorer;
-use crate::core::search::query::QueryWeightMatches;
-use crate::core::search::query::QueryWeightSs;
-use crate::core::search::query::QueryWeightSsBulkScorer;
-use crate::core::search::two_phase_iterator::TwoPhaseIterator;
-use std::fmt::Write as _;
-
 use crate::core::index::BytesRef;
-use crate::core::index::bytes_ref::{BytesRefValue, BytesRefValueEnum};
 use crate::core::index::doc_values_iterator::DocValuesIterator;
 use crate::core::index::impact::Impact;
 use crate::core::index::impacts::Impacts;
@@ -37,7 +25,7 @@ use crate::core::index::index_reader_context::{IRCLeafReader, IndexReaderContext
 use crate::core::index::leaf_reader::{LRTermsEnum, LeafReader};
 use crate::core::index::leaf_reader_context::LeafReaderContext;
 use crate::core::index::numeric_doc_values::NumericDocValues;
-use crate::core::index::postings_enum::{FREQS, PostingsEnum, PostingsEnumEnum2};
+use crate::core::index::postings_enum::FREQS;
 use crate::core::index::reader_util::ReaderUtil;
 use crate::core::index::slow_impacts_enum::SlowImpactsEnum;
 use crate::core::index::term::Term;
@@ -45,21 +33,25 @@ use crate::core::index::term_states;
 use crate::core::index::term_states::{PrepareState, TermStates};
 use crate::core::index::terms::Terms;
 use crate::core::index::terms_enum::TermsEnum;
+use crate::core::search::approximation_disi::{ApproximationBitSetAccess, ApproximationDISI};
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_query;
-use crate::core::search::constant_score_scorer::ConstantScoreScorer;
+use crate::core::search::constant_score_scorer::{ConstantScoreDisiScorer, ConstantScoreScorer};
 use crate::core::search::disi_priority_queue::DisiPriorityQueue;
 use crate::core::search::disi_wrapper::DisiWrapper;
 use crate::core::search::disjunction_disi_approximation::DisjunctionDISIApproximation;
 use crate::core::search::disjunction_matches_iterator::from_terms_enum;
 use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, EmptyDISI};
 use crate::core::search::explanation::Explanation;
-use crate::core::search::impacts_disi::SeparateImpactsDISI;
+use crate::core::search::impacts_disi::SourceImpactsDISI;
 use crate::core::search::index_searcher;
 use crate::core::search::index_searcher::IndexSearcher;
 use crate::core::search::matches_utils::for_field;
 use crate::core::search::max_score_cache::MaxScoreCache;
-use crate::core::search::query::{Query, QueryBase, QueryWeight, QueryWeightSsScorer};
+use crate::core::search::query::{
+  Query, QueryBase, QueryRef, QueryWeight, QueryWeightMatches, QueryWeightSs,
+  QueryWeightSsBulkScorer, QueryWeightSsScorer,
+};
 use crate::core::search::query_visitor::QueryVisitor;
 use crate::core::search::scorable::{FixedScore, Scorable};
 use crate::core::search::score_mode::ScoreMode;
@@ -71,19 +63,18 @@ use crate::core::search::similarities_impl::similarities::{SimScorer, Similarity
 use crate::core::search::term_query::TermQuery;
 use crate::core::search::term_scorer::{TermScorer, TermScorerState};
 use crate::core::search::term_statistics::TermStatistics;
+use crate::core::search::two_phase_iterator::TwoPhaseIterator;
 use crate::core::search::weight::Weight;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bytes_ref_iterator::BytesRefIterator;
 use crate::core::util::core_helper::{CoreHelper, HasIdentity};
 use crate::core::util::error::UncheckedIOError;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::number::format_java_float;
 use crate::core::util::priority_queue::{Compare, PriorityQueue};
 use smallvec::SmallVec;
-use std::borrow::Cow;
-use std::cell::RefCell;
 use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// Matches any of several terms in one field and scores them as a single term.
@@ -94,56 +85,64 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SynonymQuery {
   id: Identity,
-  data: Arc<SynonymQueryData>,
-}
-
-#[derive(Clone)]
-struct SynonymQueryData {
-  terms: Box<[TermAndBoost]>,
   field: String,
+  terms: Box<[TermAndBoost]>,
 }
 
 impl SynonymQuery {
   fn new(terms: Vec<TermAndBoost>, field: String) -> Self {
     Self {
       id: Identity::new(),
-      data: Arc::new(SynonymQueryData {
-        terms: terms.into_boxed_slice(),
-        field,
-      }),
+      field,
+      terms: terms.into_boxed_slice(),
     }
   }
 
   /// Returns the terms in byte order, without their frequency boosts.
   pub fn get_terms(&self) -> Vec<Term> {
     self
-      .data
       .terms
       .iter()
-      .map(|term| Term::new(self.data.field.clone(), term.term.clone()))
+      .map(|term| Term::new(self.field.clone(), term.term.clone()))
       .collect()
   }
 
   /// Returns the field name of this [`SynonymQuery`].
   pub fn get_field(&self) -> &str {
-    &self.data.field
+    &self.field
   }
 
-  /// Builds an impacts source that combines frequency bounds across synonyms.
-  pub(crate) fn merge_impacts<IE>(
-    impacts_enums: Vec<IE>,
-    boosts: Vec<f32>,
-  ) -> SynonymImpactsSource<IE>
+  /// Borrow each live cursor for this block only. A level is decoded only if it
+  /// contributes to the requested bound.
+  pub(crate) fn merge_impacts<'a, IE, I>(terms: I) -> Result<SynonymImpacts<'a, IE>>
   where
-    IE: ImpactsEnum,
+    IE: ImpactsEnum + 'a,
+    I: ExactSizeIterator<Item = (&'a IE, f32)>,
   {
-    SynonymImpactsSource::new(impacts_enums, boosts)
+    let mut impacts = SmallVec::with_capacity(terms.len());
+    let mut lead = 0;
+    let mut lead_upto = None;
+    for (i, (postings, boost)) in terms.enumerate() {
+      let levels = postings.get_impacts()?;
+      let upto = levels.get_doc_id_upto(0);
+      // Refresh bounds as soon as any term crosses its level-zero boundary.
+      if lead_upto.is_none_or(|current| upto < current) {
+        lead = i;
+        lead_upto = Some(upto);
+      }
+      impacts.push(TermImpacts {
+        postings,
+        levels,
+        boost,
+      });
+    }
+    Ok(SynonymImpacts { impacts, lead })
   }
 }
 
 impl PartialEq for SynonymQuery {
   fn eq(&self, other: &Self) -> bool {
-    self.data.field == other.data.field && self.data.terms == other.data.terms
+    self.field == other.field && self.terms == other.terms
   }
 }
 
@@ -155,8 +154,8 @@ impl Hash for SynonymQuery {
     H: Hasher,
   {
     std::any::TypeId::of::<Self>().hash(state);
-    self.data.field.hash(state);
-    self.data.terms.hash(state);
+    self.field.hash(state);
+    self.terms.hash(state);
   }
 }
 
@@ -184,18 +183,18 @@ impl QueryBase for SynonymQuery {
 
   fn to_string(&self, field: &str) -> Result<String> {
     let mut builder = String::from("Synonym(");
-    for (i, term_and_boost) in self.data.terms.iter().enumerate() {
+    for (i, term_and_boost) in self.terms.iter().enumerate() {
       if i != 0 {
         builder.push(' ');
       }
       builder.push_str(&TermQuery::format_term(
-        &self.data.field,
+        &self.field,
         &term_and_boost.term,
         field,
       )?);
       if term_and_boost.boost != 1.0 {
         builder.push('^');
-        write!(builder, "{:.1}", term_and_boost.boost)?;
+        builder.push_str(&format_java_float(term_and_boost.boost));
       }
     }
     builder.push(')');
@@ -220,13 +219,14 @@ impl QueryBase for SynonymQuery {
       // Without scores, rewrite the synonyms as optional Boolean clauses.
       // The per-term frequency multipliers cannot affect which documents match.
       let mut builder = boolean_query::Builder::new();
-      let data = Arc::unwrap_or_clone(self.data);
-      if data.terms.len() <= index_searcher::get_max_clause_count() {
-        builder.clauses.reserve_exact(data.terms.len());
+      let Self {
+        mut field, terms, ..
+      } = self;
+      if terms.len() <= index_searcher::get_max_clause_count() {
+        builder.clauses.reserve_exact(terms.len());
       }
-      let mut field = data.field;
-      let last = data.terms.len().saturating_sub(1);
-      for (i, term) in data.terms.into_iter().enumerate() {
+      let last = terms.len().saturating_sub(1);
+      for (i, term) in terms.into_iter().enumerate() {
         let term_field = if i == last {
           std::mem::take(&mut field)
         } else {
@@ -252,16 +252,12 @@ impl QueryBase for SynonymQuery {
     IndexSearcher<IRC, SIM>: Sync,
   {
     // Avoid building a synonym scorer for an empty query or a single unboosted term.
-    if self.data.terms.is_empty() {
+    if self.terms.is_empty() {
       return Ok(Some(boolean_query::Builder::new().build().into()));
     }
-    if self.data.terms.len() == 1 && self.data.terms[0].boost == 1.0 {
+    if self.terms.len() == 1 && self.terms[0].boost == 1.0 {
       return Ok(Some(
-        TermQuery::new(Term::new(
-          self.data.field.clone(),
-          self.data.terms[0].term.clone(),
-        ))
-        .into(),
+        TermQuery::new(Term::new(self.field.clone(), self.terms[0].term.clone())).into(),
       ));
     }
     Ok(None)
@@ -271,7 +267,7 @@ impl QueryBase for SynonymQuery {
   where
     QV: QueryVisitor,
   {
-    if !visitor.accept_field(&self.data.field) {
+    if !visitor.accept_field(&self.field) {
       return Ok(());
     }
     let query = self.into();
@@ -329,11 +325,20 @@ pub struct SynonymWeight<
 > where
   SIM: Similarity,
 {
-  term_states: Arc<Vec<TermStates>>,
+  // Explanations describe the similarity in effect when the weight was built.
   similarity: Arc<SIM>,
-  sim_weight: Option<Arc<SynonymSimScorer<SIM::SimScorer>>>,
-  score_mode: ScoreMode,
+  // A supplier may outlive its weight. Share the immutable search inputs once
+  // per supplier, and keep all leaf cursors out of this shared state.
+  data: Arc<SynonymWeightData<SIM>>,
+}
+
+struct SynonymWeightData<SIM: Similarity> {
   parent_query: SynonymQuery,
+  term_states: Box<[TermStates]>,
+  score_mode: ScoreMode,
+  // Leaf scorers can outlive both the supplier and the weight. Only the
+  // similarity scorer is needed once the postings have been opened.
+  sim_weight: Option<Arc<SynonymSimScorer<SIM::SimScorer>>>,
 }
 
 impl<SIM> SynonymWeight<SIM>
@@ -352,13 +357,13 @@ where
   {
     debug_assert!(score_mode.needs_scores());
 
-    let collection_stats = searcher.collection_statistics(&query.data.field)?;
+    let collection_stats = searcher.collection_statistics(&query.field)?;
     let mut doc_freq = 0;
     let mut total_term_freq = 0;
-    let mut term_states = Vec::with_capacity(query.data.terms.len());
+    let mut term_states = Vec::with_capacity(query.terms.len());
 
-    for term_and_boost in query.data.terms.iter() {
-      let term = Term::new(query.data.field.clone(), term_and_boost.term.clone());
+    for term_and_boost in query.terms.iter() {
+      let term = Term::new(query.field.clone(), term_and_boost.term.clone());
       let ts = term_states::build_with_stats(searcher, &term)?;
 
       let ts_doc_freq = ts.doc_freq()?;
@@ -376,7 +381,7 @@ where
         LuceneError::illegal_state("collection statistics are missing for matching synonym terms")
       })?;
       let pseudo_stats = TermStatistics::new(
-        Term::from_text(&query.data.field, "synonym pseudo-term"),
+        Term::from_text(&query.field, "synonym pseudo-term"),
         doc_freq,
         total_term_freq,
       )?;
@@ -391,11 +396,13 @@ where
     };
 
     Ok(Self {
-      term_states: Arc::new(term_states),
       similarity,
-      sim_weight,
-      score_mode,
-      parent_query: query,
+      data: Arc::new(SynonymWeightData {
+        parent_query: query,
+        term_states: term_states.into_boxed_slice(),
+        sim_weight,
+        score_mode,
+      }),
     })
   }
 }
@@ -424,37 +431,26 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let query = &self.parent_query;
+    let query = &self.data.parent_query;
     if context.reader().terms(query.get_field())?.is_none() {
       return Ok(None);
     }
-    for_field(&query.data.field, (self, context, doc).into())
+    for_field(&query.field, (self, context, doc).into())
   }
 
   fn explain(
     &self,
     context: &LeafReaderContext<IRCLeafReader<IRC>>,
     doc: i32,
-    _searcher: &IndexSearcher<IRC, SIM>,
+    searcher: &IndexSearcher<IRC, SIM>,
   ) -> Result<Explanation>
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let parent_query = &self.parent_query;
-
-    let mut prepare_states = Vec::with_capacity(parent_query.data.terms.len());
-    for term_states in self.term_states.iter() {
-      prepare_states.push(term_states.get(context)?);
-    }
-    let mut supplier = SynonymScorerSupplier::<_, SIM>::new(
-      -1,
-      self.term_states.clone(),
-      prepare_states,
-      self.parent_query.data.clone(),
-      self.sim_weight.clone(),
-      self.score_mode,
-    );
-    let mut scorer = supplier.get_scorer(context)?;
+    let parent_query = &self.data.parent_query;
+    let Some(mut scorer) = self.scorer(context, searcher)? else {
+      return Ok(Explanation::no_match_no_details("no matching term"));
+    };
     if scorer.advance(doc)? != doc {
       return Ok(Explanation::no_match_no_details("no matching term"));
     }
@@ -467,23 +463,24 @@ where
         return Ok(Explanation::no_match_no_details("no matching term"));
       },
     };
-    let freq_explanation = Explanation::match_no_details(freq, format!("termFreq={freq}"));
+    let freq_explanation =
+      Explanation::match_no_details(freq, format!("termFreq={}", format_java_float(freq)));
 
     let mut norm = 1;
-    if let Some(mut norms) = context.reader().get_norm_values(&parent_query.data.field)?
+    if let Some(mut norms) = context.reader().get_norm_values(&parent_query.field)?
       && norms.advance_exact(doc)?
     {
       norm = norms.long_value()?;
     }
-    let sim_weight = self.sim_weight.as_ref().ok_or_else(|| {
+    let sim_weight = self.data.sim_weight.as_ref().ok_or_else(|| {
       LuceneError::illegal_state("simWeight is missing for matching synonym terms")
     })?;
     let score_explanation = sim_weight.explain(freq_explanation, norm)?;
     Ok(Explanation::match_(
       score_explanation.value.clone(),
       format!(
-        "weight({:?} in {}) [{}], result of:",
-        QueryRef::Synonym(&self.parent_query),
+        "weight({} in {}) [{}], result of:",
+        parent_query.to_string("")?,
         doc,
         self.similarity,
       ),
@@ -492,7 +489,7 @@ where
   }
 
   fn get_query(&self) -> QueryRef<'_> {
-    QueryRef::Synonym(&self.parent_query)
+    QueryRef::Synonym(&self.data.parent_query)
   }
 
   type ScorerSupplier = SynonymScorerSupplier<IRCLeafReader<IRC>, SIM>;
@@ -509,6 +506,7 @@ where
       {
         let v = ReaderUtil::get_top_level_context(context);
         self
+          .data
           .term_states
           .iter()
           .all(|term_states| term_states.was_built_for(v))
@@ -516,22 +514,17 @@ where
       "The top-reader used to create Weight is not the same as the current reader's top-reader"
     );
 
-    let parent_query = &self.parent_query;
-
-    // Prepare all dictionary lookups before resolving any of them in the scorer supplier.
-    let mut prepare_states = Vec::with_capacity(parent_query.data.terms.len());
-    for term_states in self.term_states.iter() {
+    // Prepare all dictionary lookups before resolving any of them.
+    let mut prepare_states = Vec::with_capacity(self.data.term_states.len());
+    for term_states in &self.data.term_states {
       prepare_states.push(term_states.get(context)?);
     }
-
-    Ok(Some(SynonymScorerSupplier::new(
-      -1,
-      self.term_states.clone(),
-      prepare_states,
-      self.parent_query.data.clone(),
-      self.sim_weight.clone(),
-      self.score_mode,
-    )))
+    Ok(Some(SynonymScorerSupplier {
+      weight: Arc::clone(&self.data),
+      prepare_states: prepare_states.into_boxed_slice(),
+      iterators: None,
+      cost: None,
+    }))
   }
 
   fn count(
@@ -546,310 +539,77 @@ where
   }
 }
 
-#[doc(hidden)]
-pub struct SharedPostingsEnum<P> {
-  inner: Rc<RefCell<P>>,
+/// One queue entry owns both the cursor and its frequency multiplier. The
+/// disjunction advances this cursor, reads its frequency and borrows its impacts.
+struct SynonymPosting<IE> {
+  postings: IE,
+  boost: f32,
 }
 
-impl<P> Clone for SharedPostingsEnum<P> {
-  fn clone(&self) -> Self {
-    Self {
-      inner: self.inner.clone(),
-    }
-  }
-}
-
-impl<P> SharedPostingsEnum<P> {
-  fn new(inner: P) -> Self {
-    Self {
-      inner: Rc::new(RefCell::new(inner)),
-    }
+impl<IE: ImpactsEnum> SynonymPosting<IE> {
+  fn freq(&mut self) -> Result<f32> {
+    Ok(self.boost * self.postings.freq()? as f32)
   }
 }
 
-impl<P> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
-  for SharedPostingsEnum<P>
-where
-  P: PostingsEnum,
-{
-}
-impl<P> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess for SharedPostingsEnum<P> where
-  P: PostingsEnum
-{
-}
-
-impl<P> DocIdSetIterator for SharedPostingsEnum<P>
-where
-  P: PostingsEnum,
-{
-  fn doc_id(&self) -> i32 {
-    self.inner.borrow().doc_id()
+impl<IE: ImpactsEnum> ApproximationDISI for SynonymPosting<IE> {
+  fn approx_doc_id(&self) -> i32 {
+    self.postings.doc_id()
   }
 
-  fn next_doc(&mut self) -> Result<i32> {
-    self.inner.borrow_mut().next_doc()
+  fn approx_next_doc(&mut self) -> Result<i32> {
+    self.postings.next_doc()
   }
 
-  fn advance(&mut self, target: i32) -> Result<i32> {
-    self.inner.borrow_mut().advance(target)
+  fn approx_advance(&mut self, target: i32) -> Result<i32> {
+    self.postings.advance(target)
   }
 
-  fn cost(&self) -> Result<i64> {
-    self.inner.borrow().cost()
+  fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
+    self.postings.slow_advance(target)
+  }
+
+  fn approx_cost(&self) -> Result<i64> {
+    self.postings.cost()
   }
 }
 
-impl<P> PostingsEnum for SharedPostingsEnum<P>
-where
-  P: PostingsEnum,
-{
-  fn freq(&mut self) -> Result<i32> {
-    self.inner.borrow_mut().freq()
-  }
-
-  fn next_position(&mut self) -> Result<i32> {
-    self.inner.borrow_mut().next_position()
-  }
-
-  fn start_offset(&self) -> Result<i32> {
-    self.inner.borrow().start_offset()
-  }
-
-  fn end_offset(&self) -> Result<i32> {
-    self.inner.borrow().end_offset()
-  }
-
-  fn get_payload(&self) -> Result<Option<BytesRefValueEnum<'_>>> {
-    Ok(
-      self
-        .inner
-        .borrow()
-        .get_payload()?
-        .map(|payload| BytesRefValueEnum::Buffer(Cow::Owned(payload.into_owned()))),
-    )
-  }
-}
-
-#[doc(hidden)]
-pub struct SharedImpactsEnum<I> {
-  inner: Rc<RefCell<I>>,
-}
-
-impl<I> Clone for SharedImpactsEnum<I> {
-  fn clone(&self) -> Self {
-    Self {
-      inner: self.inner.clone(),
-    }
-  }
-}
-
-impl<I> SharedImpactsEnum<I> {
-  fn new(inner: I) -> Self {
-    Self {
-      inner: Rc::new(RefCell::new(inner)),
-    }
-  }
-}
-
-impl<I> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
-  for SharedImpactsEnum<I>
-where
-  I: ImpactsEnum,
-{
-}
-impl<I> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess for SharedImpactsEnum<I> where
-  I: ImpactsEnum
-{
-}
-
-impl<I> DocIdSetIterator for SharedImpactsEnum<I>
-where
-  I: ImpactsEnum,
-{
-  fn doc_id(&self) -> i32 {
-    self.inner.borrow().doc_id()
-  }
-
-  fn next_doc(&mut self) -> Result<i32> {
-    self.inner.borrow_mut().next_doc()
-  }
-
-  fn advance(&mut self, target: i32) -> Result<i32> {
-    self.inner.borrow_mut().advance(target)
-  }
-
-  fn cost(&self) -> Result<i64> {
-    self.inner.borrow().cost()
-  }
-}
-
-impl<I> PostingsEnum for SharedImpactsEnum<I>
-where
-  I: ImpactsEnum,
-{
-  fn freq(&mut self) -> Result<i32> {
-    self.inner.borrow_mut().freq()
-  }
-
-  fn next_position(&mut self) -> Result<i32> {
-    self.inner.borrow_mut().next_position()
-  }
-
-  fn start_offset(&self) -> Result<i32> {
-    self.inner.borrow().start_offset()
-  }
-
-  fn end_offset(&self) -> Result<i32> {
-    self.inner.borrow().end_offset()
-  }
-
-  fn get_payload(&self) -> Result<Option<BytesRefValueEnum<'_>>> {
-    Ok(
-      self
-        .inner
-        .borrow()
-        .get_payload()?
-        .map(|payload| BytesRefValueEnum::Buffer(Cow::Owned(payload.into_owned()))),
-    )
-  }
-}
-
-impl<I> ImpactsSource for SharedImpactsEnum<I>
-where
-  I: ImpactsEnum,
-{
+impl<IE: ImpactsEnum> ImpactsSource for DisjunctionDISIApproximation<SynonymPosting<IE>> {
   fn advance_shallow(&mut self, target: i32) -> Result<()> {
-    self.inner.borrow_mut().advance_shallow(target)
-  }
-
-  type Impacts<'a>
-    = OwnedImpacts
-  where
-    Self: 'a;
-
-  fn get_impacts(&self) -> Result<Self::Impacts<'_>> {
-    let inner = self.inner.borrow();
-    let impacts = inner.get_impacts()?;
-    OwnedImpacts::from_impacts(&impacts)
-  }
-}
-
-impl<I> ImpactsEnum for SharedImpactsEnum<I> where I: ImpactsEnum {}
-
-#[derive(Clone)]
-#[doc(hidden)]
-pub struct OwnedImpacts {
-  doc_id_uptos: Vec<i32>,
-  impacts: Vec<Vec<Impact>>,
-}
-
-impl OwnedImpacts {
-  fn from_impacts<I>(impacts: &I) -> Result<Self>
-  where
-    I: Impacts,
-  {
-    let mut doc_id_uptos = Vec::with_capacity(impacts.num_levels());
-    let mut impact_lists = Vec::with_capacity(impacts.num_levels());
-    for level in 0..impacts.num_levels() {
-      doc_id_uptos.push(impacts.get_doc_id_upto(level));
-      impact_lists.push(impacts.get_impacts(level)?);
-    }
-    Ok(Self {
-      doc_id_uptos,
-      impacts: impact_lists,
-    })
-  }
-}
-
-impl Impacts for OwnedImpacts {
-  fn num_levels(&self) -> usize {
-    self.doc_id_uptos.len()
-  }
-
-  fn get_doc_id_upto(&self, level: usize) -> i32 {
-    self.doc_id_uptos[level]
-  }
-
-  fn get_impacts(&self, level: usize) -> Result<Vec<Impact>> {
-    Ok(self.impacts[level].clone())
-  }
-}
-
-#[doc(hidden)]
-pub struct SynonymImpactsSource<IE> {
-  impacts_enums: Vec<IE>,
-  boosts: Vec<f32>,
-}
-
-impl<IE> SynonymImpactsSource<IE> {
-  fn new(impacts_enums: Vec<IE>, boosts: Vec<f32>) -> Self {
-    debug_assert_eq!(impacts_enums.len(), boosts.len());
-    Self {
-      impacts_enums,
-      boosts,
-    }
-  }
-}
-
-impl<IE> ImpactsSource for SynonymImpactsSource<IE>
-where
-  IE: ImpactsEnum,
-{
-  fn advance_shallow(&mut self, target: i32) -> Result<()> {
-    for impacts_enum in &mut self.impacts_enums {
-      if impacts_enum.doc_id() < target {
-        impacts_enum.advance_shallow(target)?;
+    for wrapper in self.all_scores_mut() {
+      let postings = &mut wrapper.scorer.postings;
+      if postings.doc_id() < target {
+        postings.advance_shallow(target)?;
       }
     }
     Ok(())
   }
 
   type Impacts<'a>
-    = SynonymImpacts<'a, IE::Impacts<'a>, IE>
+    = SynonymImpacts<'a, IE>
   where
     Self: 'a;
 
   fn get_impacts(&self) -> Result<Self::Impacts<'_>> {
-    let mut impacts = SmallVec::with_capacity(self.impacts_enums.len());
-    // Use the earliest level-zero block boundary so we can refresh bounds as soon as any term
-    // crosses it.
-    let mut lead = 0;
-    let mut lead_doc_id_up_to = None;
-
-    for (i, impacts_enum) in self.impacts_enums.iter().enumerate() {
-      let impact_values = impacts_enum.get_impacts()?;
-      let doc_id_up_to = impact_values.get_doc_id_upto(0);
-      if lead_doc_id_up_to.is_none_or(|lead_doc_id| doc_id_up_to < lead_doc_id) {
-        lead = i;
-        lead_doc_id_up_to = Some(doc_id_up_to);
-      }
-      impacts.push(impact_values);
-    }
-
-    Ok(SynonymImpacts {
-      impacts,
-      impacts_enums: &self.impacts_enums,
-      boosts: &self.boosts,
-      lead,
-    })
+    SynonymQuery::merge_impacts(self.all_scores().iter().map(|wrapper| {
+      let term = &wrapper.scorer;
+      (&term.postings, term.boost)
+    }))
   }
 }
 
-#[doc(hidden)]
-pub struct SynonymImpacts<'a, I, IE> {
-  impacts: SmallVec<I, 2>,
-  impacts_enums: &'a [IE],
-  boosts: &'a [f32],
+struct TermImpacts<'a, IE: ImpactsEnum> {
+  postings: &'a IE,
+  levels: IE::Impacts<'a>,
+  boost: f32,
+}
+
+pub(crate) struct SynonymImpacts<'a, IE: ImpactsEnum> {
+  impacts: SmallVec<TermImpacts<'a, IE>, 2>,
   lead: usize,
 }
 
-impl<I: Impacts, IE> SynonymImpacts<'_, I, IE> {
-  /// Returns the lowest impact level valid through `doc_id_up_to`, or `None`
-  /// if no level covers that document.
-  fn get_level(impacts: &I, doc_id_up_to: i32) -> Option<usize> {
-    (0..impacts.num_levels()).find(|&level| impacts.get_doc_id_upto(level) >= doc_id_up_to)
-  }
-
+impl<IE: ImpactsEnum> SynonymImpacts<'_, IE> {
   fn merge_impacts(to_merge: SmallVec<Vec<Impact>, 8>) -> Result<Vec<Impact>> {
     let mut pq = PriorityQueue::new(to_merge.len(), SynonymSubIteratorCmp)?;
     pq.add_all_exact(to_merge.into_iter().map(SynonymSubIterator::new))?;
@@ -897,39 +657,39 @@ impl<I: Impacts, IE> SynonymImpacts<'_, I, IE> {
   }
 }
 
-impl<I: Impacts, IE: ImpactsEnum> Impacts for SynonymImpacts<'_, I, IE> {
+impl<IE: ImpactsEnum> Impacts for SynonymImpacts<'_, IE> {
   fn num_levels(&self) -> usize {
     // The lead defines the levels and their boundaries for all synonyms.
-    self.impacts[self.lead].num_levels()
+    self.impacts[self.lead].levels.num_levels()
   }
 
   fn get_doc_id_upto(&self, level: usize) -> i32 {
-    self.impacts[self.lead].get_doc_id_upto(level)
+    self.impacts[self.lead].levels.get_doc_id_upto(level)
   }
 
   fn get_impacts(&self, level: usize) -> Result<Vec<Impact>> {
     let doc_id_up_to = self.get_doc_id_upto(level);
     let mut to_merge: SmallVec<_, 8> = SmallVec::with_capacity(self.impacts.len());
 
-    for i in 0..self.impacts.len() {
-      if self.impacts_enums[i].doc_id() <= doc_id_up_to {
-        let Some(impacts_level) = Self::get_level(&self.impacts[i], doc_id_up_to) else {
-          // One instance has impacts that do not cover `doc_id_up_to`.
-          // Return impacts that trigger the maximum score.
-          return Ok(vec![Impact::new(i32::MAX, 1)]);
-        };
-
-        let mut impact_list = self.impacts[i].get_impacts(impacts_level)?;
-        if self.boosts[i] != 1.0 {
-          let boost = self.boosts[i];
-          for impact in &mut impact_list {
-            // Round up after applying the frequency multiplier so the integer
-            // impact still bounds the weighted contribution.
-            impact.freq = ((impact.freq as f32) * boost).ceil() as i32;
-          }
-        }
-        to_merge.push(impact_list);
+    for term in &self.impacts {
+      if term.postings.doc_id() > doc_id_up_to {
+        continue;
       }
+      let levels = &term.levels;
+      let Some(impacts_level) =
+        (0..levels.num_levels()).find(|&level| levels.get_doc_id_upto(level) >= doc_id_up_to)
+      else {
+        // No level covers this block, so use the conservative global bound.
+        return Ok(vec![Impact::new(i32::MAX, 1)]);
+      };
+      let mut impact_list = levels.get_impacts(impacts_level)?;
+      if term.boost != 1.0 {
+        for impact in &mut impact_list {
+          // Round up to keep an upper bound on the weighted frequency.
+          impact.freq = (impact.freq as f32 * term.boost).ceil() as i32;
+        }
+      }
+      to_merge.push(impact_list);
     }
 
     // At least the lead must still be positioned at or before this boundary.
@@ -996,15 +756,8 @@ impl Compare<SynonymSubIterator> for SynonymSubIteratorCmp {
   }
 }
 
-type SynonymPostingsEnum<ST> = PostingsEnumEnum2<
-  SharedImpactsEnum<<ST as ScorerTypes>::Impacts>,
-  SharedPostingsEnum<<ST as ScorerTypes>::Posting>,
->;
-
-type SynonymImpactsEnum<ST> = ImpactsEnumEnum2<
-  SharedImpactsEnum<<ST as ScorerTypes>::Impacts>,
-  SlowImpactsEnum<SharedPostingsEnum<<ST as ScorerTypes>::Posting>>,
->;
+type SynonymImpactsEnum<ST> =
+  ImpactsEnumEnum2<<ST as ScorerTypes>::Impacts, SlowImpactsEnum<<ST as ScorerTypes>::Posting>>;
 
 /// Keeps synonym scorers distinct from ordinary term scorers at the shared
 /// scorer boundary even when a custom similarity returns an enum scorer.
@@ -1025,277 +778,18 @@ pub(crate) type SynonymTermScorer<
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
 > = TermScorer<
   crate::core::search::term_scorer::PostingsTermState<
-    SynonymPostingsEnum<ST>,
+    SynonymImpactsEnum<ST>,
     Arc<SynonymSimScorer<<SIM as Similarity>::SimScorer>>,
   >,
   <ST as ScorerTypes>::Norm,
 >;
 
-type SynonymDisi<
-  ST,
-  SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
-> = DisjunctionDISIApproximation<SynonymSubScorer<ST, SIM>>;
-
-type SynonymImpactsDISI<
-  ST,
-  SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
-> = SeparateImpactsDISI<
-  SynonymDisi<ST, SIM>,
-  SynonymImpactsSource<SynonymImpactsEnum<ST>>,
+type SynonymImpactsDISI<ST, SIM> = SourceImpactsDISI<
+  DisjunctionDISIApproximation<SynonymPosting<SynonymImpactsEnum<ST>>>,
   Arc<SynonymSimScorer<<SIM as Similarity>::SimScorer>>,
 >;
 
 type EmptySynonymScorer = ConstantScoreDisiScorer<EmptyDISI>;
-
-#[doc(hidden)]
-pub enum SynonymSubScorer<
-  ST,
-  SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
-> where
-  ST: ScorerTypes,
-  SIM: Similarity,
-{
-  Term {
-    scorer: SynonymTermScorer<ST, SIM>,
-    boost: f32,
-  },
-}
-
-impl<ST, SIM> SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes,
-{
-  fn freq(&mut self) -> Result<f32> {
-    match self {
-      SynonymSubScorer::Term { scorer, boost } => Ok(*boost * scorer.state.freq()? as f32),
-    }
-  }
-}
-
-impl<ST, SIM> FixedScore for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes,
-{
-}
-
-impl<ST, SIM> Scorable for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  type Child<'a>
-    = crate::core::search::dummy::dummy_scorable::DummyScorable
-  where
-    Self: 'a;
-
-  fn score(&mut self) -> Result<f32> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => scorer.score(),
-    }
-  }
-
-  fn smoothing_score(&mut self, doc_id: i32) -> Result<f32> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => scorer.smoothing_score(doc_id),
-    }
-  }
-
-  fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => scorer.set_min_competitive_score(min_score),
-    }
-  }
-
-  fn cost(&self) -> Result<i64> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => Scorable::cost(scorer),
-    }
-  }
-}
-
-impl<ST, SIM> DocIdSetIterator for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  fn doc_id(&self) -> i32 {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => DocIdSetIterator::doc_id(scorer),
-    }
-  }
-  fn next_doc(&mut self) -> Result<i32> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => DocIdSetIterator::next_doc(scorer),
-    }
-  }
-  fn advance(&mut self, target: i32) -> Result<i32> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => DocIdSetIterator::advance(scorer, target),
-    }
-  }
-  fn slow_advance(&mut self, target: i32) -> Result<i32> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => DocIdSetIterator::slow_advance(scorer, target),
-    }
-  }
-  fn cost(&self) -> Result<i64> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => DocIdSetIterator::cost(scorer),
-    }
-  }
-}
-impl<ST, SIM> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
-  for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  fn get_fixed_bit_set(&self) -> Option<&crate::core::util::fixed_bit_set::FixedBitSet> {
-    let iterator = {
-      match self {
-        SynonymSubScorer::Term { scorer, .. } => scorer,
-      }
-    };
-    crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions::get_fixed_bit_set(
-      iterator,
-    )
-  }
-  fn get_sparse_fixed_bit_set(
-    &self,
-  ) -> Option<&crate::core::util::sparse_fixed_bit_set::SparseFixedBitSet> {
-    let iterator = {
-      match self {
-        SynonymSubScorer::Term { scorer, .. } => scorer,
-      }
-    };
-    crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions::get_sparse_fixed_bit_set(
-      iterator,
-    )
-  }
-  fn get_doc_base_fixed_bit_set(
-    &self,
-  ) -> Option<(usize, &crate::core::util::fixed_bit_set::FixedBitSet)> {
-    let iterator = {
-      match self {
-        SynonymSubScorer::Term { scorer, .. } => scorer,
-      }
-    };
-    crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions::get_doc_base_fixed_bit_set(
-      iterator,
-    )
-  }
-}
-impl<ST, SIM> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
-  for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  fn is_bit_iter(&self) -> bool {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => {
-        crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::is_bit_iter(scorer)
-      },
-    }
-  }
-  fn get(&self, index: usize) -> Result<bool> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => {
-        crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::get(scorer, index)
-      },
-    }
-  }
-  fn set_doc_id(&mut self, doc: i32) -> Result<()> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => {
-        crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::set_doc_id(scorer, doc)
-      },
-    }
-  }
-  fn bit_set_length(&self) -> Result<usize> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => {
-        crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::bit_set_length(scorer)
-      },
-    }
-  }
-}
-impl<ST, SIM> ApproximationDISI for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  fn approx_doc_id(&self) -> i32 {
-    DocIdSetIterator::doc_id(self)
-  }
-  fn approx_next_doc(&mut self) -> Result<i32> {
-    DocIdSetIterator::next_doc(self)
-  }
-  fn approx_advance(&mut self, target: i32) -> Result<i32> {
-    DocIdSetIterator::advance(self, target)
-  }
-  fn approx_slow_advance(&mut self, target: i32) -> Result<i32> {
-    DocIdSetIterator::slow_advance(self, target)
-  }
-  fn approx_cost(&self) -> Result<i64> {
-    DocIdSetIterator::cost(self)
-  }
-}
-impl<ST, SIM> ApproximationBitSetAccess for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  fn approx_is_bit_iter(&self) -> bool {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::is_bit_iter(self)
-  }
-  fn approx_get(&self, index: usize) -> Result<bool> {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::get(self, index)
-  }
-  fn approx_set_doc_id(&mut self, doc: i32) -> Result<()> {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::set_doc_id(self, doc)
-  }
-  fn approx_bit_set_length(&self) -> Result<usize> {
-    crate::core::search::doc_id_set_iterator::BitSetIteratorAccess::bit_set_length(self)
-  }
-}
-
-impl<ST, SIM> TwoPhaseIterator for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  fn matches(&mut self) -> Result<bool> {
-    Ok(true)
-  }
-  fn match_cost(&self) -> f32 {
-    0.0
-  }
-}
-
-impl<ST, SIM> Scorer for SynonymSubScorer<ST, SIM>
-where
-  SIM: Similarity,
-  ST: ScorerTypes + 'static,
-{
-  fn scoring_doc_id(&mut self) -> Result<i32> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => (scorer).scoring_doc_id(),
-    }
-  }
-
-  fn get_max_score(&mut self, upto: i32) -> Result<f32> {
-    match self {
-      SynonymSubScorer::Term { scorer, .. } => scorer.get_max_score(upto),
-    }
-  }
-
-  fn has_two_phase_iterator(&self) -> TwoPhaseState {
-    TwoPhaseState::No
-  }
-}
 
 #[doc(hidden)]
 pub struct SynonymScorer<
@@ -1328,8 +822,9 @@ where
   }
 
   fn freq(&mut self) -> Result<f32> {
-    let list_index = self.impacts_disi.iterator_mut().top_list_root();
-    let all_scores = self.impacts_disi.iterator_mut().all_scores_mut();
+    let disjunction = self.impacts_disi.iterator_mut();
+    let list_index = disjunction.top_list_root();
+    let all_scores = disjunction.all_scores_mut();
     let mut freq = all_scores[list_index].scorer.freq()?;
     let mut next = all_scores[list_index].next;
     while let Some(next_index) = next {
@@ -1363,11 +858,7 @@ where
 
   fn score(&mut self) -> Result<f32> {
     let mut norm = 1;
-    let doc = if self.use_impacts_disi() {
-      self.impacts_disi.doc_id()
-    } else {
-      self.impacts_disi.iterator().doc_id()
-    };
+    let doc = self.doc_id();
     if let Some(ref mut norms) = self.norms
       && norms.advance_exact(doc)?
     {
@@ -1377,8 +868,8 @@ where
     Ok(self.impacts_disi.max_score_cache().scorer.score(freq, norm))
   }
 
-  fn set_min_competitive_score(&mut self, _min_score: f32) -> Result<()> {
-    self.impacts_disi.set_min_competitive_score(_min_score);
+  fn set_min_competitive_score(&mut self, min_score: f32) -> Result<()> {
+    self.impacts_disi.set_min_competitive_score(min_score);
     Ok(())
   }
 
@@ -1393,11 +884,7 @@ where
   ST: ScorerTypes + 'static,
 {
   fn doc_id(&self) -> i32 {
-    if self.use_impacts_disi() {
-      DocIdSetIterator::doc_id(&self.impacts_disi)
-    } else {
-      DocIdSetIterator::doc_id(self.impacts_disi.iterator())
-    }
+    self.impacts_disi.doc_id()
   }
   fn next_doc(&mut self) -> Result<i32> {
     if self.use_impacts_disi() {
@@ -1421,11 +908,7 @@ where
     }
   }
   fn cost(&self) -> Result<i64> {
-    if self.use_impacts_disi() {
-      DocIdSetIterator::cost(&self.impacts_disi)
-    } else {
-      DocIdSetIterator::cost(self.impacts_disi.iterator())
-    }
+    self.impacts_disi.cost()
   }
 }
 impl<ST, SIM> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
@@ -1501,11 +984,7 @@ where
   ST: ScorerTypes + 'static,
 {
   fn scoring_doc_id(&mut self) -> Result<i32> {
-    Ok(if self.use_impacts_disi() {
-      self.impacts_disi.doc_id()
-    } else {
-      self.impacts_disi.iterator().doc_id()
-    })
+    Ok(self.doc_id())
   }
 
   fn advance_shallow(&mut self, target: i32) -> Result<i32> {
@@ -1515,8 +994,8 @@ where
       .advance_shallow(target)
   }
 
-  fn get_max_score(&mut self, _upto: i32) -> Result<f32> {
-    self.impacts_disi.max_score_cache_mut().get_max_score(_upto)
+  fn get_max_score(&mut self, upto: i32) -> Result<f32> {
+    self.impacts_disi.max_score_cache_mut().get_max_score(upto)
   }
 
   fn has_two_phase_iterator(&self) -> TwoPhaseState {
@@ -1751,6 +1230,8 @@ type SynonymScorerEnum<
   EmptySynonymScorer,
 >;
 
+type LeafSynonymPosting<LR, SIM> = SynonymPosting<SynonymImpactsEnum<LeafScorerTypes<LR, SIM>>>;
+
 pub struct SynonymScorerSupplier<
   LR,
   SIM = crate::core::search::similarities_impl::bm25_similarity::BM25Similarity,
@@ -1758,16 +1239,11 @@ pub struct SynonymScorerSupplier<
   SIM: Similarity,
   LR: LeafReader + 'static,
 {
-  cost: i64,
-  term_states: Arc<Vec<TermStates>>,
+  weight: Arc<SynonymWeightData<SIM>>,
   prepare_states: Box<[Option<PrepareState<LRTermsEnum<LR>>>]>,
-  query: Arc<SynonymQueryData>,
-  sim_weight: Option<Arc<SynonymSimScorer<SIM::SimScorer>>>,
-  score_mode: ScoreMode,
-  iterators: Option<Vec<SynonymPostingsEnum<LeafScorerTypes<LR, SIM>>>>,
-  impacts: Option<Vec<SynonymImpactsEnum<LeafScorerTypes<LR, SIM>>>>,
-  term_boosts: Vec<f32>,
-  initialized: bool,
+  iterators: Option<Vec<LeafSynonymPosting<LR, SIM>>>,
+  // Remains available after get() moves the cursors into the scorer.
+  cost: Option<i64>,
 }
 
 impl<LR, SIM> SynonymScorerSupplier<LR, SIM>
@@ -1775,160 +1251,128 @@ where
   SIM: Similarity,
   LR: LeafReader + 'static,
 {
-  fn new(
-    cost: i64,
-    term_states: Arc<Vec<TermStates>>,
-    prepare_states: Vec<Option<PrepareState<LRTermsEnum<LR>>>>,
-    query: Arc<SynonymQueryData>,
-    sim_weight: Option<Arc<SynonymSimScorer<SIM::SimScorer>>>,
-    score_mode: ScoreMode,
-  ) -> Self {
-    Self {
-      cost,
-      term_states,
-      prepare_states: prepare_states.into_boxed_slice(),
-      query,
-      sim_weight,
-      score_mode,
-      iterators: None,
-      impacts: None,
-      term_boosts: Vec::new(),
-      initialized: false,
-    }
-  }
-
-  fn init(&mut self, context: &LeafReaderContext<LR>) -> Result<()> {
-    if self.initialized {
-      return Ok(());
+  fn init(&mut self, context: &LeafReaderContext<LR>) -> Result<i64> {
+    if let Some(cost) = self.cost {
+      return Ok(cost);
     }
 
-    let query = self.query.as_ref();
+    let query = &self.weight.parent_query;
     let mut iterators = Vec::with_capacity(query.terms.len());
-    let mut impacts = Vec::with_capacity(query.terms.len());
-    let mut term_boosts = Vec::with_capacity(query.terms.len());
-    let mut cost = 0;
-
-    for i in 0..query.terms.len() {
-      let Some(mut prepare_state) = self.prepare_states[i].take() else {
+    for ((term, states), prepared) in query
+      .terms
+      .iter()
+      .zip(&self.weight.term_states)
+      .zip(&mut self.prepare_states)
+    {
+      let Some(prepared) = prepared else {
         continue;
       };
-      let state = self.term_states[i].resolve(&mut prepare_state)?;
-      if let Some(state) = state {
-        let mut terms_enum = context
-          .reader()
-          .terms(&query.field)?
-          .ok_or_else(|| LuceneError::illegal_state("term should exist here"))?
-          .iterator()?;
-        terms_enum.seek_exact_with_state(&query.terms[i].term, state.as_ref())?;
-        if self.score_mode == ScoreMode::TopScores {
-          let cursor = terms_enum.impacts(FREQS as i32)?;
-          #[cfg(test)]
-          let cursor =
-            crate::test_framework::core::search::erased_impacts::ErasedScoringImpacts::new(cursor);
-          let impacts_enum = SharedImpactsEnum::new(cursor);
-          iterators.push(PostingsEnumEnum2::A(impacts_enum.clone()));
-          impacts.push(ImpactsEnumEnum2::A(impacts_enum));
-        } else {
-          let postings_enum =
-            SharedPostingsEnum::new(terms_enum.postings_with_flags(None, FREQS as i32)?);
-          iterators.push(PostingsEnumEnum2::B(postings_enum.clone()));
-          impacts.push(ImpactsEnumEnum2::B(SlowImpactsEnum::new(postings_enum)));
-        }
-        term_boosts.push(query.terms[i].boost);
-      }
+      let Some(state) = states.resolve(prepared)? else {
+        continue;
+      };
+      let mut terms_enum = context
+        .reader()
+        .terms(&query.field)?
+        .ok_or_else(|| LuceneError::illegal_state("term should exist here"))?
+        .iterator()?;
+      terms_enum.seek_exact_with_state(&term.term, state.as_ref())?;
+      let postings = if self.weight.score_mode == ScoreMode::TopScores {
+        let cursor = terms_enum.impacts(FREQS as i32)?;
+        #[cfg(test)]
+        let cursor =
+          crate::test_framework::core::search::erased_impacts::ErasedScoringImpacts::new(cursor);
+        ImpactsEnumEnum2::A(cursor)
+      } else {
+        ImpactsEnumEnum2::B(SlowImpactsEnum::new(
+          terms_enum.postings_with_flags(None, FREQS as i32)?,
+        ))
+      };
+      iterators.push(SynonymPosting {
+        postings,
+        boost: term.boost,
+      });
     }
 
-    for iterator in &iterators {
-      cost += iterator.cost()?;
+    let mut cost = 0;
+    for term in &iterators {
+      cost += term.postings.cost()?;
     }
 
+    self.prepare_states = Box::default();
     self.iterators = Some(iterators);
-    self.impacts = Some(impacts);
-    self.term_boosts = term_boosts;
-    self.cost = cost;
-    self.initialized = true;
-    Ok(())
+    self.cost = Some(cost);
+    Ok(cost)
   }
 
   fn get_scorer(
     &mut self,
     context: &LeafReaderContext<LR>,
-  ) -> Result<SynonymScorerEnum<LeafScorerTypes<LR, SIM>, SIM>>
-  where
-    LR: 'static,
-  {
+  ) -> Result<SynonymScorerEnum<LeafScorerTypes<LR, SIM>, SIM>> {
     self.init(context)?;
-
-    let Some(mut iterators) = self.iterators.take() else {
+    let Some(iterators) = self.iterators.take() else {
       return Err(LuceneError::illegal_state(
         "ScorerSupplier.get must be called at most once",
       ));
     };
-    let Some(impacts) = self.impacts.take() else {
-      return Err(LuceneError::illegal_state(
-        "ScorerSupplier.get must be called at most once",
-      ));
-    };
-    let mut term_boosts = std::mem::take(&mut self.term_boosts);
 
+    let score_mode = self.weight.score_mode;
     if iterators.is_empty() {
       return Ok(SynonymScorerEnum::D(ConstantScoreScorer::from_disi(
         0.0,
-        self.score_mode,
+        score_mode,
         EmptyDISI::new(),
       )));
     }
 
-    let sim_weight = self.sim_weight.take().ok_or_else(|| {
+    let sim_weight = self.weight.sim_weight.clone().ok_or_else(|| {
       LuceneError::illegal_state("simWeight is missing for matching synonym terms")
     })?;
-    let query = self.query.as_ref();
-    let norms = context.reader().get_norm_values(&query.field)?;
+    let norms = context
+      .reader()
+      .get_norm_values(self.weight.parent_query.get_field())?;
 
     // Some synonyms may be absent from this leaf. A disjunction needs at least two iterators.
+    let mut iterators = iterators.into_iter();
     if iterators.len() == 1 {
-      let iterator = iterators.remove(0);
-      let boost = term_boosts.remove(0);
-      return if self.score_mode == ScoreMode::CompleteNoScores || boost == 1.0 {
-        let scorer = TermScorer::from_postings(iterator, sim_weight, norms);
+      let SynonymPosting { postings, boost } =
+        expect_invariant!(iterators.next(), "one synonym remains");
+      return if boost == 1.0 {
+        let scorer = TermScorer::from_postings(postings, sim_weight, norms);
         Ok(SynonymScorerEnum::C(scorer))
       } else {
-        let scorer = TermScorer::from_postings(iterator, sim_weight, None);
+        let scorer = TermScorer::from_postings(postings, sim_weight, None);
         Ok(SynonymScorerEnum::B(FreqBoostTermScorer::new(
           boost, scorer, norms,
         )?))
       };
     }
 
-    // Use a disjunction to find matching terms, then combine their frequencies for scoring.
+    // The child TermScorers supply the cursor and cost only. Borrow the similarity
+    // during construction and keep it and the norms once on the disjunction.
     let mut wrappers = Vec::with_capacity(iterators.len());
     let mut queue = DisiPriorityQueue::new(iterators.len());
-    for (idx, (iterator, boost)) in iterators
-      .into_iter()
-      .zip(term_boosts.iter().copied())
-      .enumerate()
-    {
-      let term_scorer = TermScorer::from_postings(iterator, sim_weight.clone(), None);
-      let mut wrapper = DisiWrapper::new(SynonymSubScorer::Term {
-        scorer: term_scorer,
+    for (idx, SynonymPosting { postings, boost }) in iterators.enumerate() {
+      let scorer = TermScorer::from_postings(
+        postings,
+        sim_weight.as_ref(),
+        None::<LR::NormNumericDocValues>,
+      );
+      wrappers.push(DisiWrapper::from_scorer(scorer, |scorer| SynonymPosting {
+        postings: scorer.into_postings(),
         boost,
-      })?;
-      wrapper.doc = -1;
-      wrappers.push(wrapper);
+      })?);
       queue.add(idx, &wrappers);
     }
 
-    // The approximation is exact here because none of the term scorers needs a second phase.
+    // No child has a second phase. The exact disjunction also supplies the
+    // impacts for the very same cursors, as in ExactPhraseMatcher.
     let iterator = DisjunctionDISIApproximation::new(queue, wrappers)?;
-    let impacts_source = SynonymQuery::merge_impacts(impacts, term_boosts);
-    let max_score_cache = MaxScoreCache::new(impacts_source, sim_weight);
-    // TODO: Only wrap for a top-level scoring clause when the minimum score can drive skipping.
-    let impacts_disi = SeparateImpactsDISI::new(iterator, max_score_cache);
-
+    let max_score_cache = MaxScoreCache::new(iterator, sim_weight);
+    let impacts_disi = SourceImpactsDISI::from_source(max_score_cache);
     Ok(SynonymScorerEnum::A(SynonymScorer::new(
       impacts_disi,
       norms,
-      self.score_mode,
+      score_mode,
     )))
   }
 }
@@ -1972,19 +1416,11 @@ where
   where
     IndexSearcher<IRC, SIM>: Sync,
   {
-    let result: Result<i64> = (|| {
-      self.init(context)?;
-      Ok(self.cost)
-    })();
-
-    match result {
-      Ok(v) => Ok(v),
-      Err(e) => {
-        let mut err = UncheckedIOError::new("");
-        err.add_suppressed(e);
-        Err(err.into())
-      },
-    }
+    self.init(context).map_err(|error| {
+      let mut err = UncheckedIOError::new("");
+      err.add_suppressed(error);
+      err.into()
+    })
   }
 }
 
@@ -2011,7 +1447,6 @@ impl Builder {
   where
     TermInput: Into<Term>,
   {
-    let term = term.into();
     self.add_term_with_boost(term, 1.0)
   }
 
@@ -2077,15 +1512,17 @@ where
   ) -> Result<
     Option<crate::core::search::query::QueryWeightMatchesIterator<'a, IRCLeafReader<IRC>, SIM>>,
   > {
-    let query = &self.parent_query;
+    let query = &self.data.parent_query;
     let field = query.get_field();
+    // MatchesIterator::get_query returns an owned query handle. All matches
+    // from this iterator share that one snapshot.
     from_terms_enum(
       context,
       doc,
-      Arc::new(self.parent_query.clone().into()),
+      Arc::new(query.clone().into()),
       field,
       SynonymTermBytesRefIterator {
-        terms: &query.data.terms,
+        terms: &query.terms,
         index: 0,
       },
     )

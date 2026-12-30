@@ -31,14 +31,19 @@ use crate::core::index::postings_enum::PostingsEnum;
 use crate::core::index::term::Term;
 use crate::core::search::boolean_clause::Occur;
 use crate::core::search::boolean_query::Builder as BooleanQueryBuilder;
-use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
+use crate::core::search::doc_id_set_iterator::{DocIdSetIterator, NO_MORE_DOCS};
 use crate::core::search::match_no_docs_query::MatchNoDocsQuery;
 use crate::core::search::query::{Query, QueryBase};
+use crate::core::search::scorable::Scorable;
+use crate::core::search::score_mode::ScoreMode;
+use crate::core::search::scorer::Scorer;
+use crate::core::search::scorer_supplier::ScorerSupplier;
 use crate::core::search::synonym_query::{Builder, SynonymQuery};
 use crate::core::search::term_query::TermQuery;
 use crate::core::search::top_docs::TopDocsLike;
 use crate::core::search::top_score_doc_collector_manager::TopScoreDocCollectorManager;
 use crate::core::search::total_hits::Relation;
+use crate::core::search::weight::Weight;
 use crate::core::util::close::CloseableRef;
 use crate::core::util::core_helper::CoreHelper;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
@@ -49,9 +54,7 @@ use crate::test_framework::core::util::lucene_test_case::{
   at_least, is_night_mode, new_directory_shared, new_index_writer_config, new_searcher_with_reader,
   random,
 };
-use parking_lot::RwLock;
 use rand::{Rng, RngExt};
-use std::sync::Arc;
 
 #[allow(dead_code)] // for quick search
 struct TestSynonymQuery;
@@ -159,6 +162,82 @@ fn test_to_string() -> Result<()> {
   builder.add_term(Term::from_text("foo", "baz"))?;
   assert_eq!("Synonym(foo:bar foo:baz)", builder.build().to_string("")?);
   Ok(())
+}
+
+#[test]
+fn test_independent_leaf_scorers() -> Result<()> {
+  let mut random = random();
+  let dir = new_directory_shared(&mut random)?;
+  let writer = IndexWriter::new(dir.clone(), new_index_writer_config(&mut random)?)?;
+  for text in ["a a b", "b b", "c", "a"] {
+    let mut doc = Document::new();
+    doc.add(TextField::from_string("f", text, Store::No)?);
+    writer.add_document(doc)?;
+  }
+  writer.force_merge(1)?;
+  let reader = directory_reader::open_from_writer(&writer)?;
+  writer.close()?;
+  let searcher = new_searcher_with_reader(reader)?;
+  let leaf = &searcher.get_leaf_contexts()?[0];
+  let mut builder = Builder::new("f");
+  builder
+    .add_bytes_with_boost("b", 0.5)?
+    .add_bytes_with_boost("absent", 0.125)?
+    .add_bytes_with_boost("a", 0.25)?
+    .add_bytes_with_boost("a", 0.5)?;
+  let query = builder.build();
+  assert_eq!(
+    "Synonym(a^0.25 a^0.5 absent^0.125 b^0.5)",
+    query.to_string("f")?
+  );
+  assert_eq!(3, searcher.count(query.clone())?);
+
+  for mode in [
+    ScoreMode::Complete,
+    ScoreMode::TopScores,
+    ScoreMode::TopDocsWithScores,
+  ] {
+    let weight = query.clone().create_weight(&searcher, &mode, 1.0)?;
+    let explanation = weight.explain(leaf, 0, &searcher)?;
+    assert!(
+      explanation
+        .get_description()
+        .starts_with("weight(Synonym(f:a^0.25 ")
+    );
+    assert!(explanation.to_string().contains("termFreq=2.0"));
+    assert!(!weight.explain(leaf, 2, &searcher)?.is_match());
+
+    let mut first = weight.scorer_supplier(leaf, &searcher)?.unwrap();
+    let mut second = weight.scorer_supplier(leaf, &searcher)?.unwrap();
+    drop(weight);
+    assert_eq!(6, first.cost(leaf, &searcher)?);
+    assert_eq!(6, first.cost(leaf, &searcher)?);
+    let mut left = first.get(i64::MAX, leaf, &searcher)?;
+    assert_eq!(6, first.cost(leaf, &searcher)?);
+    assert!(
+      matches!(first.get(i64::MAX, leaf, &searcher), Err(e) if matches!(e.kind(), LuceneErrorKind::IllegalState(_)))
+    );
+    let mut right = second.get(i64::MAX, leaf, &searcher)?;
+    drop((first, second));
+
+    let upto = left.advance_shallow(0)?;
+    let max_score = left.get_max_score(upto)?;
+    assert_eq!(0, left.next_doc()?);
+    let score = left.score()?;
+    assert!(score <= max_score);
+    assert_eq!(Some(score), explanation.get_value().to_f32());
+    assert_eq!(3, right.advance(2)?);
+    assert_eq!(0, left.doc_id());
+    assert_eq!(score, left.score()?);
+    assert_eq!(1, left.next_doc()?);
+    assert_eq!(3, left.next_doc()?);
+    assert_eq!(left.score()?, right.score()?);
+    assert_eq!(NO_MORE_DOCS, right.next_doc()?);
+    assert_eq!(NO_MORE_DOCS, left.next_doc()?);
+  }
+
+  searcher.get_index_reader().close()?;
+  dir.close()
 }
 
 #[test]
@@ -291,8 +370,7 @@ fn do_test_boosts(total_hits_threshold: usize) -> Result<()> {
 
 #[test]
 fn test_merge_impacts() -> Result<()> {
-  let impacts1 = DummyImpactsEnum::new();
-  impacts1.reset(
+  let impacts1 = DummyImpactsEnum::new(
     42,
     vec![
       vec![Impact::new(3, 10), Impact::new(5, 12), Impact::new(8, 13)],
@@ -300,8 +378,7 @@ fn test_merge_impacts() -> Result<()> {
     ],
     vec![110, 945],
   );
-  let impacts2 = DummyImpactsEnum::new();
-  impacts2.reset(
+  let impacts2 = DummyImpactsEnum::new(
     45,
     vec![
       vec![Impact::new(2, 10), Impact::new(6, 13)],
@@ -310,30 +387,26 @@ fn test_merge_impacts() -> Result<()> {
     vec![90, 1000],
   );
 
-  let merged_impacts =
-    SynonymQuery::merge_impacts(vec![impacts1.clone(), impacts2.clone()], vec![1.0, 1.0]);
   assert_impacts_equal(
     &[
       &[Impact::new(5, 10), Impact::new(7, 12), Impact::new(14, 13)],
       &[Impact::new(i32::MAX, 1)],
     ],
     &[90, 1000],
-    &merged_impacts.get_impacts()?,
+    &SynonymQuery::merge_impacts([(&impacts1, 1.0), (&impacts2, 1.0)].into_iter())?,
   )?;
 
-  let merged_boosted_impacts =
-    SynonymQuery::merge_impacts(vec![impacts1.clone(), impacts2.clone()], vec![0.3, 0.9]);
   assert_impacts_equal(
     &[
       &[Impact::new(3, 10), Impact::new(4, 12), Impact::new(9, 13)],
       &[Impact::new(i32::MAX, 1)],
     ],
     &[90, 1000],
-    &merged_boosted_impacts.get_impacts()?,
+    &SynonymQuery::merge_impacts([(&impacts1, 0.3), (&impacts2, 0.9)].into_iter())?,
   )?;
 
   // The document ID is above the first upper bound in `impacts1`.
-  impacts2.reset(
+  let impacts2 = DummyImpactsEnum::new(
     112,
     vec![
       vec![Impact::new(2, 10), Impact::new(6, 13)],
@@ -353,7 +426,7 @@ fn test_merge_impacts() -> Result<()> {
       ],
     ],
     &[110, 945],
-    &merged_impacts.get_impacts()?,
+    &SynonymQuery::merge_impacts([(&impacts1, 1.0), (&impacts2, 1.0)].into_iter())?,
   )?;
 
   assert_impacts_equal(
@@ -368,7 +441,7 @@ fn test_merge_impacts() -> Result<()> {
       ],
     ],
     &[110, 945],
-    &merged_boosted_impacts.get_impacts()?,
+    &SynonymQuery::merge_impacts([(&impacts1, 0.3), (&impacts2, 0.9)].into_iter())?,
   )
 }
 
@@ -384,35 +457,23 @@ where
   Ok(())
 }
 
-#[derive(Clone)]
 struct DummyImpactsEnum {
-  state: Arc<RwLock<DummyImpacts>>,
-}
-
-impl DummyImpactsEnum {
-  fn new() -> Self {
-    Self {
-      state: Arc::new(RwLock::new(DummyImpacts::default())),
-    }
-  }
-
-  fn reset(&self, doc_id: i32, impacts: Vec<Vec<Impact>>, doc_id_up_to: Vec<i32>) {
-    *self.state.write() = DummyImpacts {
-      doc_id,
-      impacts,
-      doc_id_up_to,
-    };
-  }
-}
-
-#[derive(Clone, Default)]
-struct DummyImpacts {
   doc_id: i32,
   impacts: Vec<Vec<Impact>>,
   doc_id_up_to: Vec<i32>,
 }
 
-impl Impacts for DummyImpacts {
+impl DummyImpactsEnum {
+  fn new(doc_id: i32, impacts: Vec<Vec<Impact>>, doc_id_up_to: Vec<i32>) -> Self {
+    Self {
+      doc_id,
+      impacts,
+      doc_id_up_to,
+    }
+  }
+}
+
+impl Impacts for &DummyImpactsEnum {
   fn num_levels(&self) -> usize {
     self.impacts.len()
   }
@@ -431,10 +492,10 @@ impl ImpactsSource for DummyImpactsEnum {
     Err(LuceneError::unsupported_operation(""))
   }
 
-  type Impacts<'a> = DummyImpacts;
+  type Impacts<'a> = &'a Self;
 
   fn get_impacts(&self) -> Result<Self::Impacts<'_>> {
-    Ok(self.state.read().clone())
+    Ok(self)
   }
 }
 
@@ -443,7 +504,7 @@ impl crate::core::search::doc_id_set_iterator::BitSetIteratorAccess for DummyImp
 
 impl DocIdSetIterator for DummyImpactsEnum {
   fn doc_id(&self) -> i32 {
-    self.state.read().doc_id
+    self.doc_id
   }
 
   fn next_doc(&mut self) -> Result<i32> {

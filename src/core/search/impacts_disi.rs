@@ -34,15 +34,14 @@ pub struct ImpactsDISI<M> {
 }
 
 /// Keeps the document iterator separate from the impacts source for sloppy
-/// phrases and synonyms.
+/// phrases.
 #[doc(hidden)]
 pub struct SeparateIteratorMode<D, IS, SS> {
   iterator: D,
   max_score_cache: MaxScoreCache<IS, SS>,
 }
 
-/// Uses a single owned value for iteration and impacts, as in term scoring
-/// and exact phrase matching.
+/// Term, exact phrase and synonym scorers use one owner for iteration and impacts.
 #[doc(hidden)]
 pub struct SourceIteratorMode<IS, SS> {
   max_score_cache: MaxScoreCache<IS, SS>,

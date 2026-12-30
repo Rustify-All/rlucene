@@ -14,10 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::search::approximation_disi::ApproximationDISI;
 use crate::core::search::disi_priority_queue::DisiPriorityQueue;
 use crate::core::search::disi_wrapper::DisiWrapper;
 use crate::core::search::doc_id_set_iterator::DocIdSetIterator;
-use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 /// Iterates over the union of the sub-scorers’ candidate documents. Advancing all queue
@@ -87,10 +87,7 @@ impl<S> DisjunctionDISIApproximation<S> {
     (&self.sub_iterators, &mut self.all_scores)
   }
 
-  pub(crate) fn top_list_root(&mut self) -> usize
-  where
-    S: Scorer,
-  {
+  pub(crate) fn top_list_root(&mut self) -> usize {
     #[cfg(debug_assertions)]
     self.debug_assert_structure_unchanged();
     let root = self.sub_iterators.top_list_root(&mut self.all_scores);
@@ -117,19 +114,19 @@ impl<S> DisjunctionDISIApproximation<S> {
 impl<S> crate::core::search::doc_id_set_iterator::DocIdSetIteratorExtensions
   for DisjunctionDISIApproximation<S>
 where
-  S: Scorer,
+  S: ApproximationDISI,
 {
 }
 impl<S> crate::core::search::doc_id_set_iterator::BitSetIteratorAccess
   for DisjunctionDISIApproximation<S>
 where
-  S: Scorer,
+  S: ApproximationDISI,
 {
 }
 
 impl<S> DocIdSetIterator for DisjunctionDISIApproximation<S>
 where
-  S: Scorer,
+  S: ApproximationDISI,
 {
   fn doc_id(&self) -> i32 {
     let top_idx = self.top_idx();

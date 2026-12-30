@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 use crate::core::search::disi_wrapper::DisiWrapper;
-use crate::core::search::scorer::Scorer;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// A min-heap of indices into a caller-owned slice of [`DisiWrapper`] values.
 /// The current document IDs in the wrappers determine the order. Queue
@@ -64,10 +63,7 @@ impl DisiPriorityQueue {
   /// Returns the wrapper index with the second-smallest document ID, or
   /// `None` if fewer than two wrappers remain. One of the root's children
   /// must hold this entry, even if several document IDs tie.
-  pub fn top2<S>(&self, wrappers: &[DisiWrapper<S>]) -> Option<usize>
-  where
-    S: Scorer,
-  {
+  pub fn top2<S>(&self, wrappers: &[DisiWrapper<S>]) -> Option<usize> {
     match self.size() {
       0 | 1 => None,
       2 => Some(self.heap[1]),
@@ -84,10 +80,7 @@ impl DisiPriorityQueue {
   }
   /// Links the wrappers on the least document ID and returns the first index.
   /// Requires a nonempty heap. Links are stored in the wrappers themselves.
-  pub fn top_list_root<S>(&self, wrappers: &mut [DisiWrapper<S>]) -> usize
-  where
-    S: Scorer,
-  {
+  pub fn top_list_root<S>(&self, wrappers: &mut [DisiWrapper<S>]) -> usize {
     let heap = &self.heap;
     let mut list_index = heap[0];
     wrappers[list_index].next = None;
@@ -104,10 +97,7 @@ impl DisiPriorityQueue {
 
     list_index
   }
-  fn prepend<S>(&self, w1_index: usize, w2_index: usize, wrappers: &mut [DisiWrapper<S>]) -> usize
-  where
-    S: Scorer,
-  {
+  fn prepend<S>(&self, w1_index: usize, w2_index: usize, wrappers: &mut [DisiWrapper<S>]) -> usize {
     // Link this iterator in front of the existing list of ties.
     wrappers[w1_index].next = Some(w2_index);
     w1_index
@@ -120,10 +110,7 @@ impl DisiPriorityQueue {
     wrappers: &mut [DisiWrapper<S>],
     size: usize,
     i: usize,
-  ) -> usize
-  where
-    S: Scorer,
-  {
+  ) -> usize {
     self.prepend_matching_subtree(list, heap, wrappers, size, i)
   }
 
@@ -135,10 +122,7 @@ impl DisiPriorityQueue {
     wrappers: &mut [DisiWrapper<S>],
     size: usize,
     i: usize,
-  ) -> usize
-  where
-    S: Scorer,
-  {
+  ) -> usize {
     let w_index = heap[i];
 
     if wrappers[w_index].doc == wrappers[list].doc {
@@ -161,10 +145,7 @@ impl DisiPriorityQueue {
     list
   }
 
-  pub fn add<S>(&mut self, entry: usize, wrappers: &[DisiWrapper<S>]) -> usize
-  where
-    S: Scorer,
-  {
+  pub fn add<S>(&mut self, entry: usize, wrappers: &[DisiWrapper<S>]) -> usize {
     self.heap[self.size] = entry;
     self.up_heap(self.size, wrappers);
     self.size += 1;
@@ -176,10 +157,7 @@ impl DisiPriorityQueue {
     offset: usize,
     len: usize,
     wrappers: &[DisiWrapper<S>],
-  ) -> Result<()>
-  where
-    S: Scorer,
-  {
+  ) -> Result<()> {
     // An empty batch needs no capacity or source-range check.
     if len == 0 {
       return Ok(());
@@ -249,10 +227,7 @@ impl DisiPriorityQueue {
     }
     Ok(())
   }
-  pub fn pop<S>(&mut self, wrappers: &[DisiWrapper<S>]) -> usize
-  where
-    S: Scorer,
-  {
+  pub fn pop<S>(&mut self, wrappers: &[DisiWrapper<S>]) -> usize {
     let result = match self.top() {
       Some(top) => top,
       None => return 0,
@@ -265,10 +240,7 @@ impl DisiPriorityQueue {
     result
   }
   #[inline]
-  pub fn update_top<S>(&mut self, wrappers: &[DisiWrapper<S>]) -> usize
-  where
-    S: Scorer,
-  {
+  pub fn update_top<S>(&mut self, wrappers: &[DisiWrapper<S>]) -> usize {
     self.down_heap(self.size, wrappers);
     self.heap[0]
   }
@@ -276,10 +248,7 @@ impl DisiPriorityQueue {
     &mut self,
     top_replacement: usize,
     wrappers: &[DisiWrapper<S>],
-  ) -> usize
-  where
-    S: Scorer,
-  {
+  ) -> usize {
     self.heap[0] = top_replacement;
     self.update_top(wrappers)
   }
@@ -290,10 +259,7 @@ impl DisiPriorityQueue {
     }
     self.size = 0;
   }
-  pub(crate) fn up_heap<S>(&mut self, mut i: usize, wrappers: &[DisiWrapper<S>])
-  where
-    S: Scorer,
-  {
+  pub(crate) fn up_heap<S>(&mut self, mut i: usize, wrappers: &[DisiWrapper<S>]) {
     let node_index = self.heap[i];
     let node_doc = wrappers[node_index].doc;
 
@@ -308,10 +274,7 @@ impl DisiPriorityQueue {
     self.heap[i] = node_index;
   }
   #[inline(always)]
-  pub fn down_heap<S>(&mut self, size: usize, wrappers: &[DisiWrapper<S>])
-  where
-    S: Scorer,
-  {
+  pub fn down_heap<S>(&mut self, size: usize, wrappers: &[DisiWrapper<S>]) {
     if size == 0 {
       return;
     }

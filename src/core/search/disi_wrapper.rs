@@ -20,7 +20,7 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// Internal scorer state used by the disjunction priority queue.
 #[derive(Default)]
 pub struct DisiWrapper<S> {
-  // The scorer exposes its own approximation and reports whether a second phase is needed.
+  // A scorer, or just its cursor when the parent scores the union itself.
   pub(crate) scorer: S,
   // Index of the next wrapper on the same document, as linked by top_list.
   pub(crate) next: Option<usize>,
@@ -34,15 +34,17 @@ pub struct DisiWrapper<S> {
   // Maximum score for this clause in the current MaxScore bulk-scoring window.
   pub(crate) max_window_score: f32,
 }
-impl<S> DisiWrapper<S>
-where
-  S: Scorer,
-{
-  pub fn new(scorer: S) -> Result<Self> {
+impl<S> DisiWrapper<S> {
+  /// Capture the scorer's costs before transferring its cursor to the queue.
+  pub(crate) fn from_scorer<T, F>(scorer: T, into_cursor: F) -> Result<Self>
+  where
+    T: Scorer,
+    F: FnOnce(T) -> S,
+  {
     let cost = DocIdSetIterator::cost(&scorer)?;
     let match_cost = scorer.match_cost();
     Ok(Self {
-      scorer,
+      scorer: into_cursor(scorer),
       next: None,
       doc: -1,
       cost,
@@ -50,6 +52,11 @@ where
       scaled_max_score: 0,
       max_window_score: 0.0,
     })
+  }
+}
+impl<S: Scorer> DisiWrapper<S> {
+  pub fn new(scorer: S) -> Result<Self> {
+    Self::from_scorer(scorer, |scorer| scorer)
   }
 
   pub fn matches(&mut self) -> Result<bool> {
