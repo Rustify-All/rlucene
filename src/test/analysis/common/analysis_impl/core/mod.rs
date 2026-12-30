@@ -14,5 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod test_core_factories;
+pub(crate) mod test_keyword_tokenizer;
 pub(crate) mod test_unicode_whitespace_tokenizer;
 pub(crate) mod test_whitespace_analyzer;

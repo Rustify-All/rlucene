@@ -16,8 +16,17 @@
  */
 //! Basic, general-purpose analysis components.
 
+pub mod keyword_tokenizer;
+pub mod keyword_tokenizer_factory;
+pub mod letter_tokenizer;
+pub mod letter_tokenizer_factory;
+pub mod lower_case_filter;
+pub mod lower_case_filter_factory;
+pub mod simple_analyzer;
 pub mod unicode_whitespace_analyzer;
 pub mod unicode_whitespace_tokenizer;
+pub mod upper_case_filter;
+pub mod upper_case_filter_factory;
 pub mod whitespace_analyzer;
 pub mod whitespace_tokenizer;
 pub mod whitespace_tokenizer_factory;

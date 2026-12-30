@@ -23,6 +23,7 @@
 //! * `MockAnalyzer` uses `MockTokenizer` for additional verification. Use it when
 //!   testing consumers of token streams such as query parsers and analyzer wrappers.
 
+pub mod base_token_stream_factory_test_case;
 pub mod base_token_stream_test_case;
 pub mod canned_binary_token_stream;
 pub mod canned_token_stream;

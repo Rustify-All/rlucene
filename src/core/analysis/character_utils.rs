@@ -16,6 +16,7 @@
  */
 use std::fmt;
 
+use crate::core::analysis::character::Character;
 use crate::core::analysis::reader::Reader;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
@@ -55,11 +56,7 @@ impl CharacterUtils {
         }
       } else {
         for ch in group {
-          *ch = if *ch < '\u{C0}' {
-            ch.to_ascii_lowercase()
-          } else {
-            ch.to_lowercase().next().unwrap_or(*ch)
-          };
+          *ch = Character::to_lower_case(*ch);
         }
       }
     }
@@ -71,7 +68,7 @@ impl CharacterUtils {
     debug_assert!(offset <= buffer.len());
 
     for ch in &mut buffer[offset..limit] {
-      *ch = ch.to_uppercase().next().unwrap_or(*ch);
+      *ch = Character::to_upper_case(*ch);
     }
   }
   /// Copies Rust `char` values into an integer code point buffer.
