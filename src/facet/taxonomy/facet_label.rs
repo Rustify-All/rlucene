@@ -206,7 +206,7 @@ impl Display for FacetLabel {
   }
 }
 
-fn string_hash_code(value: &str) -> i32 {
+pub(in crate::facet) fn string_hash_code(value: &str) -> i32 {
   value.encode_utf16().fold(0i32, |hash, unit| {
     hash.wrapping_mul(31).wrapping_add(i32::from(unit))
   })

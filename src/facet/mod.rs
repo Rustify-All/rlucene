@@ -17,9 +17,23 @@
 //! Faceted search and hierarchical category labels.
 
 pub mod facet_field;
+pub mod facet_result;
+pub mod facets;
 pub mod facets_config;
+pub mod label_and_value;
+pub mod multi_facets;
 pub mod sortedset;
 pub mod taxonomy;
+pub mod top_ord_and_float_queue;
+pub mod top_ord_and_int_queue;
+pub mod top_ord_and_number_queue;
 
 pub use facet_field::FacetField;
+pub use facet_result::FacetResult;
+pub use facets::Facets;
 pub use facets_config::{DimConfig, DrillDownTermsIndexing, FacetsConfig};
+pub use label_and_value::LabelAndValue;
+pub use multi_facets::MultiFacets;
+pub use top_ord_and_float_queue::{OrdAndFloat, TopOrdAndFloatQueue};
+pub use top_ord_and_int_queue::{OrdAndInt, TopOrdAndIntQueue};
+pub use top_ord_and_number_queue::{OrdAndValue, TopOrdAndNumberQueue};
