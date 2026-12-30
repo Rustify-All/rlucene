@@ -14,15 +14,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::analysis::reader::ReaderEnum;
+use crate::core::analysis::reader::Reader;
 
 /// Wraps a reader with a character filter.
 pub trait CharFilterFactory: Send + Sync {
-  /// Creates a reader for analysis.
-  fn create(&self, input: ReaderEnum) -> ReaderEnum;
+  /// Reader produced during analysis.
+  type Output<R: Reader>: Reader;
+  /// Reader produced during normalization. Use `R` to pass the input through.
+  type Normalized<R: Reader>: Reader;
 
-  /// Normalization leaves the reader unchanged unless the factory opts in.
-  fn normalize(&self, input: ReaderEnum) -> ReaderEnum {
-    input
-  }
+  /// Creates a reader for analysis.
+  fn create<R: Reader>(&self, input: R) -> Self::Output<R>;
+
+  /// Returns the input unchanged or applies character filters for normalization.
+  fn normalize<R: Reader>(&self, input: R) -> Self::Normalized<R>;
 }

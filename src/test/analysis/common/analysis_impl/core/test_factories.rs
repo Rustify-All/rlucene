@@ -26,7 +26,7 @@ use crate::analysis::common::analysis_impl::core::{
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::char_filter_factory::CharFilterFactory;
-use crate::core::analysis::reader::ReaderEnum;
+use crate::core::analysis::reader::{Reader, ReaderEnum};
 use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::token_stream::AnalyzerTokenStreams;
 use crate::core::analysis::tokenizer_factory::TokenizerFactory;
@@ -89,7 +89,11 @@ where
 
 // No character filter factories have been ported yet.
 #[allow(dead_code)]
-fn do_test_char_filter<F: CharFilterFactory + 'static>(factory: Option<F>) -> Result<()> {
+fn do_test_char_filter<F>(factory: Option<F>) -> Result<()>
+where
+  F: CharFilterFactory + 'static,
+  F::Output<ReaderEnum>: Into<ReaderEnum>,
+{
   if let Some(factory) = factory {
     FactoryAnalyzer::new(AssertingTokenizer, (), factory).check()?;
   }
@@ -157,7 +161,14 @@ impl From<MockTokenizer<StdRng>> for AnalyzerTokenStreams {
 struct NoCharFilter;
 
 impl CharFilterFactory for NoCharFilter {
-  fn create(&self, input: ReaderEnum) -> ReaderEnum {
+  type Output<R: Reader> = R;
+  type Normalized<R: Reader> = R;
+
+  fn create<R: Reader>(&self, input: R) -> R {
+    input
+  }
+
+  fn normalize<R: Reader>(&self, input: R) -> R {
     input
   }
 }
@@ -194,6 +205,7 @@ where
   T: TokenizerFactory + Send + Sync,
   T::Stream: Into<AnalyzerTokenStreams>,
   C: CharFilterFactory,
+  C::Output<ReaderEnum>: Into<ReaderEnum>,
 {
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     let tf = self.tokenizer.create_with_att(new_attribute_factory()?)?;
@@ -201,7 +213,7 @@ where
   }
 
   fn init_reader(&self, _field_name: &str, reader: ReaderEnum) -> ReaderEnum {
-    self.char_filter.create(reader)
+    self.char_filter.create(reader).into()
   }
 
   fn stored_value(&self) -> &AnalyzerStoredValue {
