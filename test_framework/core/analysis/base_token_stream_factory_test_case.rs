@@ -14,8 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::tokenizer_factory::TokenizerFactory;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::resource_loader::ResourceLoader;
+use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use crate::core::util::version::{LATEST, Version};
 use std::collections::HashMap;
 
@@ -56,4 +59,31 @@ where
   C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
 {
   analysis_factory(constructor, Some(&LATEST), keys_and_values)
+}
+
+/// Builds a typed token filter factory with the default match version.
+pub fn token_filter_factory<
+  F: TokenFilterFactory,
+  C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
+>(
+  constructor: C,
+  keys_and_values: &[&str],
+) -> Result<F> {
+  analysis_factory(constructor, Some(&LATEST), keys_and_values)
+}
+
+/// Supplies the test class's resources after validating the factory arguments.
+pub fn token_filter_factory_with_loader<
+  F: ResourceLoaderAware,
+  L: ResourceLoader + ?Sized,
+  C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
+>(
+  constructor: C,
+  loader: &L,
+  keys_and_values: &[&str],
+) -> Result<F::Loaded>
+where
+  F::Loaded: TokenFilterFactory,
+{
+  analysis_factory(constructor, Some(&LATEST), keys_and_values)?.inform(loader)
 }

@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 pub mod core;
+pub mod en;
 pub mod miscellaneous;
 pub mod ngram;
 pub mod util;

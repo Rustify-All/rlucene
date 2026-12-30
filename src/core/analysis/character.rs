@@ -15,7 +15,8 @@
  * limitations under the License.
  */
 use icu_casemap::CaseMapper;
-use icu_properties::{GeneralCategoryGroup, maps};
+use icu_properties::{GeneralCategory, GeneralCategoryGroup, maps};
+use std::sync::LazyLock;
 
 const CASE_MAPPER: CaseMapper = CaseMapper::new();
 
@@ -30,6 +31,34 @@ impl Character {
       return ch.is_ascii_alphabetic();
     }
     GeneralCategoryGroup::Letter.contains(maps::general_category().get(ch))
+  }
+
+  #[inline]
+  pub(crate) fn is_digit(ch: char) -> bool {
+    if ch.is_ascii() {
+      return ch.is_ascii_digit();
+    }
+    maps::general_category().get(ch) == GeneralCategory::DecimalNumber
+  }
+
+  /// Numeric value of a decimal digit previously checked by `is_digit`.
+  #[inline]
+  pub(crate) fn get_numeric_value(ch: char) -> u8 {
+    if ch.is_ascii() {
+      return ch as u8 - b'0';
+    }
+    // ICU4X exposes Nd ranges. Adjacent sets of ten (e.g. mathematical
+    // digits) share a single range, so restart the value after every ten.
+    static STARTS: LazyLock<Box<[u32]>> = LazyLock::new(|| {
+      maps::general_category()
+        .iter_ranges_for_value(GeneralCategory::DecimalNumber)
+        .map(|range| *range.start())
+        .collect()
+    });
+    let cp = ch as u32;
+    let starts = &*STARTS;
+    let end = starts.partition_point(|&start| start <= cp);
+    ((cp - starts[end - 1]) % 10) as u8
   }
 
   #[inline]

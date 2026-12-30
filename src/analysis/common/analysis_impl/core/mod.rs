@@ -16,6 +16,8 @@
  */
 //! Basic, general-purpose analysis components.
 
+pub mod decimal_digit_filter;
+pub mod decimal_digit_filter_factory;
 pub mod keyword_analyzer;
 pub mod keyword_tokenizer;
 pub mod keyword_tokenizer_factory;
@@ -24,6 +26,11 @@ pub mod letter_tokenizer_factory;
 pub mod lower_case_filter;
 pub mod lower_case_filter_factory;
 pub mod simple_analyzer;
+pub mod stop_analyzer;
+pub mod stop_filter;
+pub mod stop_filter_factory;
+pub mod type_token_filter;
+pub mod type_token_filter_factory;
 pub mod unicode_whitespace_analyzer;
 pub mod unicode_whitespace_tokenizer;
 pub mod upper_case_filter;

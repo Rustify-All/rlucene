@@ -1,0 +1,114 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
+use crate::core::analysis::char_array_set::CharArraySet;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::resource_loader::ResourceLoader;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Common configuration for filters that load sets of words.
+pub struct AbstractWordsFileFilterFactory<W = ()> {
+  /// Original configuration and compatibility version.
+  pub base: AbstractAnalysisFactory,
+  words: W,
+  word_files: Option<String>,
+  format: Option<String>,
+  ignore_case: bool,
+}
+
+impl AbstractWordsFileFilterFactory {
+  /// One word per line, with optional comment lines.
+  pub const FORMAT_WORDSET: &'static str = "wordset";
+  /// Whitespace-separated words with vertical-bar comments.
+  pub const FORMAT_SNOWBALL: &'static str = "snowball";
+
+  /// Consumes word file, format and case options.
+  pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
+    let base = AbstractAnalysisFactory::new(args)?;
+    let word_files = args.remove("words");
+    let format = args
+      .remove("format")
+      .or_else(|| word_files.as_ref().map(|_| Self::FORMAT_WORDSET.to_owned()));
+    let ignore_case = AbstractAnalysisFactory::get_boolean(args, "ignoreCase", false);
+    AbstractAnalysisFactory::reject_unknown(args)?;
+    Ok(Self {
+      base,
+      words: (),
+      word_files,
+      format,
+      ignore_case,
+    })
+  }
+
+  /// Loads named files or invokes the concrete factory's default word provider.
+  pub fn inform<L: ResourceLoader + ?Sized, F: FnOnce(bool) -> CharArraySet>(
+    self,
+    loader: &L,
+    create_default_words: F,
+  ) -> Result<AbstractWordsFileFilterFactory<Arc<CharArraySet>>> {
+    let words = if let Some(files) = &self.word_files {
+      let format = self.format.as_deref().unwrap_or(Self::FORMAT_WORDSET);
+      if format.eq_ignore_ascii_case(Self::FORMAT_WORDSET) {
+        AbstractAnalysisFactory::get_word_set(loader, files, self.ignore_case)?
+      } else if format.eq_ignore_ascii_case(Self::FORMAT_SNOWBALL) {
+        AbstractAnalysisFactory::get_snowball_word_set(loader, files, self.ignore_case)?
+      } else {
+        return Err(LuceneError::illegal_argument(format!(
+          "Unknown 'format' specified for 'words' file: {format}"
+        )));
+      }
+      .ok_or_else(|| LuceneError::illegal_argument("No word files specified"))?
+    } else {
+      if let Some(format) = &self.format {
+        return Err(LuceneError::illegal_argument(format!(
+          "'format' can not be specified w/o an explicit 'words' file: {format}"
+        )));
+      }
+      create_default_words(self.ignore_case)
+    };
+    Ok(AbstractWordsFileFilterFactory {
+      words: Arc::new(words),
+      base: self.base,
+      word_files: self.word_files,
+      format: self.format,
+      ignore_case: self.ignore_case,
+    })
+  }
+}
+
+impl AbstractWordsFileFilterFactory<Arc<CharArraySet>> {
+  /// Returns the initialized word set.
+  pub fn get_words(&self) -> &Arc<CharArraySet> {
+    &self.words
+  }
+}
+
+impl<W> AbstractWordsFileFilterFactory<W> {
+  /// The comma-separated resource names.
+  pub fn get_word_files(&self) -> Option<&str> {
+    self.word_files.as_deref()
+  }
+  /// The configured or default file format.
+  pub fn get_format(&self) -> Option<&str> {
+    self.format.as_deref()
+  }
+  /// Whether words are compared ignoring case.
+  pub fn is_ignore_case(&self) -> bool {
+    self.ignore_case
+  }
+}

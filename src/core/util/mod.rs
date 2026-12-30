@@ -107,6 +107,8 @@ pub mod ram_usage_estimator;
 pub mod recycling_byte_block_allocator;
 pub mod recycling_int_block_allocator;
 pub mod ref_count;
+pub mod resource_loader;
+pub mod resource_loader_aware;
 pub mod roaring_doc_id_set;
 pub mod selector;
 pub mod sloppy_math;

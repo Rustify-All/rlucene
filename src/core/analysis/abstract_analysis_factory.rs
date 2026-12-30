@@ -14,7 +14,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use super::char_array_set::CharArraySet;
+use super::character::Character;
+use super::wordlist_loader::WordlistLoader;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::resource_loader::ResourceLoader;
 use crate::core::util::version::{LATEST, Version};
 use std::collections::HashMap;
 
@@ -65,6 +69,13 @@ impl AbstractAnalysisFactory {
     &self.lucene_match_version
   }
 
+  /// Removes a required configuration parameter.
+  pub fn require(args: &mut HashMap<String, String>, name: &str) -> Result<String> {
+    args.remove(name).ok_or_else(|| {
+      LuceneError::illegal_argument(format!("Configuration Error: missing parameter '{name}'"))
+    })
+  }
+
   /// Removes a choice parameter and checks it against the allowed names.
   pub fn get(
     args: &mut HashMap<String, String>,
@@ -97,20 +108,11 @@ impl AbstractAnalysisFactory {
       value.parse()
     } else {
       // Integer.parseInt uses Character.digit(char, 10) on individual UTF-16 units.
-      // Each non-ASCII decimal range in the BMP starts with one of these zeroes.
-      const ZEROES: &[u32] = &[
-        0x0660, 0x06f0, 0x07c0, 0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66, 0x0ce6,
-        0x0d66, 0x0de6, 0x0e50, 0x0ed0, 0x0f20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0,
-        0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0,
-        0xaa50, 0xabf0, 0xff10,
-      ];
       value
         .chars()
         .map(|c| {
-          let cp = c as u32;
-          let i = ZEROES.partition_point(|&zero| zero <= cp);
-          if i > 0 && cp - ZEROES[i - 1] < 10 {
-            char::from(b'0' + (cp - ZEROES[i - 1]) as u8)
+          if !c.is_ascii() && c.len_utf16() == 1 && Character::is_digit(c) {
+            char::from(b'0' + Character::get_numeric_value(c))
           } else {
             c
           }
@@ -119,5 +121,98 @@ impl AbstractAnalysisFactory {
         .parse()
     };
     parsed.map_err(|_| LuceneError::number_format(format!("For input string: \"{value}\"")))
+  }
+
+  /// Consumes a boolean option. Only the string "true", ignoring case, is true.
+  pub fn get_boolean(args: &mut HashMap<String, String>, name: &str, default_value: bool) -> bool {
+    args
+      .remove(name)
+      .map_or(default_value, |s| s.eq_ignore_ascii_case("true"))
+  }
+
+  /// Merges one or more UTF-8 lists, skipping blank lines and comments.
+  pub fn get_word_set<L: ResourceLoader + ?Sized>(
+    loader: &L,
+    word_files: &str,
+    ignore_case: bool,
+  ) -> Result<Option<CharArraySet>> {
+    let files = Self::split_file_names(word_files);
+    if files.is_empty() {
+      return Ok(None);
+    }
+    let mut words = CharArraySet::new(ignore_case);
+    for file in files {
+      let lines = Self::get_lines(loader, file.trim_matches(|c| c <= ' '))?;
+      words.add_all(lines);
+    }
+    Ok(Some(words))
+  }
+
+  /// Reads the non-comment lines of a single resource.
+  pub fn get_lines<L: ResourceLoader + ?Sized>(loader: &L, resource: &str) -> Result<Vec<String>> {
+    WordlistLoader::get_lines(loader.open_resource(resource)?)
+  }
+
+  /// Merges one or more Snowball stop lists.
+  pub fn get_snowball_word_set<L: ResourceLoader + ?Sized>(
+    loader: &L,
+    word_files: &str,
+    ignore_case: bool,
+  ) -> Result<Option<CharArraySet>> {
+    let files = Self::split_file_names(word_files);
+    if files.is_empty() {
+      return Ok(None);
+    }
+    let mut words = CharArraySet::new(ignore_case);
+    for file in files {
+      let stream = loader.open_resource(file.trim_matches(|c| c <= ' '))?;
+      WordlistLoader::get_snowball_word_set(stream, &mut words)?;
+    }
+    Ok(Some(words))
+  }
+
+  /// Splits a list of file names at unescaped commas.
+  pub fn split_file_names(file_names: &str) -> Vec<String> {
+    Self::split_at(',', file_names)
+  }
+
+  /// Preserves whitespace and removes a backslash immediately before the separator.
+  pub fn split_at(separator: char, list: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut item = String::new();
+    for ch in list.chars() {
+      if ch == separator {
+        if item.ends_with('\\') {
+          item.pop();
+        } else {
+          result.push(std::mem::take(&mut item));
+          continue;
+        }
+      }
+      item.push(ch);
+    }
+    if !item.is_empty() || list.is_empty() {
+      result.push(item);
+    } else {
+      // String.split discards trailing empty items.
+      while result.last().is_some_and(String::is_empty) {
+        result.pop();
+      }
+    }
+    result
+  }
+
+  pub(crate) fn reject_unknown(args: &HashMap<String, String>) -> Result<()> {
+    if !args.is_empty() {
+      let unknown = args
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+      return Err(LuceneError::illegal_argument(format!(
+        "Unknown parameters: {{{unknown}}}"
+      )));
+    }
+    Ok(())
   }
 }

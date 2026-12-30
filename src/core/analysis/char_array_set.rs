@@ -105,6 +105,11 @@ impl CharArraySet {
   {
     self.map.get_any(key)
   }
+  /// Borrows the character slices stored in this set.
+  pub fn iter(&self) -> impl Iterator<Item = &[char]> {
+    self.map.original_keys()
+  }
+
   pub fn size(&self) -> usize {
     self.map.size()
   }
