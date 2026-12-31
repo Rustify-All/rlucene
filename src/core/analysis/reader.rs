@@ -51,7 +51,100 @@ pub trait Reader {
   /// the number of Rust `char` values written. A nonempty request must
   /// return a positive count, `-1` at EOF, or an error.
   fn read_range(&mut self, buf: &mut [char], off: usize, len: usize) -> Result<i32>;
+
+  /// Reads UTF-16 code units, returning -1 at EOF or 0 for an empty slice.
+  ///
+  /// Keep `pending_low` with the destination stream, initially `None`. A pair
+  /// split at the end of `buf` leaves its low surrogate for the next call.
+  /// Clear it on reset and drain it before switching to scalar reads.
+  fn read_utf16(&mut self, buf: &mut [u16], pending_low: &mut Option<u16>) -> Result<i32> {
+    if buf.is_empty() {
+      return Ok(0);
+    }
+    if let Some(low) = pending_low.take() {
+      buf[0] = low;
+      return Ok(1);
+    }
+    // Scalar-only readers may transform the input. Keep a single read per
+    // batch and allow at most one trailing unit even for supplementary text.
+    const MAX_CHARS: usize = 512;
+    let requested = buf.len().div_ceil(2).min(MAX_CHARS);
+    // Avoid initializing a full batch for a short tail.
+    let chars: &mut [char] = if requested <= 64 {
+      &mut ['\0'; 64]
+    } else {
+      &mut ['\0'; MAX_CHARS]
+    };
+    let count = self.read_range(chars, 0, requested)?;
+    if count <= 0 {
+      return Ok(-1);
+    }
+    Ok(encode_utf16(
+      chars[..count as usize].iter().copied(),
+      buf,
+      pending_low,
+    ))
+  }
   fn close(&mut self) -> Result<()>;
+}
+
+fn encode_utf16<I: Iterator<Item = char>>(
+  chars: I,
+  buf: &mut [u16],
+  pending_low: &mut Option<u16>,
+) -> i32 {
+  let mut written = 0;
+  for ch in chars {
+    if ch.len_utf16() == 1 {
+      buf[written] = ch as u16;
+      written += 1;
+    } else if written + 1 < buf.len() {
+      ch.encode_utf16(&mut buf[written..]);
+      written += 2;
+    } else {
+      let mut pair = [0; 2];
+      ch.encode_utf16(&mut pair);
+      buf[written] = pair[0];
+      *pending_low = Some(pair[1]);
+      written += 1;
+    }
+    if written == buf.len() {
+      break;
+    }
+  }
+  written as i32
+}
+
+pub(super) fn read_utf16_from_str(
+  source: &str,
+  pos: &mut usize,
+  buf: &mut [u16],
+  pending_low: &mut Option<u16>,
+) -> i32 {
+  if buf.is_empty() {
+    return 0;
+  }
+  if let Some(low) = pending_low.take() {
+    buf[0] = low;
+    return 1;
+  }
+  let remaining = &source[*pos..];
+  if remaining.is_empty() {
+    return -1;
+  }
+  let bytes = remaining.as_bytes();
+  let len = bytes.len().min(buf.len());
+  if len >= 16 && (bytes[0] | bytes[len - 1]) < 0x80 && bytes[..len].is_ascii() {
+    for (dest, &byte) in buf[..len].iter_mut().zip(bytes) {
+      *dest = u16::from(byte);
+    }
+    *pos += len;
+    return len as i32;
+  }
+  let mut chars = remaining.chars();
+  let written = encode_utf16(&mut chars, buf, pending_low);
+  *pos = source.len() - chars.as_str().len();
+  written
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +173,26 @@ impl Default for ReaderEnum {
     ReaderEnum::IllegalState(IllegalStateReader)
   }
 }
+
+// Select the destination type at compile time and dispatch the reader once per batch.
+trait ReadBuffer {
+  fn read_from<R: Reader>(self, reader: &mut R) -> Result<i32>;
+}
+
+impl ReadBuffer for (&mut [char], usize, usize) {
+  fn read_from<R: Reader>(self, reader: &mut R) -> Result<i32> {
+    let (buf, off, len) = self;
+    reader.read_range(buf, off, len)
+  }
+}
+
+impl ReadBuffer for (&mut [u16], &mut Option<u16>) {
+  fn read_from<R: Reader>(self, reader: &mut R) -> Result<i32> {
+    let (buf, pending_low) = self;
+    reader.read_utf16(buf, pending_low)
+  }
+}
+
 impl ReaderEnum {
   pub fn correct_offset(&self, corrected: i32) -> i32 {
     match self {
@@ -118,46 +231,12 @@ impl Reader for ReaderEnum {
     }
   }
 
-  fn read_buf(&mut self, cbuf: &mut [char]) -> Result<i32> {
-    match self {
-      ReaderEnum::ReusedString(r) => r.read_buf(cbuf),
-      ReaderEnum::IllegalState(r) => r.read_buf(cbuf),
-      ReaderEnum::String(r) => r.read_buf(cbuf),
-      ReaderEnum::SharedText(r) => r.read_buf(cbuf),
-      #[cfg(test)]
-      ReaderEnum::DummyCharFilter(r) => r.read_buf(cbuf),
-      #[cfg(test)]
-      ReaderEnum::CharFilter1(r) => r.read_buf(cbuf),
-      #[cfg(test)]
-      ReaderEnum::CharFilter2(r) => r.read_buf(cbuf),
-      #[cfg(test)]
-      ReaderEnum::MockCharFilter(r) => r.read_buf(cbuf),
-      #[cfg(test)]
-      ReaderEnum::MockReaderWrapper(r) => r.read_buf(cbuf),
-      #[cfg(test)]
-      ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => r.read_buf(cbuf),
-    }
+  fn read_range(&mut self, buf: &mut [char], off: usize, len: usize) -> Result<i32> {
+    self.read_into((buf, off, len))
   }
 
-  fn read_range(&mut self, buf: &mut [char], off: usize, len: usize) -> Result<i32> {
-    match self {
-      ReaderEnum::ReusedString(r) => r.read_range(buf, off, len),
-      ReaderEnum::IllegalState(r) => r.read_range(buf, off, len),
-      ReaderEnum::String(r) => r.read_range(buf, off, len),
-      ReaderEnum::SharedText(r) => r.read_range(buf, off, len),
-      #[cfg(test)]
-      ReaderEnum::DummyCharFilter(r) => r.read_range(buf, off, len),
-      #[cfg(test)]
-      ReaderEnum::CharFilter1(r) => r.read_range(buf, off, len),
-      #[cfg(test)]
-      ReaderEnum::CharFilter2(r) => r.read_range(buf, off, len),
-      #[cfg(test)]
-      ReaderEnum::MockCharFilter(r) => r.read_range(buf, off, len),
-      #[cfg(test)]
-      ReaderEnum::MockReaderWrapper(r) => r.read_range(buf, off, len),
-      #[cfg(test)]
-      ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => r.read_range(buf, off, len),
-    }
+  fn read_utf16(&mut self, buf: &mut [u16], pending_low: &mut Option<u16>) -> Result<i32> {
+    self.read_into((buf, pending_low))
   }
 
   fn close(&mut self) -> Result<()> {
@@ -178,6 +257,30 @@ impl Reader for ReaderEnum {
       ReaderEnum::MockReaderWrapper(r) => r.close(),
       #[cfg(test)]
       ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => r.close(),
+    }
+  }
+}
+
+impl ReaderEnum {
+  #[inline]
+  fn read_into<B: ReadBuffer>(&mut self, buf: B) -> Result<i32> {
+    match self {
+      ReaderEnum::ReusedString(r) => buf.read_from(r),
+      ReaderEnum::IllegalState(r) => buf.read_from(r),
+      ReaderEnum::String(r) => buf.read_from(r),
+      ReaderEnum::SharedText(r) => buf.read_from(r),
+      #[cfg(test)]
+      ReaderEnum::DummyCharFilter(r) => buf.read_from(r),
+      #[cfg(test)]
+      ReaderEnum::CharFilter1(r) => buf.read_from(r),
+      #[cfg(test)]
+      ReaderEnum::CharFilter2(r) => buf.read_from(r),
+      #[cfg(test)]
+      ReaderEnum::MockCharFilter(r) => buf.read_from(r),
+      #[cfg(test)]
+      ReaderEnum::MockReaderWrapper(r) => buf.read_from(r),
+      #[cfg(test)]
+      ReaderEnum::SpoonFeedMaxCharsReaderWrapper(r) => buf.read_from(r),
     }
   }
 }
@@ -225,7 +328,7 @@ impl From<StringReader> for ReaderEnum {
 
 /// A character stream whose source is a string.
 ///
-/// Input is stored as UTF-8; reads produce Unicode scalar values (`char`).
+/// Input is stored as UTF-8. Scalar and UTF-16 reads share a byte position.
 #[derive(Debug, Clone)]
 pub struct StringReader<S = Arc<String>> {
   pub(crate) source: Option<S>,
@@ -414,6 +517,15 @@ where
 
   fn read_range(&mut self, buf: &mut [char], off: usize, len: usize) -> Result<i32> {
     Ok(self.read_range_with_units::<false>(buf, off, len)?.0)
+  }
+
+  fn read_utf16(&mut self, buf: &mut [u16], pending_low: &mut Option<u16>) -> Result<i32> {
+    let s = self
+      .source
+      .as_deref()
+      .map(AsRef::as_ref)
+      .ok_or_else(|| LuceneError::illegal_state("Stream closed"))?;
+    Ok(read_utf16_from_str(s, &mut self.next, buf, pending_low))
   }
 
   fn close(&mut self) -> Result<()> {

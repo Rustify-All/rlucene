@@ -17,3 +17,4 @@
 pub(crate) mod core;
 pub(crate) mod miscellaneous;
 pub(crate) mod ngram;
+pub(crate) mod util;

@@ -23,6 +23,7 @@ use crate::analysis::common::analysis_impl::core::{
   upper_case_filter_factory::UpperCaseFilterFactory,
   whitespace_tokenizer_factory::WhitespaceTokenizerFactory,
 };
+use crate::analysis::common::analysis_impl::util::elision_filter_factory::ElisionFilterFactory;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::char_filter_factory::CharFilterFactory;
@@ -58,6 +59,7 @@ fn test() -> Result<()> {
 
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
+  do_test_token_filter(inform(initialize(ElisionFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;

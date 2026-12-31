@@ -16,6 +16,7 @@
  */
 pub mod core;
 pub mod en;
+pub mod fr;
 pub mod miscellaneous;
 pub mod ngram;
 pub mod util;

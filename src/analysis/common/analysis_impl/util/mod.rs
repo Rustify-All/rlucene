@@ -14,6 +14,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Shared properties used by character tokenizers.
+//! Character processing, tokenization and resource loading utilities.
 
+pub use crate::core::analysis::util::char_tokenizer;
+
+pub mod char_array_iterator;
+pub mod csv_util;
+pub mod elision_filter;
+pub mod elision_filter_factory;
+pub mod filesystem_resource_loader;
+pub mod open_string_builder;
+pub mod rolling_char_buffer;
+pub mod segmenting_tokenizer_base;
+pub mod stemmer_util;
 pub mod unicode_props;

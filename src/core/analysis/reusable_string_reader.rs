@@ -16,7 +16,7 @@
  */
 use std::sync::Arc;
 
-use crate::core::analysis::reader::Reader;
+use crate::core::analysis::reader::{Reader, read_utf16_from_str};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 /// Internal reader for borrowed text and analyzer normalization.
 /// Setting a value copies the UTF-8 text into shared storage and resets
@@ -81,6 +81,17 @@ impl Reader for ReusableStringReader {
     }
     self.s = None;
     Ok(-1)
+  }
+
+  fn read_utf16(&mut self, buf: &mut [u16], pending_low: &mut Option<u16>) -> Result<i32> {
+    let Some(s) = self.s.as_deref() else {
+      return Ok(if buf.is_empty() { 0 } else { -1 });
+    };
+    let count = read_utf16_from_str(s, &mut self.pos, buf, pending_low);
+    if count == -1 {
+      self.s = None;
+    }
+    Ok(count)
   }
 
   fn close(&mut self) -> Result<()> {

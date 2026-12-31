@@ -34,9 +34,9 @@ impl LetterTokenizer {
   }
 
   /// Limits the length of each token in UTF-16 code units.
-  pub fn with_max_token_len_and_att(
+  pub fn with_max_token_len_and_att<N: TryInto<usize> + Copy + std::fmt::Display>(
     att: Attributes,
-    max_token_len: usize,
+    max_token_len: N,
   ) -> Result<CharTokenizer<Self>> {
     CharTokenizer::with_max_token_len(att, max_token_len, Self)
   }

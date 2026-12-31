@@ -61,9 +61,13 @@ where
   }
 
   /// Creates a tokenizer with the supplied attributes and maximum token length
-  /// in UTF-16 units. Returns an error if the limit is zero or exceeds
+  /// in UTF-16 units. Returns an error if the limit is nonpositive or exceeds
   /// [`MAX_TOKEN_LENGTH_LIMIT`] (1,048,576).
-  pub fn with_max_token_len(att: Attributes, max_token_len: usize, sub: S) -> Result<Self> {
+  pub fn with_max_token_len<N: TryInto<usize> + Copy + std::fmt::Display>(
+    att: Attributes,
+    max_token_len: N,
+    sub: S,
+  ) -> Result<Self> {
     Self::with_max_token_len_and_attributes(att, max_token_len, sub)
   }
 }
@@ -96,17 +100,16 @@ where
 
   /// Uses the given attribute source and a positive token length limit
   /// no greater than [`MAX_TOKEN_LENGTH_LIMIT`]. Invalid limits return an error.
-  pub fn with_max_token_len_and_attributes(
+  pub fn with_max_token_len_and_attributes<N: TryInto<usize> + Copy + std::fmt::Display>(
     mut att: A,
-    max_token_len: usize,
+    max_token_len: N,
     sub: S,
   ) -> Result<Self> {
-    if max_token_len > MAX_TOKEN_LENGTH_LIMIT || max_token_len == 0 {
-      return Err(LuceneError::illegal_argument(format!(
-        "maxTokenLen must be greater than 0 and less than {}, passed: {}",
-        MAX_TOKEN_LENGTH_LIMIT, max_token_len
-      )));
-    }
+    let max_token_len = max_token_len.try_into().ok()
+      .filter(|&len| len > 0 && len <= MAX_TOKEN_LENGTH_LIMIT)
+      .ok_or_else(|| LuceneError::illegal_argument(format!(
+        "maxTokenLen must be greater than 0 and less than {MAX_TOKEN_LENGTH_LIMIT} passed: {max_token_len}"
+      )))?;
     att.ensure_packed_token_attributes(REQUIRED_ATTRIBUTES);
     Ok(CharTokenizer {
       state: CharTokenizerState {
@@ -372,53 +375,25 @@ where
 {
   CharTokenizerImpl::new(att, f)
 }
-/// Accepts a function or closure intended to identify separator characters.
-///
-/// **Caution** This function forwards the predicate unchanged to the token
-/// character factory. Characters for which it returns `true` become part of
-/// tokens. To split on whitespace, negate the separator condition explicitly.
-///
-/// ```rust
-/// use rlucene::core::analysis::util::char_tokenizer::from_token_char_predicate;
-/// # fn main() -> rlucene::core::util::error::lucene_error::Result<()> {
-/// let _tokenizer = from_token_char_predicate(|cp| {
-///     char::from_u32(cp as u32).is_some_and(|ch| !ch.is_whitespace())
-/// })?;
-/// # Ok(())
-/// # }
-/// ```
+/// Creates a tokenizer that splits where the supplied predicate is true.
 pub fn from_separator_char_predicate<P>(
   separator_char_predicate: P,
-) -> Result<CharTokenizer<CharTokenizerImpl<P>>>
+) -> Result<CharTokenizer<CharTokenizerImpl<impl Fn(i32) -> bool>>>
 where
   P: Fn(i32) -> bool,
 {
   from_separator_char_predicate_with_attr(default_attribute()?, separator_char_predicate)
 }
-/// Accepts explicit attributes and a function or closure intended to identify
-/// separators. As in [`from_separator_char_predicate`], the predicate is passed
-/// through unchanged, so `true` selects token characters. Negate the separator
-/// condition explicitly to split on whitespace.
-///
-/// ```rust
-/// use rlucene::core::analysis::util::char_tokenizer::from_token_char_predicate_with_attr;
-/// use rlucene::core::analysis::token_stream::default_attribute;
-/// # fn main() -> rlucene::core::util::error::lucene_error::Result<()> {
-/// let attributes = default_attribute()?;
-/// let _tokenizer = from_token_char_predicate_with_attr(attributes, |cp| {
-///     char::from_u32(cp as u32).is_some_and(|ch| !ch.is_whitespace())
-/// })?;
-/// # Ok(())
-/// # }
-/// ```
+
+/// Uses explicit attributes and wraps the separator predicate in a negating closure.
 pub fn from_separator_char_predicate_with_attr<P>(
   att: Attributes,
   separator_char_predicate: P,
-) -> Result<CharTokenizer<CharTokenizerImpl<P>>>
+) -> Result<CharTokenizer<CharTokenizerImpl<impl Fn(i32) -> bool>>>
 where
   P: Fn(i32) -> bool,
 {
-  from_token_char_predicate_with_attr(att, separator_char_predicate)
+  from_token_char_predicate_with_attr(att, move |cp| !separator_char_predicate(cp))
 }
 
 pub const DEFAULT_MAX_WORD_LEN: usize = 255;
