@@ -661,7 +661,8 @@ impl TestMoreLikeThis {
     shop_type: &str,
     we_sell: &[&str],
     we_dont_sell: &[&str],
-  ) -> Result<i32> {
+    is_input: bool,
+  ) -> Result<()> {
     let mut doc = Document::new();
     doc.add(new_text_field(
       random,
@@ -688,14 +689,22 @@ impl TestMoreLikeThis {
         &mut self.field_to_type,
       )?);
     }
+    if is_input {
+      doc.add(
+        crate::core::document::string_field::StringField::from_string(
+          "_mlt_input",
+          "yes",
+          Store::No,
+        )?,
+      );
+    }
     writer.add_document(random, doc)?;
-    Ok(writer.get_doc_stats()?.num_docs - 1)
+    Ok(())
   }
 }
 
 // <https://issues.apache.org/jira/browse/LUCENE-7161>
 #[test]
-#[ignore = "LUCENE-7161: awaiting the upstream per-field BooleanQuery fix"]
 fn test_multi_field_should_return_per_field_boolean_query() -> Result<()> {
   let mut random = random();
   let mut test = TestMoreLikeThis::set_up(&mut random)?;
@@ -741,6 +750,7 @@ fn test_multi_field_should_return_per_field_boolean_query() -> Result<()> {
           "it",
           &it_shop_item_for_sale,
           &it_shop_item_not_for_sale,
+          false,
         )?;
       }
       for _ in 0..300 {
@@ -750,20 +760,28 @@ fn test_multi_field_should_return_per_field_boolean_query() -> Result<()> {
           "clothes",
           &clothes_shop_item_for_sale,
           &clothes_shop_item_not_for_sale,
+          false,
         )?;
       }
       // The input document is a clothes shop.
-      let input_doc_id = test.add_shop_doc(
+      test.add_shop_doc(
         &writer,
         &mut random,
         "clothes",
         &clothes_shop_item_for_sale,
         &clothes_shop_item_not_for_sale,
+        true,
       )?;
       let mlt_reader = reader
         .insert(Arc::new(writer.get_reader(&mut random)?))
         .clone();
       writer.close(&mut random)?;
+
+      // A merge may change document IDs, so look up the input in the final reader.
+      let searcher = crate::core::search::index_searcher::from_reader(mlt_reader.clone())?;
+      let hits = searcher.search(TermQuery::new(Term::from_text("_mlt_input", "yes")), 2)?;
+      assert_eq!(1, hits.score_docs.len());
+      let input_doc_id = hits.score_docs[0].doc;
 
       // Configure MoreLikeThis to extract terms from both shop fields.
       let (mut mlt, mlt_analyzer) =

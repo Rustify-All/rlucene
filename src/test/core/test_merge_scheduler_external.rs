@@ -26,7 +26,28 @@ fn test_subclass_concurrent_merge_scheduler() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Java-only: Rust has no Java protected/package merge-scheduler access boundary"]
 fn test_custom_merge_scheduler() -> Result<()> {
-  test_not_required_in_rust_lucene!();
+  use crate::core::document::document::Document;
+  use crate::core::index::index_writer::IndexWriter;
+  use crate::core::index::index_writer_config::IndexWriterConfig;
+  use crate::core::index::two_phase_commit::TwoPhaseCommit;
+  use crate::core::store::ByteBuffersDirectory;
+  use crate::core::store::directory::DirEnum;
+  use crate::core::util::close::CloseableRef;
+  use crate::test_framework::core::index::test_add_indexes::CountingSerialMergeScheduler;
+
+  // Use a custom scheduler registered with the test build's MergeSchedulerEnum.
+  let dir = DirEnum::for_test(ByteBuffersDirectory::new());
+  let scheduler = CountingSerialMergeScheduler::default();
+  let mut config = IndexWriterConfig::new()?;
+  config.set_merge_scheduler(scheduler.clone());
+  let writer = IndexWriter::new(dir.clone(), config)?;
+  for _ in 0..2 {
+    writer.add_document(Document::new())?;
+    writer.commit()?;
+  }
+  writer.force_merge(1)?;
+  assert_eq!(1, scheduler.explicit_merges());
+  writer.close()?;
+  dir.close()
 }

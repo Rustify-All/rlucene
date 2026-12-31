@@ -550,6 +550,7 @@ fn test_random_medium() -> Result<()> {
 }
 
 /// Exercise a larger index in nightly runs.
+#[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
 fn test_random_big() -> Result<()> {

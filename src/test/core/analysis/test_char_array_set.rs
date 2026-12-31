@@ -292,9 +292,26 @@ fn test_copy_char_array_set() {
 /// Tests copying from a standard-library set.
 /// The original test checks that additions to the copy leave the source unchanged.
 #[test]
-#[ignore = "Java-only: Rust has no JDK Set implementation or Java collection-copy overload"]
 fn test_copy_jdk_set() -> Result<()> {
-  test_not_required_in_rust_lucene!();
+  let source: std::collections::HashSet<&str> = TEST_STOP_WORDS.iter().copied().collect();
+  let mut copy = CharArraySet::new(false);
+  copy.add_all(&source);
+  assert_eq!(source.len(), copy.size());
+  for &word in TEST_STOP_WORDS {
+    assert!(copy.contains_key_str(word));
+    assert!(!copy.contains_key_str(&word.to_uppercase()));
+  }
+  let extra: Vec<_> = TEST_STOP_WORDS
+    .iter()
+    .map(|word| format!("{word}_1"))
+    .collect();
+  copy.add_all(&extra);
+  for (&word, added) in TEST_STOP_WORDS.iter().zip(&extra) {
+    assert!(copy.contains_key_str(word));
+    assert!(copy.contains_key_str(added));
+    assert!(!source.contains(added.as_str()));
+  }
+  Ok(())
 }
 
 /// Tests the shared `EMPTY_SET` case; [`CharArraySet::empty_set`] returns an owned value.

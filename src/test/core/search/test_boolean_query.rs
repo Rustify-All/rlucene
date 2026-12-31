@@ -1840,11 +1840,30 @@ fn test_query_visitor() -> Result<()> {
   Ok(())
 }
 #[test]
-#[ignore = "Java-only: BooleanQuery clause accessors return immutable Rust slices by type"]
 fn test_clause_sets_immutability() -> Result<()> {
-  // The clause views preserve repeated scoring clauses and deduplicate filters and exclusions.
-  // Immutable slices prevent callers from modifying either view.
-  test_not_required_in_rust_lucene!();
+  let cases = [
+    (Occur::Should, "a", 2),
+    (Occur::Must, "b", 2),
+    (Occur::Filter, "c", 1),
+    (Occur::MustNot, "d", 1),
+  ];
+  let mut builder = Builder::new();
+  for (occur, text, _) in cases {
+    for _ in 0..2 {
+      builder.add(TermQuery::new(Term::from_text("f", text)), occur)?;
+    }
+  }
+  let query = builder.build();
+
+  // Both views are immutable slices. Only filters and exclusions are deduplicated.
+  let all: &[BooleanClause] = query.clauses();
+  assert_eq!(8, all.len());
+  for (occur, _, expected) in cases {
+    let indices: &[usize] = query.get_clauses_idx(occur);
+    assert_eq!(expected, indices.len(), "{occur:?}");
+    assert!(indices.iter().all(|&index| all[index].occur == occur));
+  }
+  Ok(())
 }
 
 struct CollectorManagerImpl<'a, IRC>

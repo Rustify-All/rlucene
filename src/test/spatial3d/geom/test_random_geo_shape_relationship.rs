@@ -18,9 +18,9 @@ use crate::core::util::error::lucene_error::Result;
 use crate::spatial3d::geom::geo_area::{CONTAINS, DISJOINT, GeoArea, OVERLAPS, WITHIN};
 use crate::spatial3d::geom::membership::Membership;
 use crate::test::spatial3d::random_geo_3d_shape_generator::{
-  COLLECTION, CONCAVE_SIMPLE_POLYGON, CONVEX_POLYGON, CONVEX_SIMPLE_POLYGON, Constraints, LINE,
-  POINT, get_empty_constraint, is_concave, random_concave_shape_type, random_convex_shape_type,
-  random_geo_area_shape, random_geo_area_shape_type, random_geo_area_shape_with_constraints,
+  CONCAVE_SIMPLE_POLYGON, CONVEX_POLYGON, CONVEX_SIMPLE_POLYGON, Constraints, LINE, POINT,
+  get_empty_constraint, is_concave, random_convex_shape_type, random_geo_area_shape,
+  random_geo_area_shape_type, random_geo_area_shape_with_constraints,
   random_geo_point_with_constraints, random_geo_shape_with_constraints, random_planet_model,
   random_shape_type,
 };
@@ -180,9 +180,14 @@ fn test_random_with_in() -> Result<()> {
 
 /// Contain a triangle that contains the area. A concave area requires a concave shape.
 // Some constraint combinations can take many minutes.
+#[cfg(feature = "nightly")]
 #[test]
 #[ignore = "nightly"]
 fn test_random_contains() -> Result<()> {
+  use crate::test::spatial3d::random_geo_3d_shape_generator::{
+    COLLECTION, random_concave_shape_type,
+  };
+
   let mut random = random();
   let mut reference_shape_type = CONVEX_SIMPLE_POLYGON;
   let planet_model = random_planet_model(&mut random)?;

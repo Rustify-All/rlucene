@@ -347,9 +347,8 @@ fn test_simple1() -> Result<()> {
 }
 
 #[test]
-#[ignore = "LUCENE-3723: the Java test requires TFIDF similarity"]
 fn test_simple2() -> Result<()> {
-  // When running with --ignored, supply the TF-IDF similarity this test assumes.
+  // Use the TF-IDF similarity this test assumes.
   let test = TestFieldMaskingSpanQuery::before_class(|reader| {
     new_searcher_with_reader_and_similarity(reader, search_similarity(classic_similarity::new()))
   })?;
@@ -453,9 +452,8 @@ fn test_spans1() -> Result<()> {
 }
 
 #[test]
-#[ignore = "LUCENE-3723: the Java test requires TFIDF similarity"]
 fn test_spans2() -> Result<()> {
-  // When running with --ignored, supply the TF-IDF similarity this test assumes.
+  // Use the TF-IDF similarity this test assumes.
   let test = TestFieldMaskingSpanQuery::before_class(|reader| {
     new_searcher_with_reader_and_similarity(reader, search_similarity(classic_similarity::new()))
   })?;

@@ -111,6 +111,7 @@ pub(super) fn random_convex_shape_type<R: Rng + ?Sized>(context: &mut R) -> i32 
 }
 
 /// Selects a concave shape code.
+#[cfg(feature = "nightly")]
 pub(super) fn random_concave_shape_type<R: Rng + ?Sized>(context: &mut R) -> i32 {
   let mut shape_type = random_shape_type(context);
   while !is_concave(shape_type) {

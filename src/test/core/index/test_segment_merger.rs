@@ -64,9 +64,34 @@ use std::sync::Arc;
 struct TestSegmentMerger;
 
 #[test]
-#[ignore = ""]
 fn test() -> Result<()> {
-  test_not_required_in_rust_lucene!();
+  let mut random = random();
+  let merged_dir = new_directory_shared(&mut random)?;
+  let inputs = [
+    new_directory_shared(&mut random)?,
+    new_directory_shared(&mut random)?,
+  ];
+  // The directories and readers are non-null in Rust. Verify that each
+  // input reader opens its own segment and the output directory is separate.
+  assert!(!Arc::ptr_eq(&inputs[0], &inputs[1]));
+  let mut readers = Vec::new();
+  for dir in &inputs {
+    assert!(!Arc::ptr_eq(&merged_dir, dir));
+    let mut doc = Document::new();
+    DocHelper::setup_doc(&mut doc);
+    let info = DocHelper::write_doc(&mut random, dir.clone(), &mut doc)?;
+    let reader = SegmentReader::new(&info, LATEST.major, &new_io_context(&mut random)?)?;
+    assert!(std::ptr::eq(reader.directory(), dir.as_ref()));
+    assert_eq!(1, reader.num_docs()?);
+    readers.push(reader);
+  }
+  for reader in readers {
+    reader.close()?;
+  }
+  for dir in inputs {
+    dir.close()?;
+  }
+  merged_dir.close()
 }
 
 #[test]

@@ -1078,9 +1078,12 @@ fn test_wrapping_as_double_values() -> Result<()> {
   Ok(())
 }
 
-// A ValueSource that yields the score. Identity equality is sufficient for this test.
+// Test sources for the raw score and the non-linear boost-order check.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScoreValueSource(Identity);
+pub enum ScoreValueSource {
+  Raw(Identity),
+  LogPlusFour(Identity),
+}
 
 impl ValueSource for ScoreValueSource {
   type Values<LR: LeafReader> = ScoreValues;
@@ -1090,11 +1093,17 @@ impl ValueSource for ScoreValueSource {
     _searcher: &IndexSearcher<IRC, SIM>,
     _reader_context: &LeafReaderContext<IRC::LeafReader>,
   ) -> Result<ScoreValues> {
-    Ok(ScoreValues { score: None })
+    Ok(ScoreValues {
+      score: None,
+      log_plus_four: matches!(self, Self::LogPlusFour(_)),
+    })
   }
 
   fn description(&self) -> String {
-    "score".into()
+    match self {
+      Self::Raw(_) => "score".into(),
+      Self::LogPlusFour(_) => "ln(score + 4)".into(),
+    }
   }
 }
 
@@ -1113,6 +1122,7 @@ impl Display for ScoreValueSource {
 
 pub struct ScoreValues {
   score: Option<f32>,
+  log_plus_four: bool,
 }
 
 impl FloatDocValues for ScoreValues {
@@ -1130,7 +1140,12 @@ impl FunctionValues for ScoreValues {
   type RangeScorer = ValueSourceScorer<Self, FloatRange>;
 
   fn set_scorer<S: Scorable + ?Sized>(&mut self, scorer: &mut S) -> Result<()> {
-    self.score = Some(scorer.score()?);
+    let raw = scorer.score()?;
+    self.score = Some(if self.log_plus_four {
+      (f64::from(raw) + 4.0).ln() as f32
+    } else {
+      raw
+    });
     Ok(())
   }
 
@@ -1206,7 +1221,7 @@ fn test_scorer_context() -> Result<()> {
   // Boost the score by the value source (which is the score), thus score^2.
   let score_squared_q = FunctionScoreQuery::boost_by_value(
     plain_q.into(),
-    ScoreValueSource(Identity::new())
+    ScoreValueSource::Raw(Identity::new())
       .as_double_values_source()
       .into(),
   );

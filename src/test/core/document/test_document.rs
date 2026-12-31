@@ -202,9 +202,24 @@ fn test_clear_document() -> Result<()> {
 // The Java test attempts to mutate the field list at runtime. Here get_fields
 // returns a shared slice, so the type system rules out that operation.
 #[test]
-#[ignore = "Java-only: Document::get_fields returns an immutable Rust slice by type"]
 fn test_get_fields_immutable() -> Result<()> {
-  test_not_required_in_rust_lucene!();
+  let doc = make_document_with_fields()?;
+  let fields: &[Fields] = doc.get_fields();
+  assert_eq!(10, fields.len());
+  let expected = [
+    "keyword",
+    "text",
+    "unindexed",
+    "unstored",
+    "indexed_not_tokenized",
+  ];
+  for (pair, name) in fields.as_chunks::<2>().0.iter().zip(expected) {
+    for (field, value) in pair.iter().zip(["test1", "test2"]) {
+      assert_eq!(name, field.name());
+      assert_eq!(Some(value), field.string_value()?.as_deref());
+    }
+  }
+  Ok(())
 }
 
 /// Checks `get_values` on a new document before indexing.

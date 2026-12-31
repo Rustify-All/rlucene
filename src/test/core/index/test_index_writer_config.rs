@@ -90,9 +90,47 @@ fn test_defaults() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Java-only: setter bridge methods and return types are inspected through reflection"]
 fn test_setters_chaining() -> Result<()> {
-  test_not_required_in_rust_lucene!();
+  use crate::core::codecs::codec;
+  use crate::core::index::flush_by_ram_or_counts_policy::FlushByRamOrCountsPolicy;
+  use crate::core::index::index_writer_event_listener::NoOpIndexWriterEventListener;
+  use crate::core::index::keep_only_last_commit_deletion_policy::KeepOnlyLastCommitDeletionPolicy;
+  use crate::core::index::tiered_merge_policy::TieredMergePolicy;
+  use crate::core::search::sort::Sort;
+  use crate::core::search::sort_field::{SortField, SortFieldType};
+  use crate::core::util::LATEST;
+  use crate::core::util::info_stream::get_default_info_stream;
+
+  let mut config = IndexWriterConfig::<DirEnum>::new()?;
+  let original = std::ptr::from_mut(&mut config);
+  let sort = Sort::with_fields(vec![SortField::new(Some("sort"), SortFieldType::Long)?])?;
+  // Keep this chain in sync with the public setters on IndexWriterConfig.
+  let chained: &mut IndexWriterConfig<DirEnum> = config
+    .set_ram_buffer_size_mb(32.0)
+    .set_max_buffered_docs(100)
+    .set_use_compound_file(false)
+    .set_merge_policy(TieredMergePolicy::default())
+    .set_flush_policy(FlushByRamOrCountsPolicy::new())
+    .set_info_stream(get_default_info_stream())
+    .set_commit_on_close(false)
+    .set_max_full_flush_merge_wait_millis(500)
+    .set_codec(codec::get_default())
+    .set_open_mode(OpenMode::Create)
+    .set_index_created_version_major(LATEST.major)?
+    .set_index_deletion_policy(KeepOnlyLastCommitDeletionPolicy)
+    .set_index_sort(sort)?
+    .set_merge_scheduler(MergeSchedulerEnum::default())
+    .set_soft_deletes_field("soft")
+    .set_index_writer_event_listener(NoOpIndexWriterEventListener)
+    .set_merged_segment_warmer(None)
+    .set_parent_field("parent")
+    .set_reader_pooling(false)
+    .set_leaf_sorter(None);
+  assert!(std::ptr::eq(original, chained));
+  assert_eq!(100, config.get_max_buffered_docs());
+  assert_eq!(&OpenMode::Create, config.get_open_mode());
+  assert!(!config.get_reader_pooling());
+  Ok(())
 }
 
 #[test]

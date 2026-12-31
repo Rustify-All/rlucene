@@ -167,9 +167,17 @@ fn test_sanity() -> Result<()> {
   Ok(())
 }
 #[test]
-#[ignore = "Java-only: Rust has no java.nio.ByteBuffer position/limit write overload"]
 fn test_write_byte_buffer() -> Result<()> {
-  test_not_required_in_rust_lucene!();
+  let mut random = random();
+  let mut out = ByteBuffersDataOutput::new();
+  let mut bytes = vec![0u8; 1024 * 8 + 10];
+  random.fill(&mut bytes[..]);
+  let offset = random.random_range(0..=100);
+  // The borrowed slice represents the remaining bytes of the source buffer.
+  out.write_bytes(&bytes[offset..])?;
+  assert_eq!(bytes.len() - offset, out.size());
+  assert_eq!(&bytes[offset..], out.get_array_copy());
+  Ok(())
 }
 #[test]
 fn test_large_array_add() -> Result<()> {
@@ -253,9 +261,26 @@ fn test_copy_bytes_on_direct_byte_buffer() -> Result<()> {
   Ok(())
 }
 #[test]
-#[ignore = "Java-only: Rust exposes immutable buffer borrows through the type system"]
 fn test_to_buffer_list_returns_read_only_buffers() -> Result<()> {
-  test_not_required_in_rust_lucene!();
+  let data: [u8; 100] = std::array::from_fn(|i| i as u8);
+  for mut dst in [
+    ByteBuffersDataOutput::new(),
+    ByteBuffersDataOutput::with_reuse(5, 5, false)?,
+  ] {
+    dst.write_bytes_with_len(&data, data.len())?;
+    let (len, views): (usize, Vec<Cursor<&[u8]>>) = dst.to_buffer_list_ref();
+    assert_eq!(data.len(), len);
+    let mut blocks = dst.buffer_slices();
+    let mut bytes = Vec::new();
+    for view in views {
+      assert_eq!(0, view.position());
+      assert!(std::ptr::eq(*view.get_ref(), blocks.next().unwrap()));
+      bytes.extend_from_slice(view.get_ref());
+    }
+    assert!(blocks.next().is_none());
+    assert_eq!(&data[..], &bytes[..len]);
+  }
+  Ok(())
 }
 #[test]
 #[ignore = "Java-only: Rust exposes writable buffer borrows through a distinct mutable API"]

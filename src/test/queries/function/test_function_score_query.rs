@@ -196,8 +196,31 @@ fn test_combining_multiple_query_scores() -> Result<()> {
 
 // Check boosts with a non-distributive score source.
 #[test]
-#[ignore = "requires the Expressions module to evaluate ln(score + 4)"]
-fn test_boosts_are_applied_last() {}
+fn test_boosts_are_applied_last() -> Result<()> {
+  use super::test_value_sources::ScoreValueSource;
+  use crate::core::index::index_reader::Identity;
+  use crate::core::search::boost_query::BoostQuery;
+  use crate::queries::function::value_source::ValueSource;
+
+  // Evaluate the same function as the Java expression without a scripting engine.
+  let source = ScoreValueSource::LogPlusFour(Identity::new());
+  let term = TermQuery::new(Term::from_text(TestFunctionScoreQuery::TEXT_FIELD, "text"));
+  let raw = SEARCHER.search(term.clone(), 5)?;
+  let query = FunctionScoreQuery::new(term.into(), source.as_double_values_source().into());
+  let plain = SEARCHER.search(query.clone(), 5)?;
+  let boosted = SEARCHER.search(BoostQuery::new(Query::from(query), 2.0)?, 5)?;
+  assert_eq!(plain.total_hits().value(), boosted.total_hits().value());
+  for i in 0..5 {
+    let before = &raw.score_docs()[i];
+    let score = &plain.score_docs()[i];
+    let after = &boosted.score_docs()[i];
+    assert_eq!(before.doc, score.doc);
+    assert!(((before.score as f64 + 4.0).ln() - score.score as f64).abs() <= 0.0001);
+    assert_eq!(score.doc, after.doc);
+    assert!((score.score - after.score / 2.0).abs() <= 0.0001);
+  }
+  Ok(())
+}
 
 #[test]
 fn test_truncate_negative_scores() -> Result<()> {
