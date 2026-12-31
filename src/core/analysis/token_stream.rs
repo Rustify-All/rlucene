@@ -14,11 +14,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::classic::classic_analyzer::ClassicAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::keyword_tokenizer::KeywordTokenizer;
 use crate::analysis::common::analysis_impl::core::simple_analyzer::SimpleAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::stop_analyzer::StopAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::unicode_whitespace_analyzer::UnicodeWhitespaceAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzerTS;
+use crate::analysis::common::analysis_impl::email::uax29_url_email_analyzer::UAX29URLEmailAnalyzerTS;
 use crate::core::analysis::dummy::dummy_token_stream::DummyTokenStream;
 #[cfg(not(test))]
 use crate::core::analysis::filtering_token_filter::{
@@ -354,7 +356,7 @@ macro_rules! analyzer_token_streams {
   };
 }
 
-analyzer_token_streams!(TokenStreamEnum8 {
+analyzer_token_streams!(TokenStreamEnum10 {
   builtins {
     Whitespace: A => WhitespaceAnalyzerTS,
     Standard: B => StandardAnalyzerTS,
@@ -362,10 +364,16 @@ analyzer_token_streams!(TokenStreamEnum8 {
     Simple: D => SimpleAnalyzerTS,
     Keyword: E => KeywordTokenizer,
     Stop: F => StopAnalyzerTS,
+    Classic: G => ClassicAnalyzerTS,
+    UAX29URLEmail: H => UAX29URLEmailAnalyzerTS,
   }
-  Dummy: G,
-  Custom: H,
+  Dummy: I,
+  Custom: J,
 });
+
+/// Retains the eight-parameter spelling with the built-in Classic and URL/email streams.
+pub type TokenStreamEnum8<A, B, C, D, E, F, G, H> =
+  TokenStreamEnum10<A, B, C, D, E, F, ClassicAnalyzerTS, UAX29URLEmailAnalyzerTS, G, H>;
 
 /// Retains the seven-parameter spelling with the built-in stop analyzer stream.
 pub type TokenStreamEnum7<A, B, C, D, E, F, G> =

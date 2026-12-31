@@ -18,6 +18,9 @@ use crate::analysis::common::analysis_impl::charfilter::{
   html_strip_char_filter_factory::HTMLStripCharFilterFactory,
   mapping_char_filter_factory::MappingCharFilterFactory,
 };
+use crate::analysis::common::analysis_impl::classic::classic_filter_factory::ClassicFilterFactory;
+use crate::analysis::common::analysis_impl::classic::classic_tokenizer::ClassicTokenizer;
+use crate::analysis::common::analysis_impl::classic::classic_tokenizer_factory::ClassicTokenizerFactory;
 use crate::analysis::common::analysis_impl::core::{
   decimal_digit_filter_factory::DecimalDigitFilterFactory,
   keyword_tokenizer_factory::KeywordTokenizerFactory, letter_tokenizer::LetterTokenizer,
@@ -27,6 +30,8 @@ use crate::analysis::common::analysis_impl::core::{
   upper_case_filter_factory::UpperCaseFilterFactory,
   whitespace_tokenizer_factory::WhitespaceTokenizerFactory,
 };
+use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer::UAX29URLEmailTokenizer;
+use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer_factory::UAX29URLEmailTokenizerFactory;
 use crate::analysis::common::analysis_impl::minhash::min_hash_filter_factory::MinHashFilterFactory;
 use crate::analysis::common::analysis_impl::ngram::{
   edge_n_gram_filter_factory::EdgeNGramFilterFactory,
@@ -89,6 +94,8 @@ fn test() -> Result<()> {
   do_test_tokenizer(initialize(NGramTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new_reverse)?)?;
+  do_test_tokenizer(initialize(ClassicTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(UAX29URLEmailTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(PatternTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(SimplePatternSplitTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(SimplePatternTokenizerFactory::new)?)?;
@@ -101,6 +108,7 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
   do_test_token_filter(initialize(MinHashFilterFactory::new)?)?;
   do_test_token_filter(initialize(NGramFilterFactory::new)?)?;
+  do_test_token_filter(initialize(ClassicFilterFactory::new)?)?;
   do_test_token_filter(initialize(PatternCaptureGroupFilterFactory::new)?)?;
   do_test_token_filter(initialize(PatternReplaceFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(PatternTypingFilterFactory::new)?)?)?;
@@ -212,6 +220,16 @@ impl<S: NGramTokenizerBase + Send + Sync + 'static> From<NGramTokenizer<S>>
   }
 }
 
+impl From<ClassicTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: ClassicTokenizer) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+impl From<UAX29URLEmailTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: UAX29URLEmailTokenizer) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
 impl From<PatternTokenizer> for AnalyzerTokenStreams {
   fn from(tokenizer: PatternTokenizer) -> Self {
     Self::Custom(Box::new(tokenizer))

@@ -14,11 +14,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::classic::classic_analyzer::ClassicAnalyzer;
 use crate::analysis::common::analysis_impl::core::keyword_analyzer::KeywordAnalyzer;
 use crate::analysis::common::analysis_impl::core::simple_analyzer::SimpleAnalyzer;
 use crate::analysis::common::analysis_impl::core::stop_analyzer::StopAnalyzer;
 use crate::analysis::common::analysis_impl::core::unicode_whitespace_analyzer::UnicodeWhitespaceAnalyzer;
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzer;
+use crate::analysis::common::analysis_impl::email::uax29_url_email_analyzer::UAX29URLEmailAnalyzer;
 use crate::core::analysis::reader::{Reader, ReaderEnum, StringReader};
 use crate::core::analysis::reusable_string_reader::ReusableStringReader;
 use crate::core::analysis::standard::standard_analyzer::StandardAnalyzer;
@@ -552,6 +554,8 @@ impl_from_for_enum!(
     StopAnalyzer => Stop,
     UnicodeWhitespaceAnalyzer => UnicodeWhitespace,
     StandardAnalyzer => Standard,
+    ClassicAnalyzer => Classic,
+    UAX29URLEmailAnalyzer => UAX29URLEmail,
 );
 #[cfg(test)]
 impl From<MockAnalyzer> for AnalyzerEnum {
@@ -572,6 +576,8 @@ pub enum AnalyzerEnum {
   Stop(StopAnalyzer),
   UnicodeWhitespace(UnicodeWhitespaceAnalyzer),
   Standard(StandardAnalyzer),
+  Classic(ClassicAnalyzer),
+  UAX29URLEmail(UAX29URLEmailAnalyzer),
   Custom(Box<dyn Analyzer>),
 }
 impl Default for AnalyzerEnum {
@@ -589,6 +595,8 @@ impl Closeable for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.close(),
       AnalyzerEnum::UnicodeWhitespace(v) => v.close(),
       AnalyzerEnum::Standard(v) => v.close(),
+      AnalyzerEnum::Classic(v) => v.close(),
+      AnalyzerEnum::UAX29URLEmail(v) => v.close(),
       AnalyzerEnum::Custom(v) => v.as_mut().close(),
     }
   }
@@ -609,6 +617,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.create_components(field),
       AnalyzerEnum::UnicodeWhitespace(v) => v.create_components(field),
       AnalyzerEnum::Standard(v) => v.create_components(field),
+      AnalyzerEnum::Classic(v) => v.create_components(field),
+      AnalyzerEnum::UAX29URLEmail(v) => v.create_components(field),
       AnalyzerEnum::Custom(v) => v.create_components(field),
     }
   }
@@ -628,6 +638,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.stored_value(),
       AnalyzerEnum::UnicodeWhitespace(v) => v.stored_value(),
       AnalyzerEnum::Standard(v) => v.stored_value(),
+      AnalyzerEnum::Classic(v) => v.stored_value(),
+      AnalyzerEnum::UAX29URLEmail(v) => v.stored_value(),
       AnalyzerEnum::Custom(v) => v.stored_value(),
     }
   }
@@ -644,6 +656,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::UnicodeWhitespace(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::Standard(v) => v.normalize_from_ts(field_name, in_),
+      AnalyzerEnum::Classic(v) => v.normalize_from_ts(field_name, in_),
+      AnalyzerEnum::UAX29URLEmail(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::Custom(v) => v.normalize_from_ts(field_name, in_),
     }
   }
@@ -660,6 +674,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.token_stream(field_name, input),
       AnalyzerEnum::UnicodeWhitespace(v) => v.token_stream(field_name, input),
       AnalyzerEnum::Standard(v) => v.token_stream(field_name, input),
+      AnalyzerEnum::Classic(v) => v.token_stream(field_name, input),
+      AnalyzerEnum::UAX29URLEmail(v) => v.token_stream(field_name, input),
       AnalyzerEnum::Custom(v) => v.token_stream(field_name, input),
     }
   }
@@ -676,6 +692,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::UnicodeWhitespace(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::Standard(v) => v.token_stream_from_text(field_name, text),
+      AnalyzerEnum::Classic(v) => v.token_stream_from_text(field_name, text),
+      AnalyzerEnum::UAX29URLEmail(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::Custom(v) => v.token_stream_from_text(field_name, text),
     }
   }
@@ -688,6 +706,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.normalize(field_name, text),
       AnalyzerEnum::UnicodeWhitespace(v) => v.normalize(field_name, text),
       AnalyzerEnum::Standard(v) => v.normalize(field_name, text),
+      AnalyzerEnum::Classic(v) => v.normalize(field_name, text),
+      AnalyzerEnum::UAX29URLEmail(v) => v.normalize(field_name, text),
       AnalyzerEnum::Custom(v) => v.normalize(field_name, text),
     }
   }
@@ -700,6 +720,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::UnicodeWhitespace(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::Standard(v) => v.init_reader(_filed_name, reader),
+      AnalyzerEnum::Classic(v) => v.init_reader(_filed_name, reader),
+      AnalyzerEnum::UAX29URLEmail(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::Custom(v) => v.init_reader(_filed_name, reader),
     }
   }
@@ -712,6 +734,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::UnicodeWhitespace(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::Standard(v) => v.init_reader_for_normalization(_filed_name, reader),
+      AnalyzerEnum::Classic(v) => v.init_reader_for_normalization(_filed_name, reader),
+      AnalyzerEnum::UAX29URLEmail(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::Custom(v) => v.init_reader_for_normalization(_filed_name, reader),
     }
   }
@@ -724,6 +748,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.attribute_factory(field_name),
       AnalyzerEnum::UnicodeWhitespace(v) => v.attribute_factory(field_name),
       AnalyzerEnum::Standard(v) => v.attribute_factory(field_name),
+      AnalyzerEnum::Classic(v) => v.attribute_factory(field_name),
+      AnalyzerEnum::UAX29URLEmail(v) => v.attribute_factory(field_name),
       AnalyzerEnum::Custom(v) => v.attribute_factory(field_name),
     }
   }
@@ -736,6 +762,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::UnicodeWhitespace(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::Standard(v) => v.get_position_increment_gap(field_name),
+      AnalyzerEnum::Classic(v) => v.get_position_increment_gap(field_name),
+      AnalyzerEnum::UAX29URLEmail(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::Custom(v) => v.get_position_increment_gap(field_name),
     }
   }
@@ -748,6 +776,8 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Stop(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::UnicodeWhitespace(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Standard(v) => v.get_offset_gap(field_name),
+      AnalyzerEnum::Classic(v) => v.get_offset_gap(field_name),
+      AnalyzerEnum::UAX29URLEmail(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Custom(v) => v.get_offset_gap(field_name),
     }
   }
@@ -760,6 +790,8 @@ impl Analyzer for AnalyzerEnum {
       Self::Stop(v) => v.fmt_analyzer(f),
       Self::UnicodeWhitespace(v) => v.fmt_analyzer(f),
       Self::Standard(v) => v.fmt_analyzer(f),
+      Self::Classic(v) => v.fmt_analyzer(f),
+      Self::UAX29URLEmail(v) => v.fmt_analyzer(f),
       Self::Custom(v) => v.fmt_analyzer(f),
     }
   }
@@ -939,7 +971,7 @@ impl ReuseStrategy for PerFieldReuseStrategy {
 pub struct TokenStreamComponents {
   /// The outermost filter, or the tokenizer itself when there are no filters.
   sink: Arc<Mutex<AnalyzerTokenStreams>>,
-  // Shared with the standard analyzer so cached components see later changes.
+  // Shared with the analyzer so cached components see later changes.
   max_token_length: Option<Arc<AtomicUsize>>,
   // An explicit reader consumer takes precedence over the built-in tokenizer paths.
   source: Option<Arc<ReaderSource>>,
@@ -948,9 +980,8 @@ type ReaderSource = dyn Fn(ReaderEnum) -> Result<()> + Send + Sync;
 
 impl TokenStreamComponents {
   /// Creates components from the final stream, which may be a bare
-  /// tokenizer. A standard stream requires `max_token_length` each time
-  /// a reader is installed. Whitespace and custom streams configure their
-  /// own sources.
+  /// tokenizer. Standard, Classic and UAX29 URL/email streams require a
+  /// token length limit when a reader is installed.
   pub fn new<T>(sink: T, max_token_length: Option<usize>) -> Self
   where
     T: Into<AnalyzerTokenStreams>,
@@ -962,7 +993,7 @@ impl TokenStreamComponents {
   }
 
   // Keep the live token length setting with the sink across reader changes.
-  pub(super) fn with_max_token_length(
+  pub(crate) fn with_max_token_length(
     sink: AnalyzerTokenStreams,
     max_token_length: Option<Arc<AtomicUsize>>,
   ) -> Self {
@@ -1001,10 +1032,21 @@ impl TokenStreamComponents {
     })
   }
 
-  /// Borrows the sink exclusively, installs `reader` through the source and returns the guard.
-  /// The built-in standard tokenizer reads the current shared length limit before accepting the
-  /// reader. The caller still has to reset the stream. Fails if the sink is already borrowed, the
-  /// source rejects the reader, or the required length setting is missing or invalid.
+  // Refresh the limit on every reuse, even for components created before the setting changed.
+  fn max_token_length(&self) -> Result<usize> {
+    let length = self
+      .max_token_length
+      .as_ref()
+      .ok_or_else(|| LuceneError::illegal_state("max_token_length is not set"))?;
+    Ok(length.load(Ordering::Relaxed))
+  }
+
+  /// Borrows the sink exclusively, installs the reader and returns the guard.
+  /// Standard, Classic and UAX29 URL/email tokenizers read the current length
+  /// limit before accepting the reader. The caller still has to reset the stream.
+  ///
+  /// Fails if the sink is already borrowed, the source rejects the reader,
+  /// or a required token length limit is missing or invalid.
   fn set_reader(
     &mut self,
     reader: ReaderEnum,
@@ -1017,13 +1059,7 @@ impl TokenStreamComponents {
     match &mut *sink {
       AnalyzerTokenStreams::Standard(ts) => {
         let src = &mut ts.base.input.token_filter_base.input;
-        let max_token_length = self
-          .max_token_length
-          .as_ref()
-          .ok_or_else(|| LuceneError::illegal_state("max_token_length is not set"))?;
-        // Refresh the limit on every reuse, even if this thread created its components before the
-        // analyzer setting changed.
-        src.set_max_token_length(max_token_length.load(Ordering::Relaxed))?;
+        src.set_max_token_length(self.max_token_length()?)?;
         src.set_reader(reader)?;
       },
       AnalyzerTokenStreams::Whitespace(ts) => {
@@ -1040,6 +1076,16 @@ impl TokenStreamComponents {
       },
       AnalyzerTokenStreams::UnicodeWhitespace(ts) => {
         ts.set_reader(reader)?;
+      },
+      AnalyzerTokenStreams::Classic(ts) => {
+        let src = &mut ts.base.input.token_filter_base.input.base.input;
+        src.set_max_token_length(self.max_token_length()?)?;
+        src.set_reader(reader)?;
+      },
+      AnalyzerTokenStreams::UAX29URLEmail(ts) => {
+        let src = &mut ts.base.input.token_filter_base.input;
+        src.set_max_token_length(self.max_token_length()?)?;
+        src.set_reader(reader)?;
       },
       AnalyzerTokenStreams::Custom(ts) => {
         ts.set_reader(reader)?;

@@ -16,4 +16,6 @@
  */
 //! Support for testing components of `StandardAnalyzer`.
 
+pub mod emoji_tokenization_test_unicode_12_1;
 pub mod test_standard_analyzer;
+pub mod word_break_test_unicode_12_1_0;

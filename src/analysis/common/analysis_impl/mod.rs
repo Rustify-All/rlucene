@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 pub mod charfilter;
+pub mod classic;
 pub mod core;
+pub mod email;
 pub mod en;
 pub mod fr;
 pub mod minhash;
