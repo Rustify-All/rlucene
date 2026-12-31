@@ -1600,19 +1600,25 @@ where
   )
 }
 pub fn check_analysis_consistenc3<R, A>(
-  _random: &mut R,
-  _a: &A,
-  _use_char_filter: bool,
-  _text: &str,
-  _graph_offsets_are_correct: bool,
-  _field: Option<&mut Field>,
+  random: &mut R,
+  a: &A,
+  use_char_filter: bool,
+  text: &str,
+  graph_offsets_are_correct: bool,
+  field: Option<&mut Field>,
 ) -> Result<()>
 where
   R: Rng + ?Sized,
   A: Analyzer,
 {
-  // TODO: Implement this entry point for the consistency checks.
-  Ok(())
+  check_analysis_consistency(
+    random,
+    a,
+    use_char_filter,
+    text,
+    graph_offsets_are_correct,
+    field,
+  )
 }
 
 fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(

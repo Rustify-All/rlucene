@@ -222,7 +222,7 @@ fn is_token_char(non_token_chars: &str, code_point: char) -> bool {
   true
 }
 
-fn test_n_grams_with_edges(
+pub(super) fn test_n_grams_with_edges(
   min_gram: i32,
   max_gram: i32,
   s: &str,

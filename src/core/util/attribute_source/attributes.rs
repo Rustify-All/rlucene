@@ -1006,6 +1006,14 @@ impl AttributeSource for Attributes {
 }
 
 impl TokenStreamAttributes for Attributes {
+  fn capture_state(&self) -> Result<Option<State>> {
+    Attributes::capture_state(self)
+  }
+
+  fn restore_state(&mut self, state: Option<&State>) -> Result<()> {
+    Attributes::restore_state(self, state)
+  }
+
   #[inline]
   fn has_attribute(&self, key: AttributeKey) -> bool {
     if self.packed_token().is_some() {
@@ -1068,6 +1076,24 @@ impl TokenStreamAttributes for Attributes {
 }
 
 impl TokenStreamAttributes for PackedTokenAttribute {
+  fn capture_state(&self) -> Result<Option<State>> {
+    let mut implementations = SmallVec::new();
+    implementations.push(Implementation::PackedToken {
+      attribute: self.clone(),
+      complete: true,
+    });
+    Ok(Some(State(implementations)))
+  }
+
+  fn restore_state(&mut self, state: Option<&State>) -> Result<()> {
+    if let Some(state) = state {
+      for source in &state.0 {
+        source.access().copy_to(self)?;
+      }
+    }
+    Ok(())
+  }
+
   #[inline]
   fn has_attribute(&self, key: AttributeKey) -> bool {
     PACKED_INTERFACES.contains(&key)

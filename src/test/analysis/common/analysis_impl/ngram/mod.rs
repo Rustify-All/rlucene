@@ -14,4 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod test_edge_n_gram_token_filter;
+pub(crate) mod test_edge_n_gram_tokenizer;
+pub(crate) mod test_n_gram_filters;
+pub(crate) mod test_n_gram_token_filter;
 pub(crate) mod test_n_gram_tokenizer;

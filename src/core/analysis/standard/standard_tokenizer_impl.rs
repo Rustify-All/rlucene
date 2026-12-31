@@ -464,8 +464,8 @@ pub const YYINITIAL: i32 = 0;
 /// [JFlex issue 222](https://github.com/jflex-de/jflex/issues/222).
 #[derive(Debug, Clone)]
 pub struct StandardTokenizerImpl {
-  /// Input from which the scanner reads characters.
-  zz_reader: ReaderEnum,
+  /// The scanner's reader also owns the offset corrections recorded while reading.
+  pub(super) zz_reader: ReaderEnum,
   /// Text to be matched and source of the string returned by [`Self::yytext`].
   zz_buffer: Vec<char>,
   /// Current position in the character buffer.

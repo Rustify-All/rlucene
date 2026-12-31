@@ -23,6 +23,13 @@ use crate::analysis::common::analysis_impl::core::{
   upper_case_filter_factory::UpperCaseFilterFactory,
   whitespace_tokenizer_factory::WhitespaceTokenizerFactory,
 };
+use crate::analysis::common::analysis_impl::ngram::{
+  edge_n_gram_filter_factory::EdgeNGramFilterFactory,
+  edge_n_gram_tokenizer_factory::EdgeNGramTokenizerFactory,
+  n_gram_filter_factory::NGramFilterFactory,
+  n_gram_tokenizer::{NGramTokenizer, NGramTokenizerBase},
+  n_gram_tokenizer_factory::NGramTokenizerFactory,
+};
 use crate::analysis::common::analysis_impl::util::elision_filter_factory::ElisionFilterFactory;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
@@ -53,14 +60,18 @@ struct TestFactories;
 #[test]
 #[cfg_attr(not(feature = "nightly"), ignore = "nightly")]
 fn test() -> Result<()> {
+  do_test_tokenizer(initialize(EdgeNGramTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(KeywordTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(LetterTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(NGramTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(WhitespaceTokenizerFactory::new)?)?;
 
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
+  do_test_token_filter(initialize(EdgeNGramFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(ElisionFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
+  do_test_token_filter(initialize(NGramFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(UpperCaseFilterFactory::new)?)?;
@@ -150,6 +161,14 @@ impl TokenizerFactory for AssertingTokenizer {
 // Only bare tokenizers without a built-in stream variant need a custom sink.
 impl From<CharTokenizer<LetterTokenizer>> for AnalyzerTokenStreams {
   fn from(tokenizer: CharTokenizer<LetterTokenizer>) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+
+impl<S: NGramTokenizerBase + Send + Sync + 'static> From<NGramTokenizer<S>>
+  for AnalyzerTokenStreams
+{
+  fn from(tokenizer: NGramTokenizer<S>) -> Self {
     Self::Custom(Box::new(tokenizer))
   }
 }

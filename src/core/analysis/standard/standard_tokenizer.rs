@@ -118,7 +118,6 @@ impl StandardTokenizer<Attributes> {
       .packed_token_mut()?;
     Some(StandardPackedStream {
       state: &mut self.state,
-      input: &self.tokenizer_base.input,
       att,
     })
   }
@@ -172,7 +171,6 @@ impl StandardTokenizerState {
   #[inline(always)]
   fn scan_token<A: AttributeSource>(
     &mut self,
-    input: &ReaderEnum,
     att: &mut A,
     set_type: impl Fn(&mut A, &'static str) -> Result<()>,
   ) -> Result<bool> {
@@ -189,6 +187,7 @@ impl StandardTokenizerState {
         self.scanner.get_text(att)?;
         let start = self.scanner.yychar();
         let end = start + length as i32;
+        let input = &self.scanner.zz_reader;
         att.set_offset(input.correct_offset(start), input.correct_offset(end))?;
         set_type(
           att,
@@ -205,9 +204,10 @@ impl StandardTokenizerState {
   }
 
   #[inline]
-  fn finish<A: AttributeSource>(&self, input: &ReaderEnum, att: &mut A) -> Result<()> {
+  fn finish<A: AttributeSource>(&self, att: &mut A) -> Result<()> {
     att.end_attributes();
     // Set the final offset.
+    let input = &self.scanner.zz_reader;
     let final_offset =
       input.correct_offset(self.scanner.yychar() + self.scanner.match_length_units as i32);
     att.set_offset(final_offset, final_offset)?;
@@ -221,7 +221,6 @@ impl StandardTokenizerState {
 #[cfg(not(test))]
 struct StandardPackedStream<'a> {
   state: &'a mut StandardTokenizerState,
-  input: &'a ReaderEnum,
   att: &'a mut PackedTokenAttribute,
 }
 
@@ -241,11 +240,11 @@ impl TokenStream for StandardPackedStream<'_> {
     self.att.clear_attributes()?;
     self
       .state
-      .scan_token(self.input, self.att, PackedTokenAttribute::set_static_type)
+      .scan_token(self.att, PackedTokenAttribute::set_static_type)
   }
 
   fn end(&mut self) -> Result<()> {
-    self.state.finish(self.input, self.att)
+    self.state.finish(self.att)
   }
 
   #[inline]
@@ -277,24 +276,22 @@ impl<A: TokenStreamAttributes> TokenStream for StandardTokenizer<A> {
   fn increment_token(&mut self) -> Result<bool> {
     // Select the registered implementations for this call, including after
     // a caller replaces the attribute source.
-    let input = &self.tokenizer_base.input;
     let source = &mut self.tokenizer_base.token_stream_base.att;
     if let Some(att) = source.clear_and_get_packed_for_tokenizer(REQUIRED_ATTRIBUTES)? {
       self
         .state
-        .scan_token(input, att, PackedTokenAttribute::set_static_type)
+        .scan_token(att, PackedTokenAttribute::set_static_type)
     } else {
       self
         .state
-        .scan_token(input, source, |att, token_type| att.set_type(token_type))
+        .scan_token(source, |att, token_type| att.set_type(token_type))
     }
   }
 
   fn end(&mut self) -> Result<()> {
-    self.state.finish(
-      &self.tokenizer_base.input,
-      &mut self.tokenizer_base.token_stream_base.att,
-    )
+    self
+      .state
+      .finish(&mut self.tokenizer_base.token_stream_base.att)
   }
 
   fn reset(&mut self) -> Result<()> {
@@ -321,6 +318,10 @@ impl<A: TokenStreamAttributes> TokenStream for StandardTokenizer<A> {
 }
 
 impl<A: TokenStreamAttributes> Tokenizer for StandardTokenizer<A> {
+  fn correct_offset(&self, current_off: i32) -> i32 {
+    self.state.scanner.zz_reader.correct_offset(current_off)
+  }
+
   fn get_tokenizer_base_mut(&mut self) -> &mut TokenizerBase<A> {
     &mut self.tokenizer_base
   }

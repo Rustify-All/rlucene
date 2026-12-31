@@ -31,7 +31,7 @@ use crate::core::analysis::token_attributes::bytes_term_attribute_impl::BytesTer
 use crate::core::analysis::token_attributes::packed_token_attribute_impl::{
   PackedTokenAttribute, PackedTokenAttributeImpl,
 };
-use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes, State};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::impl_from_for_enum;
@@ -48,6 +48,16 @@ pub trait TokenStreamAttributes: AttributeSource {
 
   /// Registers the payload attribute where the source permits registration.
   fn ensure_payload_attribute(&mut self) {}
+
+  /// Captures all attributes for filters emitting several tokens per input token.
+  fn capture_state(&self) -> Result<Option<State>> {
+    Err(LuceneError::unsupported_operation("capture_state"))
+  }
+
+  /// Restores the attributes of a previously captured token.
+  fn restore_state(&mut self, _state: Option<&State>) -> Result<()> {
+    Err(LuceneError::unsupported_operation("restore_state"))
+  }
 
   /// Prepares attributes for indexing and reports whether term bytes are supplied.
   fn ensure_indexing_attributes(&mut self) -> bool {

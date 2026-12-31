@@ -95,6 +95,11 @@ impl AbstractAnalysisFactory {
     )))
   }
 
+  /// Removes a required decimal integer parameter.
+  pub fn require_int(args: &mut HashMap<String, String>, name: &str) -> Result<i32> {
+    Self::parse_int(&Self::require(args, name)?)
+  }
+
   /// Removes a decimal integer parameter or returns its default.
   pub fn get_int(
     args: &mut HashMap<String, String>,
@@ -104,6 +109,10 @@ impl AbstractAnalysisFactory {
     let Some(value) = args.remove(name) else {
       return Ok(default_value);
     };
+    Self::parse_int(&value)
+  }
+
+  fn parse_int(value: &str) -> Result<i32> {
     let parsed = if value.is_ascii() {
       value.parse()
     } else {
