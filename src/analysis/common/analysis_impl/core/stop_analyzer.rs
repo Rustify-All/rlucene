@@ -63,6 +63,8 @@ impl StopWordAnalyzerBase for StopAnalyzer {
 }
 
 impl Analyzer for StopAnalyzer {
+  /// Creates a letter tokenizer followed by lowercasing and stop-word removal. Each stream shares
+  /// the analyzer’s stop set.
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     let source = LetterTokenizer::new()?;
     Ok(TokenStreamComponents::new(
@@ -71,6 +73,7 @@ impl Analyzer for StopAnalyzer {
     ))
   }
 
+  /// Lowercases a single term without splitting it or removing stop words.
   fn normalize_from_ts(
     &self,
     _field_name: &str,

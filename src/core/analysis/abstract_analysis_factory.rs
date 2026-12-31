@@ -23,10 +23,13 @@ use crate::core::util::resource_loader::ResourceLoader;
 use crate::core::util::version::{LATEST, Version};
 use std::collections::{HashMap, HashSet};
 
-/// Common argument handling for analysis factories.
+/// Shared argument handling for tokenizer, token filter and character filter factories. The
+/// helpers consume common settings and let each factory extract its own options.
 #[derive(Debug)]
 pub struct AbstractAnalysisFactory {
+  // Unmodified configuration, including any common factory options.
   original_args: HashMap<String, String>,
+  // Compatibility version, defaulting to the latest supported version.
   lucene_match_version: Version,
 }
 
@@ -52,6 +55,7 @@ impl AbstractAnalysisFactory {
     } else {
       LATEST.clone()
     };
+    // Consume the implementation and service names used by serialized configurations.
     args.remove("class");
     args.remove("name");
     Ok(Self {
@@ -186,7 +190,8 @@ impl AbstractAnalysisFactory {
     })
   }
 
-  /// Merges one or more UTF-8 lists, skipping blank lines and comments.
+  /// Merges UTF-8 word lists from comma-separated resource names into a set with the requested
+  /// case sensitivity. Skips blank lines and `#` comments. Returns `None` for an empty file list.
   pub fn get_word_set<L: ResourceLoader + ?Sized>(
     loader: &L,
     word_files: &str,
@@ -209,7 +214,8 @@ impl AbstractAnalysisFactory {
     WordlistLoader::get_lines(loader.open_resource(resource)?)
   }
 
-  /// Merges one or more Snowball stop lists.
+  /// Loads a comma-separated list of Snowball resources into one set with the requested case
+  /// sensitivity. A vertical bar introduces a comment. Returns `None` for an empty file list.
   pub fn get_snowball_word_set<L: ResourceLoader + ?Sized>(
     loader: &L,
     word_files: &str,
@@ -227,7 +233,7 @@ impl AbstractAnalysisFactory {
     Ok(Some(words))
   }
 
-  /// Splits a list of file names at unescaped commas.
+  /// Splits file names at unescaped commas. Use `\,` for a comma in a file name.
   pub fn split_file_names(file_names: &str) -> Vec<String> {
     Self::split_at(',', file_names)
   }
@@ -258,6 +264,7 @@ impl AbstractAnalysisFactory {
     result
   }
 
+  /// Rejects any parameters left after the factory has consumed its supported options.
   pub(crate) fn reject_unknown(args: &HashMap<String, String>) -> Result<()> {
     if !args.is_empty() {
       let unknown = args

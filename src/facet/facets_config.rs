@@ -18,26 +18,28 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-/// Per-dimension facet configuration. Applications must use the same settings
-/// for indexing and searching because these settings are not stored in the index.
+/// Per-dimension facet configuration. By default a dimension is flat and single-valued, and a
+/// count for the entire dimension is optional. Use the same settings for indexing and searching
+/// because the index does not store them.
 #[derive(Default)]
 pub struct FacetsConfig {
   field_types: HashMap<String, DimConfig>,
   default_dim_config: DimConfig,
 }
 
-/// Controls which dimension and subpath terms are indexed for drill-down.
+/// Controls drill-down terms. The examples use slashes to show the logical components of
+/// `a/foo/bar/baz`. The encoded terms use [`FacetsConfig::DELIM_CHAR`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrillDownTermsIndexing {
   /// Index no drill-down terms, including the full path.
   None,
-  /// Index only the full path.
+  /// Index only `a/foo/bar/baz`.
   FullPathOnly,
-  /// Index subpaths and the full path, excluding the dimension itself.
+  /// Index `a/foo`, `a/foo/bar` and `a/foo/bar/baz`, excluding the dimension itself.
   AllPathsNoDim,
-  /// Index the dimension and full path, excluding intermediate subpaths.
+  /// Index `a` and `a/foo/bar/baz`, skipping the intermediate subpaths.
   DimensionAndFullPath,
-  /// Index the dimension, subpaths and full path.
+  /// Index the dimension `a` and every prefix through `a/foo/bar/baz`. This is the default.
   All,
 }
 
@@ -80,7 +82,9 @@ impl FacetsConfig {
     Self::default()
   }
 
-  /// Set the fallback for dimensions that have not been explicitly configured.
+  /// Choose a fallback for dimensions whose names may be unknown in advance. For example, treat
+  /// unconfigured dimensions as multi-valued. The first setter for a dimension creates a separate
+  /// entry from `DimConfig::default()`.
   pub fn with_default_dim_config(default_dim_config: DimConfig) -> Self {
     Self {
       field_types: HashMap::new(),
@@ -88,6 +92,7 @@ impl FacetsConfig {
     }
   }
 
+  // Return the fallback used for dimensions with no explicit entry.
   fn get_default_dim_config(&self) -> &DimConfig {
     &self.default_dim_config
   }
@@ -159,7 +164,8 @@ impl FacetsConfig {
     &self.field_types
   }
 
-  /// Separates path components in a drill-down term.
+  /// Separates components in a drill-down term. Use [`Self::path_to_string`] when constructing
+  /// terms so that reserved characters within labels are escaped.
   pub const DELIM_CHAR: char = '\u{001f}';
   // Escape occurrences of the separator and escape character inside labels.
   const ESCAPE_CHAR: char = '\u{001e}';
@@ -177,7 +183,8 @@ impl FacetsConfig {
     Self::path_to_string_with_length(path, path.len())
   }
 
-  /// Encode the first `length` components of a path.
+  /// Encode the first `length` components. A zero length produces an empty term. An empty
+  /// component or a length greater than the number of components returns an error.
   pub fn path_to_string_with_length<S: AsRef<str>>(path: &[S], length: usize) -> Result<String> {
     if length == 0 {
       return Ok(String::new());

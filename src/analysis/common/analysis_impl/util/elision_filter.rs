@@ -23,13 +23,16 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Strips a recognized article and the first apostrophe from a term.
+/// Removes [elisions](https://fr.wikipedia.org/wiki/Élision) by stripping a recognized article
+/// and the first straight or curly apostrophe. For example, `l'avion` becomes `avion` when `l` is
+/// an article.
 pub struct ElisionFilter<T> {
   token_filter_base: TokenFilterBase<T>,
   articles: Arc<CharArraySet>,
 }
 
 impl<T: TokenStream> ElisionFilter<T> {
+  /// Filters the input using the supplied set of articles.
   pub fn new(mut input: T, articles: Arc<CharArraySet>) -> Self {
     input
       .get_attribute_source_mut()
@@ -43,6 +46,7 @@ impl<T: TokenStream> ElisionFilter<T> {
 
 impl<T: TokenStream> TokenStream for ElisionFilter<T> {
   type Attrs = T::Attrs;
+  /// Removes a matching prefix in the term buffer while preserving the token’s offsets.
   fn increment_token(&mut self) -> Result<bool> {
     if self.token_filter_base.input.increment_token()? {
       let term_att = self.token_filter_base.input.get_attribute_source_mut();

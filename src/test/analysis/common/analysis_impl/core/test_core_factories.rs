@@ -29,6 +29,7 @@ use crate::test_framework::core::analysis::base_token_stream_test_case::{
 #[allow(dead_code)] // for quick search
 struct TestCoreFactories;
 
+// The keyword factory should keep the entire input together.
 #[test]
 fn test_keyword_tokenizer() -> Result<()> {
   let reader = StringReader::new("What's this thing do?");
@@ -37,6 +38,7 @@ fn test_keyword_tokenizer() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["What's this thing do?"])
 }
 
+// Whitespace delimits terms produced by the whitespace factory.
 #[test]
 fn test_whitespace_tokenizer() -> Result<()> {
   let reader = StringReader::new("What's this thing do?");
@@ -46,6 +48,7 @@ fn test_whitespace_tokenizer() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["What's", "this", "thing", "do?"])
 }
 
+// The letter factory should split on nonletters.
 #[test]
 fn test_letter_tokenizer() -> Result<()> {
   let reader = StringReader::new("What's this thing do?");
@@ -55,6 +58,7 @@ fn test_letter_tokenizer() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["What", "s", "this", "thing", "do"])
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let expected = tokenizer_factory(WhitespaceTokenizerFactory::new, &["bogusArg", "bogusValue"])

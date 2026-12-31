@@ -34,8 +34,9 @@ pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   field_type
 });
 
-/// A facet label associated with an arbitrary byte sequence. Custom associations
-/// require a corresponding aggregation implementation at search time.
+/// Adds a facet label with an arbitrary byte sequence to a document. At search time a custom
+/// aggregation must understand that encoding. For numeric values, `IntAssociationFacetField` and
+/// `FloatAssociationFacetField` define standard four-byte encodings.
 pub struct AssociationFacetField {
   pub(in crate::facet) parent_field: Field<&'static FieldType>,
   /// Dimension for this field.

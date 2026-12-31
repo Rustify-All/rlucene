@@ -23,7 +23,9 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// The first matching rule supplies both the token type and flags.
+/// The first matching rule sets the token type and flags. Its template can use captured text to
+/// construct the type. Later filters can use the type for synonyms or the flags to discard the
+/// original. This filter leaves the term itself unchanged.
 pub struct PatternTypingFilter<T> {
   base: TokenFilterBase<T>,
   rules: Arc<[PatternTypingRule]>,
@@ -56,6 +58,8 @@ impl<T: TokenStream> TokenStream for PatternTypingFilter<T> {
     self.text.clear();
     self.text.extend(&buffer[..len]);
     for rule in self.rules.iter() {
+      // Reuse the output string for the first replacement. Unmatched text remains part of the
+      // type.
       if rule
         .pattern
         .replace(&self.text, &rule.type_template, false, &mut self.type_name)?
@@ -96,6 +100,7 @@ impl<T: TokenStream> Closeable for PatternTypingFilter<T> {
   }
 }
 
+/// A pattern, the flag bits to set on a match and a template for the new type.
 #[derive(Clone, Debug)]
 pub struct PatternTypingRule {
   pub pattern: Pattern,

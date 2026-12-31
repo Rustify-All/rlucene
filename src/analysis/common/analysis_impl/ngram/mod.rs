@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Character n-gram tokenization.
+//! Character n-gram tokenizers and filters for leading or overlapping grams.
 
 pub mod edge_n_gram_filter_factory;
 pub mod edge_n_gram_token_filter;

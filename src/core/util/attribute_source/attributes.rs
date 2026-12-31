@@ -1084,6 +1084,8 @@ impl TokenStreamAttributes for Attributes {
 
 impl TokenStreamAttributes for PackedTokenAttribute {
   fn capture_state(&self) -> Result<Option<State>> {
+    // One packed implementation holds all the attributes of this source. Snapshot it once for all
+    // its interfaces.
     let mut implementations = SmallVec::new();
     implementations.push(Implementation::PackedToken {
       attribute: self.clone(),
@@ -1094,6 +1096,7 @@ impl TokenStreamAttributes for PackedTokenAttribute {
 
   fn restore_state(&mut self, state: Option<&State>) -> Result<()> {
     if let Some(state) = state {
+      // Copy into the existing destination, leaving unrelated attributes alone.
       for source in &state.0 {
         source.access().copy_to(self)?;
       }

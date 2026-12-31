@@ -25,7 +25,10 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::HashMap;
 
-/// Creates whitespace tokenizers using Java or Unicode whitespace rules.
+/// Creates whitespace tokenizers. The default `rule=java` uses `Character.isWhitespace`
+/// semantics. Set `rule=unicode` to split on Unicode `White_Space` instead. The optional
+/// `maxTokenLen` defaults to 255 UTF-16 units and accepts 1 through 1,048,576. For example, use
+/// `rule=unicode` with `maxTokenLen=256`.
 #[derive(Debug)]
 pub struct WhitespaceTokenizerFactory {
   /// Original configuration and compatibility version.

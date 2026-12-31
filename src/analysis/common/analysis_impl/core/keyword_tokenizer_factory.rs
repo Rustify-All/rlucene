@@ -22,7 +22,9 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::HashMap;
 
-/// Factory for [`KeywordTokenizer`].
+/// Creates a [`KeywordTokenizer`] that reads the whole input as a single token. The optional
+/// `maxTokenLen` sets the initial buffer size, defaulting to 256. Values from 1 through 1,048,576
+/// are accepted. Longer input grows the buffer.
 #[derive(Debug)]
 pub struct KeywordTokenizerFactory {
   /// Original configuration and compatibility version.

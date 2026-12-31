@@ -23,14 +23,19 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates minimum-hash filters with configurable bucket rotation.
+/// Creates [`MinHashFilter`] streams. Defaults are one hash variant, 512 buckets per variant and
+/// one retained value per bucket. Normalization passes through unchanged.
 #[derive(Debug)]
 pub struct MinHashFilterFactory {
   pub base: AbstractAnalysisFactory,
   config: MinHashConfig,
 }
 impl MinHashFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "minHash";
+  /// Parses `hashCount`, `bucketCount` and `hashSetSize` as positive counts. The optional
+  /// `withRotation` defaults to true for multiple buckets and is effective only for single-value
+  /// buckets.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let hash_count = AbstractAnalysisFactory::get_int(args, "hashCount", DEFAULT_HASH_COUNT)?;
@@ -43,6 +48,7 @@ impl MinHashFilterFactory {
     let config = MinHashConfig::new(hash_count, bucket_count, hash_set_size, with_rotation)?;
     Ok(Self { base, config })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

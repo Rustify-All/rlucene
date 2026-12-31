@@ -56,6 +56,8 @@ fn test_longer_replacement() -> Result<()> {
     "XXabcccabcccYY",
   )?;
   check_output("abcabcYY", "abc", "abcde", "abcdeabcdeYY", "abcccabcccYY")?;
+  // An insertion at offset zero has no preceding input character. Clamping negative offsets to
+  // zero gives Y for each inserted character instead of a dash.
   check_output("YY", "^", "abcde", "abcdeYY", "YYYYYYY")?;
   check_output("YY", "$", "abcde", "YYabcde", "YYYYYYY")?;
   check_output("XYZ", ".", "abc", "abcabcabc", "XXXYYYZZZ")?;
@@ -90,6 +92,7 @@ fn check_output(
     output.push(char::from_u32(ch as u32).unwrap());
   }
   let mut index_matched = String::new();
+  // For these ASCII cases reconstruct the input character at each corrected output position.
   for i in 0..output.encode_utf16().count() {
     let pos = cs.correct_offset(i as i32);
     index_matched.push(if pos < 0 {
@@ -102,6 +105,7 @@ fn check_output(
   assert_eq!(expected_index_matched_output, index_matched);
   Ok(())
 }
+// No match leaves the original offsets of “this is test.” unchanged.
 #[test]
 fn test_nothing_change() -> Result<()> {
   const BLOCK: &str = "this is test.";
@@ -122,6 +126,7 @@ fn test_nothing_change() -> Result<()> {
   )
 }
 
+// Deleting all of “aa bb cc” leaves no tokens.
 #[test]
 fn test_replace_by_empty() -> Result<()> {
   const BLOCK: &str = "aa bb cc";
@@ -135,6 +140,7 @@ fn test_replace_by_empty() -> Result<()> {
   assert_token_stream_contents12(&mut ts, &[])
 }
 
+// Replacing the two spaces with hashes produces “aa#bb#cc” over the original range 0..8.
 #[test]
 fn test_1block1match_same_length() -> Result<()> {
   const BLOCK: &str = "aa bb cc";
@@ -155,6 +161,8 @@ fn test_1block1match_same_length() -> Result<()> {
   )
 }
 
+// The expanded “aa##bb###cc” must still map to the first eight input characters. The following
+// “dd” keeps its original offsets.
 #[test]
 fn test_1block1match_longer() -> Result<()> {
   const BLOCK: &str = "aa bb cc dd";
@@ -175,6 +183,7 @@ fn test_1block1match_longer() -> Result<()> {
   )
 }
 
+// Both doubled terms map back to the original single letters at positions 1 and 4.
 #[test]
 fn test_1block2match_longer() -> Result<()> {
   const BLOCK: &str = " a  a";
@@ -191,6 +200,8 @@ fn test_1block2match_longer() -> Result<()> {
   )
 }
 
+// The shorter “aa#bb” consumes the entire match through “cc”. The following “dd” must still map
+// to the original input.
 #[test]
 fn test_1block1match_shorter() -> Result<()> {
   const BLOCK: &str = "aa  bb   cc dd";
@@ -211,6 +222,8 @@ fn test_1block1match_shorter() -> Result<()> {
   )
 }
 
+// The first match expands single spaces and the last contracts triple spaces. Apply both
+// corrections across the unmatched middle.
 #[test]
 fn test_1block_multi_matches() -> Result<()> {
   const BLOCK: &str = "  aa bb cc --- aa bb aa   bb   cc";
@@ -231,6 +244,8 @@ fn test_1block_multi_matches() -> Result<()> {
   )
 }
 
+// Change each whitespace run between aa and bb to two hashes. The intervening “aa. bb” must pass
+// through unchanged.
 #[test]
 fn test_2blocks_multi_matches() -> Result<()> {
   const BLOCK: &str = "  aa bb cc --- aa bb aa. bb aa   bb cc";
@@ -248,6 +263,8 @@ fn test_2blocks_multi_matches() -> Result<()> {
   )
 }
 
+// Expand each a, then contract bb and ccc in separate filters. Check every term against offsets
+// in the original input.
 #[test]
 fn test_chain() -> Result<()> {
   const BLOCK: &str = " a bb - ccc . --- bb a . ccc ccc bb";
@@ -270,6 +287,8 @@ fn test_chain() -> Result<()> {
 fn pattern(p: &str) -> Result<Pattern> {
   Pattern::compile(p)
 }
+// The nested repetition in this Lucene example can cause exponential backtracking in a
+// backtracking regex engine. Keep the demonstration out of the normal suite.
 #[test]
 #[ignore = "Ignored by Lucene"]
 fn test_nasty_pattern() -> Result<()> {
@@ -303,6 +322,7 @@ impl Analyzer for PatternAnalyzer {
   }
 }
 crate::impl_analyzer_close!(PatternAnalyzer);
+// Exercise random patterns and replacements on short inputs.
 #[test]
 fn test_random_strings() -> Result<()> {
   let mut rng = random();
@@ -314,7 +334,7 @@ fn test_random_strings() -> Result<()> {
       pattern,
       replacement,
     });
-    // Limit input length because some patterns require exponential backtracking.
+    // Use simple ASCII input and keep it short. Some patterns require exponential backtracking.
     check_random_data_with_options(&mut rng, &a, 50 * random_multiplier(), 30, true, true)?;
     Arc::into_inner(a).expect("released analyzer").close()?;
   }

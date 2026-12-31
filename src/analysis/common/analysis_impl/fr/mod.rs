@@ -14,4 +14,5 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! French analysis resources, including the default articles used by the elision filter.
 pub mod french_analyzer;

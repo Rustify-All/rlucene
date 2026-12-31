@@ -28,7 +28,16 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Factory for stop filters. Call [`ResourceLoaderAware::inform`] before creating streams.
+/// Creates stop filters after [`ResourceLoaderAware::inform`] loads the word set. For example,
+/// set `words` to `stopwords.txt` and `ignoreCase` to `true` after a whitespace tokenizer. By
+/// default matching is case-sensitive. Omitting `words` selects the English stop set and
+/// disallows `format`.
+///
+/// The default `wordset` format reads one entry per line, preserving internal whitespace and
+/// skipping blank lines and lines that start with `#`. The `snowball` format splits a line into
+/// words and ignores text after `|`.
+///
+/// Normalization leaves the input stream unchanged.
 pub struct StopFilterFactory<W = ()> {
   /// Common arguments and stop word configuration.
   pub base: AbstractWordsFileFilterFactory<W>,
@@ -50,6 +59,7 @@ impl StopFilterFactory {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
 
+  // Copy the default English words into a set with the requested comparison mode.
   fn create_default_words(ignore_case: bool) -> CharArraySet {
     let mut words = CharArraySet::new(ignore_case);
     for word in ENGLISH_STOP_WORDS_SET.iter() {

@@ -22,7 +22,8 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::bits::Bits;
 use crate::core::util::error::lucene_error::Result;
 
-/// Divides text into runs of characters outside the Unicode White_Space set.
+/// Forms tokens from runs of characters outside the Unicode 15.1 `White_Space` set in
+/// `UnicodeProps`, subject to the configured length threshold.
 pub struct UnicodeWhitespaceTokenizer {
   whitespace: &'static UnicodeWhitespaceBits,
 }
@@ -46,7 +47,9 @@ impl UnicodeWhitespaceTokenizer {
     CharTokenizer::with_att(att, Self::default())
   }
 
-  /// Creates a tokenizer with a maximum token length in UTF-16 code units.
+  /// Uses the supplied attributes and length threshold. The limit must be in `1..=1_048_576`
+  /// UTF-16 units. It is checked after adding a complete character, so a surrogate pair can carry
+  /// a token one unit past the limit.
   pub fn with_max_token_len_and_att(
     att: Attributes,
     max_token_len: usize,
@@ -56,6 +59,7 @@ impl UnicodeWhitespaceTokenizer {
 }
 
 impl CharTokenizerBase for UnicodeWhitespaceTokenizer {
+  // A character belongs to the token exactly when its whitespace bit is clear.
   #[inline]
   fn is_token_char(&self, c: &char) -> bool {
     !expect_invariant!(

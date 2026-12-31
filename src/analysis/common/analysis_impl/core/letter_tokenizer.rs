@@ -19,7 +19,9 @@ use crate::core::analysis::util::char_tokenizer::{CharTokenizer, CharTokenizerBa
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
 
-/// Divides text into maximal runs of adjacent letters.
+/// Forms tokens from adjacent Unicode letters, splitting at nonletters and at the configured
+/// length threshold. This works for many European languages but can join words in scripts where
+/// adjacent letters span several words.
 pub struct LetterTokenizer;
 
 impl LetterTokenizer {
@@ -33,7 +35,9 @@ impl LetterTokenizer {
     CharTokenizer::with_att(att, Self)
   }
 
-  /// Limits the length of each token in UTF-16 code units.
+  /// Uses the supplied attributes and length threshold. The limit must be in `1..=1_048_576`
+  /// UTF-16 units. It is checked after adding a complete character, so a surrogate pair can carry
+  /// a token one unit past the limit.
   pub fn with_max_token_len_and_att<N: TryInto<usize> + Copy + std::fmt::Display>(
     att: Attributes,
     max_token_len: N,
@@ -43,6 +47,7 @@ impl LetterTokenizer {
 }
 
 impl CharTokenizerBase for LetterTokenizer {
+  // Only characters in the Unicode letter categories belong to a token.
   #[inline]
   fn is_token_char(&self, c: &char) -> bool {
     Character::is_letter(*c)

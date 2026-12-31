@@ -26,7 +26,9 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Loads articles once and shares them across analysis and normalization.
+/// Loads articles once and shares them across analysis and normalization. For example, use
+/// `articles=stopwordarticles.txt` and `ignoreCase=true` after standard tokenization and
+/// lowercasing.
 pub struct ElisionFilterFactory<A = ()> {
   pub base: AbstractAnalysisFactory,
   articles_file: Option<String>,
@@ -35,8 +37,11 @@ pub struct ElisionFilterFactory<A = ()> {
 }
 
 impl ElisionFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "elision";
 
+  /// Reads optional article file names and the case setting (default false). Without a file,
+  /// `inform` uses the default French articles.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let articles_file = args.remove("articles");
@@ -49,6 +54,7 @@ impl ElisionFilterFactory {
       articles: (),
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

@@ -14,5 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! The common analysis package exposes the same lowercase filter as Core.
+//! Lowercases text in the input token stream. The common analysis module re-exports the core
+//! implementation used by `LowerCaseFilterFactory`.
 pub use crate::core::analysis::lower_case_filter::LowerCaseFilter;

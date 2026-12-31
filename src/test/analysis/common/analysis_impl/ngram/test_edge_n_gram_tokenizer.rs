@@ -74,6 +74,7 @@ fn test_front_unigram() -> Result<()> {
   let input = set_up();
   let mut tokenizer = EdgeNGramTokenizer::new(1, 1)?;
   tokenizer.set_reader(input.into())?;
+  // The final offset covers all of abcde even though only a is emitted.
   assert_token_stream_contents16(&mut tokenizer, &["a"], Some(&[0]), Some(&[1]), Some(5))
 }
 
@@ -82,6 +83,7 @@ fn test_oversized_ngrams() -> Result<()> {
   let input = set_up();
   let mut tokenizer = EdgeNGramTokenizer::new(6, 6)?;
   tokenizer.set_reader(input.into())?;
+  // No prefix fits, but the final offset must still cover abcde.
   assert_token_stream_contents16(&mut tokenizer, &[], Some(&[]), Some(&[]), Some(5))
 }
 
@@ -95,6 +97,7 @@ fn test_front_range_of_ngrams() -> Result<()> {
     &["a", "ab", "abc"],
     Some(&[0, 0, 0]),
     Some(&[1, 2, 3]),
+    // The input ends at 5 even though the longest prefix ends at 3.
     Some(5),
   )
 }
@@ -109,6 +112,7 @@ fn test_reset() -> Result<()> {
     &["a", "ab", "abc"],
     Some(&[0, 0, 0]),
     Some(&[1, 2, 3]),
+    // Final offset of abcde before reuse.
     Some(5),
   )?;
   tokenizer.set_reader(StringReader::new("abcde").into())?;
@@ -117,10 +121,12 @@ fn test_reset() -> Result<()> {
     &["a", "ab", "abc"],
     Some(&[0, 0, 0]),
     Some(&[1, 2, 3]),
+    // The second reader must also finish at the end of abcde.
     Some(5),
   )
 }
 
+// Check random input against the expected prefixes.
 #[test]
 fn test_random_strings() -> Result<()> {
   let _input = set_up();

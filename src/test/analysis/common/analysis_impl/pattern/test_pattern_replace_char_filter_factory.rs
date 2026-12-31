@@ -29,6 +29,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestPatternReplaceCharFilterFactory;
 
+// No match leaves the original offsets of “this is test.” unchanged.
 #[test]
 fn test_nothing_change() -> Result<()> {
   let reader = char_filter_factory(
@@ -48,6 +49,7 @@ fn test_nothing_change() -> Result<()> {
   )
 }
 
+// Deleting all of “aa bb cc” leaves no tokens.
 #[test]
 fn test_replace_by_empty() -> Result<()> {
   let reader = char_filter_factory(
@@ -60,6 +62,7 @@ fn test_replace_by_empty() -> Result<()> {
   assert_token_stream_contents12(&mut ts, &[])
 }
 
+// Replacing the two spaces with hashes produces “aa#bb#cc” over the original range 0..8.
 #[test]
 fn test_1block1match_same_length() -> Result<()> {
   let reader = char_filter_factory(
@@ -72,6 +75,7 @@ fn test_1block1match_same_length() -> Result<()> {
   assert_token_stream_contents18(&mut ts, &["aa#bb#cc"], Some(&[0]), Some(&[8]), None, None)
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() -> Result<()> {
   let err = char_filter_factory(
@@ -84,6 +88,7 @@ fn test_bogus_arguments() -> Result<()> {
   Ok(())
 }
 
+// Remove the escape backslash while keeping the captured character.
 #[test]
 fn test_unescape() -> Result<()> {
   let reader = char_filter_factory(
@@ -101,6 +106,7 @@ fn test_unescape() -> Result<()> {
     None,
     None,
   )?;
+  // Restrict unescaping to characters outside the letter and digit classes.
   let reader = char_filter_factory(
     PatternReplaceCharFilterFactory::new,
     &[

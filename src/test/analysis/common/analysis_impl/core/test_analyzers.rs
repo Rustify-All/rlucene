@@ -218,6 +218,7 @@ impl Analyzer for UpperCaseWhitespaceAnalyzer {
 }
 crate::impl_analyzer_close!(UpperCaseWhitespaceAnalyzer);
 
+// Check simple lowercasing on both BMP and supplementary letters.
 #[test]
 fn test_lower_case_filter() -> Result<()> {
   let mut a = LowerCaseWhitespaceAnalyzer::default();
@@ -230,6 +231,7 @@ fn test_lower_case_filter() -> Result<()> {
   a.close()
 }
 
+// Exercise uppercasing over the same range of Unicode characters.
 #[test]
 fn test_upper_case_filter() -> Result<()> {
   let mut a = UpperCaseWhitespaceAnalyzer::default();
@@ -242,6 +244,8 @@ fn test_upper_case_filter() -> Result<()> {
   a.close()
 }
 
+// The Java regression checks that a stale low surrogate beyond the live term cannot combine with
+// a final high surrogate. A Rust char buffer cannot contain those isolated units.
 #[test]
 #[ignore = "requires unpaired UTF-16 surrogates in the term buffer"]
 fn test_lower_case_filter_low_surrogate_leftover() {}
@@ -254,6 +258,7 @@ fn test_whitespace_tokenizer() -> Result<()> {
   assert_token_stream_contents12(&mut tokenizer, &["Tokenizer", "\u{1041c}test"])
 }
 
+// Run random strings through each analyzer.
 #[test]
 fn test_random_strings() -> Result<()> {
   let analyzers: [Arc<AnalyzerEnum>; 4] = [
@@ -273,6 +278,7 @@ fn test_random_strings() -> Result<()> {
   Ok(())
 }
 
+// Use longer random strings to exercise refills during analysis.
 #[test]
 fn test_random_huge_strings() -> Result<()> {
   let analyzers: [Arc<AnalyzerEnum>; 4] = [

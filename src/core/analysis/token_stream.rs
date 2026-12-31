@@ -52,12 +52,14 @@ pub trait TokenStreamAttributes: AttributeSource {
   /// Registers a flags attribute when the source permits registration.
   fn ensure_flags_attribute(&mut self) {}
 
-  /// Captures all attributes for filters emitting several tokens per input token.
+  /// Captures attribute values so a filter can emit several tokens from one input token. Sources
+  /// that do not implement snapshots return an unsupported-operation error.
   fn capture_state(&self) -> Result<Option<State>> {
     Err(LuceneError::unsupported_operation("capture_state"))
   }
 
-  /// Restores the attributes of a previously captured token.
+  /// Restores previously captured values into compatible attributes. Sources that do not
+  /// implement snapshots return an unsupported-operation error.
   fn restore_state(&mut self, _state: Option<&State>) -> Result<()> {
     Err(LuceneError::unsupported_operation("restore_state"))
   }

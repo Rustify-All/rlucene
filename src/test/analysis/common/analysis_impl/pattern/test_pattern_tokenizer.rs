@@ -35,7 +35,10 @@ struct TestPatternTokenizer;
 
 #[test]
 fn test_splitting() -> Result<()> {
+  // Capture the contents between single quotes. Group zero includes the quotes.
   let quoted = r"\'([^\']+)\'";
+  // Each row specifies the group, pattern, input and expected terms. Splitting drops empty terms
+  // even between consecutive delimiters.
   for (group, pattern, input, expected) in [
     (-1, "--", "aaa--bbb--ccc", "aaa bbb ccc"),
     (-1, ":", "aaa:bbb:ccc", "aaa bbb ccc"),
@@ -57,9 +60,12 @@ fn test_splitting() -> Result<()> {
 #[test]
 fn test_offset_correction() -> Result<()> {
   const INPUT: &str = "G&uuml;nther G&uuml;nther is here";
+  // Collapse each entity to one character so the tokenizer must correct offsets back to the
+  // original text.
   let mut builder = Builder::new();
   builder.add("&uuml;", "ü")?;
   let norm_map = builder.build()?;
+  // Check split mode with the mapping filter as input.
   let mut stream =
     PatternTokenizer::with_att(new_attribute_factory()?, Pattern::compile(r"[,;/\s]+")?, -1)?;
   stream.set_reader(MappingCharFilter::new(norm_map.clone(), INPUT.into()).into())?;
@@ -71,6 +77,7 @@ fn test_offset_correction() -> Result<()> {
     None,
     Some(INPUT.len() as i32),
   )?;
+  // The full-match mode must correct both ends of each occurrence too.
   let mut stream =
     PatternTokenizer::with_att(new_attribute_factory()?, Pattern::compile("Günther")?, 0)?;
   stream.set_reader(MappingCharFilter::new(norm_map, INPUT.into()).into())?;
@@ -87,8 +94,12 @@ fn term<T: TokenStream>(stream: &T) -> Result<String> {
   let att = stream.get_attribute_source();
   Ok(att.buffer()?[..att.length()?].iter().collect())
 }
+// Compare the terms joined by spaces. Empty terms are deliberately omitted from the expected
+// output.
 fn ts_to_string<T: TokenStream>(stream: &mut T) -> Result<String> {
   let mut output = String::new();
+  // Seed the term with bogus text to catch a tokenizer that depends on the previous attribute
+  // state.
   stream.get_attribute_source_mut().clear_attributes()?;
   stream
     .get_attribute_source_mut()
@@ -100,6 +111,7 @@ fn ts_to_string<T: TokenStream>(stream: &mut T) -> Result<String> {
       output.push(' ');
     }
     output.push_str(&term(stream)?);
+    // Overwrite the term again between tokens to expose accidental state reuse.
     stream.get_attribute_source_mut().clear_attributes()?;
     stream
       .get_attribute_source_mut()
@@ -129,6 +141,7 @@ impl Analyzer for PatternAnalyzer {
   }
 }
 crate::impl_analyzer_close!(PatternAnalyzer);
+// Exercise the tokenizer with random strings.
 #[test]
 fn test_random_strings() -> Result<()> {
   for group in [-1, 0] {
@@ -142,9 +155,11 @@ fn test_random_strings() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-6814 keeps closed tokenizers alive to expose retention of their input buffers.
 #[test]
 #[cfg_attr(not(feature = "nightly"), ignore = "nightly")]
 fn test_heap_freed_after_close() -> Result<()> {
+  // Build 1 MiB from 1,024 repetitions of 1,023 spaces followed by the delimiter x.
   let big = Arc::new((" ".repeat(1023) + "x").repeat(1024));
   let x = Pattern::compile("x")?;
   let mut tokenizers = Vec::new();

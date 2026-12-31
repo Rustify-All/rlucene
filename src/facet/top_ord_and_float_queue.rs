@@ -20,7 +20,7 @@ use crate::facet::top_ord_and_number_queue::{OrdAndValue, TopOrdAndNumberQueue};
 /// Keeps the highest floating-point values, breaking ties in favor of smaller ordinals.
 pub type TopOrdAndFloatQueue = TopOrdAndNumberQueue<OrdAndFloat>;
 
-/// An ordinal and its floating-point value.
+/// An ordinal and its floating-point value. Both fields default to zero.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OrdAndFloat {
   /// Ordinal of the entry.
@@ -37,6 +37,7 @@ impl OrdAndValue for OrdAndFloat {
     if self.value > other.value {
       return false;
     }
+    // When neither value ranks lower, the larger ordinal loses the tie.
     self.ord > other.ord
   }
 

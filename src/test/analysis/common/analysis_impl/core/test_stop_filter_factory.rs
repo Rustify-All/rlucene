@@ -75,6 +75,7 @@ fn test_inform() -> Result<()> {
   Ok(())
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let Err(expected) = token_filter_factory(&["bogusArg", "bogusValue"]) else {
@@ -87,6 +88,7 @@ fn test_bogus_arguments() {
   assert!(expected.to_string().contains("Unknown parameters"));
 }
 
+// Reject unsupported word-list formats and formats that require a missing file.
 #[test]
 fn test_bogus_formats() {
   let Err(expected) = token_filter_factory(&["words", "stop-snowball.txt", "format", "bogus"])

@@ -120,6 +120,7 @@ fn test_fixed_token() -> Result<()> {
 
 #[test]
 fn test_basic() -> Result<()> {
+  // Each row gives the token expression, input and expected terms.
   for (pattern, input, expected) in [
     (":", "boo:and:foo", ": :"),
     (r"\'([^\']+)\'", "aaa 'bbb' 'ccc'", "'bbb' 'ccc'"),
@@ -153,9 +154,12 @@ fn test_not_determinized() -> Result<()> {
 #[test]
 fn test_offset_correction() -> Result<()> {
   const INPUT: &str = "G&uuml;nther G&uuml;nther is here";
+  // Collapse each entity to one character so the tokenizer must correct offsets back to the
+  // original text.
   let mut builder = Builder::new();
   builder.add("&uuml;", "ü")?;
   let norm_map = builder.build()?;
+  // Use the normalized name as the matching token and check offsets in the unfiltered text.
   let mut stream = SimplePatternTokenizer::new("Günther")?;
   stream.set_reader(MappingCharFilter::new(norm_map, INPUT.into()).into())?;
   assert_token_stream_contents18(
@@ -171,8 +175,12 @@ fn term<T: TokenStream>(stream: &T) -> Result<String> {
   let att = stream.get_attribute_source();
   Ok(att.buffer()?[..att.length()?].iter().collect())
 }
+// Compare the terms joined by spaces. Empty terms are deliberately omitted from the expected
+// output.
 fn ts_to_string<T: TokenStream>(stream: &mut T) -> Result<String> {
   let mut output = String::new();
+  // Seed the term with bogus text to catch a tokenizer that depends on the previous attribute
+  // state.
   stream.get_attribute_source_mut().clear_attributes()?;
   stream
     .get_attribute_source_mut()
@@ -184,6 +192,7 @@ fn ts_to_string<T: TokenStream>(stream: &mut T) -> Result<String> {
       output.push(' ');
     }
     output.push_str(&term(stream)?);
+    // Overwrite the term again between tokens to expose accidental state reuse.
     stream.get_attribute_source_mut().clear_attributes()?;
     stream
       .get_attribute_source_mut()
@@ -211,6 +220,7 @@ impl Analyzer for PatternAnalyzer {
   }
 }
 crate::impl_analyzer_close!(PatternAnalyzer);
+// Exercise the automaton on random strings.
 #[test]
 fn test_random_strings() -> Result<()> {
   for _ in 0..2 {

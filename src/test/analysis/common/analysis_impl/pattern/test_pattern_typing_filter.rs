@@ -26,6 +26,7 @@ use crate::test_framework::core::analysis::token::with_range;
 #[allow(dead_code)] // for quick search
 struct TestPatternTypingFilter;
 
+// Both spellings of 401k retain their text and receive the same type and flag bits.
 #[test]
 fn test_patterns() -> Result<()> {
   let ts = CannedTokenStream::new(vec![
@@ -37,6 +38,7 @@ fn test_patterns() -> Result<()> {
   ]);
   let mut ts = PatternTypingFilter::new(
     ts,
+    // Interpolate the digits and letter into the type, with or without parentheses.
     [PatternTypingRule::new(
       Pattern::compile(r"^(\d+)\(?([a-z])\)?$")?,
       2,
@@ -60,6 +62,7 @@ fn test_patterns() -> Result<()> {
   )
 }
 
+// Both rules match 4-2. Only the earlier numeric rule should supply its type and flags.
 #[test]
 fn test_first_pattern_wins() -> Result<()> {
   let ts = CannedTokenStream::new(vec![
@@ -67,6 +70,7 @@ fn test_first_pattern_wins() -> Result<()> {
     with_range(Some("forty-two"), 11, 13)?,
     with_range(Some("4-2"), 15, 19)?,
   ]);
+  // The numeric rule sets flags 6 (binary 110). The more general rule sets 2.
   let p1 = PatternTypingRule::new(Pattern::compile(r"^(\d+)-(\d+)$")?, 6, "$1_hnum_$2");
   let p2 = PatternTypingRule::new(Pattern::compile(r"^(\w+)-(\w+)$")?, 2, "$1_hword_$2");
   let mut ts = PatternTypingFilter::new(ts, [p1, p2]);

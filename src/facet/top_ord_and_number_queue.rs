@@ -53,7 +53,8 @@ impl<E: OrdAndValue> TopOrdAndNumberQueue<E> {
     a.less_than(b)
   }
 
-  /// Creates a zero-initialized entry of the appropriate type.
+  /// Creates a default entry of the queue’s concrete type. The built-in numeric entries
+  /// initialize the ordinal and value to zero.
   pub fn new_ord_and_value(&self) -> E {
     E::default()
   }

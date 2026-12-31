@@ -26,6 +26,7 @@ pub trait TokenFilterFactory {
   /// Transforms an input token stream.
   fn create<T: TokenStream>(&self, input: T) -> Self::Stream<T>;
 
-  /// Applies the filters used to normalize a query term.
+  /// Wraps the stream for query-term normalization. Factories whose filters only make sense
+  /// during analysis can return the input unchanged.
   fn normalize<T: TokenStream>(&self, input: T) -> Self::Normalized<T>;
 }

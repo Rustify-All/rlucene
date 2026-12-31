@@ -45,6 +45,8 @@ fn test_path_to_string_and_back() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-5367 builds the facet document once and adds it to the index twice. Both additions used
+// to fail. This placeholder awaits the taxonomy indexing path.
 #[test]
 #[ignore = "Requires FacetsConfig::build, directory taxonomy and taxonomy facet counts"]
 fn test_add_same_doc_twice() {}
@@ -67,7 +69,7 @@ fn test_is_dim_configured() {
   assert!(!config.is_dim_configured("unconfigured"));
 }
 
-/// LUCENE-5479
+/// LUCENE-5479. An unconfigured dimension must inherit the custom default.
 #[test]
 fn test_custom_default() {
   let config = FacetsConfig::with_default_dim_config(DimConfig {

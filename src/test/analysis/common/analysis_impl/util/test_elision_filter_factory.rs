@@ -37,6 +37,7 @@ fn token_filter_factory(args: &[&str]) -> Result<ElisionFilterFactory<Arc<CharAr
   token_filter_factory_with_loader(ElisionFilterFactory::new, loader, args)
 }
 
+// Load French articles from a resource and remove the elided article.
 #[test]
 fn test_elision() -> Result<()> {
   let reader = StringReader::new("l'avion");
@@ -47,6 +48,7 @@ fn test_elision() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["avion"])
 }
 
+// Without an articles file the factory should recognize the default French articles.
 #[test]
 fn test_default_articles() -> Result<()> {
   let reader = StringReader::new("l'avion");
@@ -57,6 +59,7 @@ fn test_default_articles() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["avion"])
 }
 
+// With ignoreCase enabled, the lowercase article in the file also matches uppercase L.
 #[test]
 fn test_case_insensitive() -> Result<()> {
   let reader = StringReader::new("L'avion");
@@ -68,6 +71,7 @@ fn test_case_insensitive() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["avion"])
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let Err(expected) = token_filter_factory(&["bogusArg", "bogusValue"]) else {

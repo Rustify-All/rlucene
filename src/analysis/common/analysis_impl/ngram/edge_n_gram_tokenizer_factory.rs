@@ -24,7 +24,8 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates [`EdgeNGramTokenizer`] streams.
+/// Creates [`EdgeNGramTokenizer`] streams. Both `minGramSize` and `maxGramSize` default to 1,
+/// producing the first character of the input.
 #[derive(Debug)]
 pub struct EdgeNGramTokenizerFactory {
   pub base: AbstractAnalysisFactory,
@@ -33,8 +34,10 @@ pub struct EdgeNGramTokenizerFactory {
 }
 
 impl EdgeNGramTokenizerFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "edgeNGram";
 
+  /// Parses the inclusive gram bounds. The tokenizer validates them when the stream is created.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let min_gram_size =
@@ -49,6 +52,7 @@ impl EdgeNGramTokenizerFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

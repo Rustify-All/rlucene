@@ -17,6 +17,7 @@
 /// Operations on the live prefix of a term buffer. Deletions return the new length.
 pub struct StemmerUtil;
 impl StemmerUtil {
+  /// Tests whether the first `len` characters of `s` begin with `prefix`.
   pub fn starts_with(s: &[char], len: usize, prefix: &str) -> bool {
     let prefix_len = prefix.chars().count();
     if prefix_len > len {
@@ -25,6 +26,7 @@ impl StemmerUtil {
     s[..prefix_len].iter().copied().eq(prefix.chars())
   }
 
+  /// Tests whether the first `len` characters of `s` end with `suffix`.
   pub fn ends_with(s: &[char], len: usize, suffix: &str) -> bool {
     let suffix_len = suffix.chars().count();
     if suffix_len > len {
@@ -37,6 +39,7 @@ impl StemmerUtil {
       .eq(suffix.chars().rev())
   }
 
+  /// Checks the suffix of the live prefix against a character slice.
   pub fn ends_with_chars(s: &[char], len: usize, suffix: &[char]) -> bool {
     let suffix_len = suffix.len();
     if suffix_len > len {
@@ -48,6 +51,7 @@ impl StemmerUtil {
       .eq(suffix.iter().rev())
   }
 
+  /// Deletes the character at `pos` in place and returns the new logical length.
   pub fn delete(s: &mut [char], pos: usize, len: usize) -> usize {
     debug_assert!(pos < len);
     // Don't copy if asked to delete the last character.
@@ -56,8 +60,10 @@ impl StemmerUtil {
     }
     len - 1
   }
+  /// Deletes `n_chars` starting at `pos` in place and returns the new logical length.
   pub fn delete_n(s: &mut [char], pos: usize, len: usize, n_chars: usize) -> usize {
     debug_assert!(pos + n_chars <= len);
+    // Deleting a suffix requires no copy.
     if pos + n_chars < len {
       s.copy_within(pos + n_chars..len, pos);
     }

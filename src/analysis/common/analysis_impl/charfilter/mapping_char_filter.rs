@@ -24,7 +24,9 @@ use crate::core::util::fst_impl::fst::{Arc as FstArc, target_has_arcs};
 use crate::core::util::fst_impl::reverse_bytes_reader::ReverseBytesReader;
 use std::sync::Arc;
 
-/// Greedily replaces the longest mapping starting at each input position.
+/// Greedily applies a [`NormalizeCharMap`] to a reader. At each position the longest matching key
+/// wins. Empty replacements delete the matched text. Offset corrections map the resulting UTF-16
+/// positions back to the input.
 #[derive(Clone, Debug)]
 pub struct MappingCharFilter<R = ReaderEnum> {
   base: BaseCharFilter,
@@ -39,6 +41,8 @@ pub struct MappingCharFilter<R = ReaderEnum> {
 }
 
 impl<R: Reader> MappingCharFilter<R> {
+  /// Creates a stream with its own FST cursor and lookahead buffer. Reads bypass the matcher for
+  /// an empty map.
   pub fn new(norm_map: NormalizeCharMap, input: R) -> Self {
     let fst_reader = norm_map
       .map
@@ -89,6 +93,9 @@ impl<R: Reader> CharFilterInput for MappingCharFilter<R> {
         return Ok(i32::from(unit));
       }
 
+      // Start a fresh search at each input position. A failure-link automaton such as
+      // Aho–Corasick could reuse work across starts, but would still need to preserve
+      // longest-match selection.
       let mut last_match_len = 0;
       let mut last_match = 0;
       let first_ch = self.buffer.get(&mut self.input, self.input_off)?;
@@ -96,6 +103,7 @@ impl<R: Reader> CharFilterInput for MappingCharFilter<R> {
         && let Some(root) = map.cached_root_arcs.get(&(first_ch as u16))
       {
         if !target_has_arcs(root) {
+          // A root arc without children can only match this one UTF-16 unit.
           debug_assert!(root.is_final());
           last_match_len = 1;
           last_match = root.output().unwrap_or(0);
@@ -110,6 +118,8 @@ impl<R: Reader> CharFilterInput for MappingCharFilter<R> {
           loop {
             lookahead += 1;
             if arc.is_final() {
+              // Save the final output as a fallback and continue looking for a longer match. Only
+              // the winning prefix will be consumed.
               last_match_len = lookahead;
               last_match = output + arc.next_final_output().unwrap_or(0);
             }
@@ -125,6 +135,7 @@ impl<R: Reader> CharFilterInput for MappingCharFilter<R> {
                 .find_target_arc(ch, &arc, &mut scratch_arc, reader)?
                 .is_none()
             {
+              // End of input or a missing arc leaves the last complete match in force.
               break;
             }
             std::mem::swap(&mut arc, &mut scratch_arc);
@@ -148,10 +159,14 @@ impl<R: Reader> CharFilterInput for MappingCharFilter<R> {
         if diff != 0 {
           let prev = self.base.get_last_cumulative_diff();
           if diff > 0 {
+            // The input advances farther than the output. Apply the whole difference at the end
+            // of the replacement.
             self
               .base
               .add_off_correct_map(self.input_off as i32 - diff - prev, prev + diff);
           } else {
+            // Each extra output unit maps back to the last matched input unit. Decrease the
+            // cumulative difference once per extra position.
             let output_start = self.input_off as i32 - prev;
             for extra in 0..-diff {
               self
@@ -164,6 +179,8 @@ impl<R: Reader> CharFilterInput for MappingCharFilter<R> {
         self.replacement_pointer = 0;
       } else {
         if first_ch != -1 {
+          // No key matched. Emit just the first unit and retain the lookahead for the next
+          // search.
           self.input_off += 1;
           self.buffer.free_before(self.input_off);
         }

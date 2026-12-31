@@ -27,6 +27,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestDecimalDigitFilterFactory;
 
+// Verify that the factory produces a filter that normalizes decimal digits.
 #[test]
 fn test_normalization() -> Result<()> {
   let reader = StringReader::new("١٢٣٤");
@@ -37,6 +38,7 @@ fn test_normalization() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["1234"])
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let expected = token_filter_factory(DecimalDigitFilterFactory::new, &["bogusArg", "bogusValue"])

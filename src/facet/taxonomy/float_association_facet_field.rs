@@ -23,7 +23,7 @@ use crate::facet::taxonomy::AssociationFacetField;
 use crate::facet::taxonomy::IntAssociationFacetField;
 use std::fmt::{self, Display, Formatter};
 
-/// A facet label associated with a floating-point value.
+/// Adds a floating-point association to a facet label for aggregation by label at search time.
 pub struct FloatAssociationFacetField {
   /// The label and its encoded association.
   pub base: AssociationFacetField,
@@ -43,6 +43,7 @@ impl FloatAssociationFacetField {
 
   /// Encode a value as four big-endian bytes.
   pub fn float_to_bytes_ref(v: f32) -> BytesRef<Vec<u8>> {
+    // Use the same big-endian byte order as integer associations for the floating-point bits.
     IntAssociationFacetField::int_to_bytes_ref(BitUtil::float_to_int_bits(v))
   }
 

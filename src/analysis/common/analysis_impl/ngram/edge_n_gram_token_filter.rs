@@ -39,7 +39,11 @@ pub struct EdgeNGramTokenFilter<T> {
 }
 
 impl<T: TokenStream> EdgeNGramTokenFilter<T> {
-  /// Gram sizes count Unicode code points. Optionally retain terms outside the range.
+  /// Emits prefixes of each input token in increasing length from `min_gram` through `max_gram`.
+  /// Sizes count Unicode code points, including supplementary characters. Require `1 <= min_gram
+  /// <= max_gram`. Set `preserve_original` to emit short tokens unchanged and append long
+  /// originals after their grams. A token within the range already appears as its own longest
+  /// gram.
   pub fn new(input: T, min_gram: i32, max_gram: i32, preserve_original: bool) -> Result<Self> {
     Ok(Self::with_range(
       input,
@@ -100,6 +104,7 @@ impl<T: TokenStream> TokenStream for EdgeNGramTokenFilter<T> {
       if self.cur_gram_size <= self.cur_term_length {
         if self.cur_gram_size <= self.grams.max {
           let att = self.base.get_attribute_source_mut();
+          // Restore the complete term before exposing the next, longer prefix.
           att.restore_state(self.state.as_ref())?;
           // Only the first gram gets the accumulated increment.
           att.set_position_increment(self.cur_pos_incr)?;
@@ -131,6 +136,8 @@ impl<T: TokenStream> TokenStream for EdgeNGramTokenFilter<T> {
 
   fn end(&mut self) -> Result<()> {
     self.base.end()?;
+    // Carry any position increments from trailing tokens that produced no grams into the end
+    // state.
     self
       .base
       .get_attribute_source_mut()

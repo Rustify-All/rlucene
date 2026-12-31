@@ -18,8 +18,9 @@ use crate::core::analysis::reader::Reader;
 use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Reads forward while keeping an addressable window of UTF-16 code units.
-/// Call `reset` before reading, and `free_before` to discard unused history.
+/// Presents an expanding sequence of UTF-16 units with absolute indices. The circular buffer
+/// grows as needed, so there is no fixed lookbehind limit. Call `free_before` periodically to
+/// release unneeded history.
 #[derive(Clone, Debug)]
 pub struct RollingCharBuffer<R> {
   reader: Option<R>,
@@ -37,6 +38,7 @@ pub(crate) struct RollingCharWindow {
   next_pos: usize,
   // Number of valid units, including any wrapped portion.
   count: usize,
+  // True once a refill reaches the end of the reader.
   end: bool,
 }
 
@@ -54,12 +56,15 @@ impl<R: Reader> RollingCharBuffer<R> {
     }
   }
 
+  /// Switches readers and clears all retained history, starting again at position zero.
   pub fn reset(&mut self, reader: R) {
     self.reader = Some(reader);
     self.window.rewind();
   }
 
-  /// Returns a buffered unit or reads the next one. EOF is -1.
+  /// Reads a retained unit or the next unread unit, returning -1 at EOF. Call `reset` first. You
+  /// can look back as far as the last `free_before` position, but you cannot skip beyond the next
+  /// unread position.
   pub fn get(&mut self, pos: usize) -> Result<i32> {
     let reader = self
       .reader
@@ -73,6 +78,7 @@ impl<R: Reader> RollingCharBuffer<R> {
     self.window.get_range(pos_start, length)
   }
 
+  /// Allows the ring to reuse space occupied by units strictly before `pos`.
   pub fn free_before(&mut self, pos: usize) {
     self.window.free_before(pos)
   }
@@ -137,12 +143,14 @@ impl RollingCharWindow {
     }
   }
 
+  // Check the retained interval for debug assertions.
   fn in_bounds(&self, pos: usize) -> bool {
     pos < self.next_pos && pos >= self.next_pos - self.count
   }
   fn get_index(&self, pos: usize) -> usize {
     let distance = self.next_pos - pos;
     if self.next_write < distance {
+      // The requested unit lies across the wrap point.
       self.next_write + self.buffer.len() - distance
     } else {
       self.next_write - distance

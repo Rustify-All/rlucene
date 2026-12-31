@@ -42,6 +42,8 @@ fn test_type_filter() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["is", "palindrome", "while", "is", "not"])
 }
 
+// Keep every third token and check that the removed numbers still count toward its position
+// increment.
 #[test]
 fn test_stop_positons() -> Result<()> {
   let mut sb = String::new();
@@ -95,6 +97,7 @@ fn test_type_filter_whitelist() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["121", "123"])
 }
 
+// Print the token diagnostics only when verbose test logging is enabled.
 fn log(s: &str) {
   if cfg!(feature = "test_log_verbose") {
     println!("{s}");

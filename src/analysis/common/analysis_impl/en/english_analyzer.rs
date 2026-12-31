@@ -17,7 +17,9 @@
 use crate::core::analysis::char_array_set::CharArraySet;
 use std::sync::LazyLock;
 
-/// The default English stop words used by analysis factories.
+/// Common English words omitted by the default stop filter. The lazily initialized,
+/// case-sensitive set is shared for lookup. The stop filter factory copies it into a set with the
+/// requested case policy.
 pub static ENGLISH_STOP_WORDS_SET: LazyLock<CharArraySet> = LazyLock::new(|| {
   let mut words = CharArraySet::new(false);
   words.add_all([

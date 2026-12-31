@@ -23,7 +23,8 @@ use crate::core::analysis::token_stream::{BuiltinTokenStream, ConcreteTokenStrea
 use crate::core::analysis::util::char_tokenizer::CharTokenizer;
 use crate::core::util::error::lucene_error::Result;
 
-/// Splits text at non-letters and lowercases each token.
+/// Splits text with a [`LetterTokenizer`] and lowercases each token with [`LowerCaseFilter`].
+/// Normalization applies only the lowercase filter.
 pub struct SimpleAnalyzer {
   stored_value: AnalyzerStoredValue,
 }

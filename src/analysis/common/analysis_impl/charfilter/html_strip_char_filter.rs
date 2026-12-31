@@ -24,7 +24,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 
 // Lucene 10.1.0 HTMLStripCharFilter (JFlex 1.8.2).
+// Initial lookahead capacity in UTF-16 code units.
 const ZZ_BUFFERSIZE: usize = 16384;
+// Lexical states select pairs of start-state entries in ZZ_LEXSTATE.
 const YYINITIAL: usize = 0;
 const AMPERSAND: usize = 2;
 const NUMERIC_CHARACTER: usize = 4;
@@ -49,12 +51,15 @@ const START_TAG_TAIL_SUBSTITUTE: usize = 40;
 const STYLE: usize = 42;
 const STYLE_COMMENT: usize = 44;
 
+// Map lexical states to DFA start states. The two entries in each pair coincide because no rule
+// needs a separate beginning-of-line state.
 #[rustfmt::skip]
 static ZZ_LEXSTATE: [u8; 46] = [
   0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
   14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22,
 ];
 
+// High bits of the code point select a block of 256 character classes.
 #[rustfmt::skip]
 static ZZ_CMAP_TOP: [u16; 4352] = [
   0, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840,
@@ -345,6 +350,7 @@ static ZZ_CMAP_TOP: [u16; 4352] = [
   7936, 7936, 7936, 7936, 7936,
 ];
 
+// Index the selected block with the low eight bits of the code point.
 #[rustfmt::skip]
 static ZZ_CMAP_BLOCKS: [u8; 28928] = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -1480,6 +1486,7 @@ static ZZ_CMAP_BLOCKS: [u8; 28928] = [
   8, 8, 8, 8, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
+// DFA state to action number. Zero indicates that no rule has matched.
 #[rustfmt::skip]
 static ZZ_ACTION: [u8; 3082] = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 4, 4,
@@ -1591,6 +1598,7 @@ static ZZ_ACTION: [u8; 3082] = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 46, 0, 0, 47, 0, 0,
 ];
 
+// Offset of each DFA state’s row in the flat transition table.
 #[rustfmt::skip]
 static ZZ_ROWMAP: [u32; 3082] = [
   0, 78, 156, 234, 312, 390, 468, 546, 624, 702, 780, 858, 936, 1014, 1092, 1170, 1248, 1326,
@@ -4124,6 +4132,7 @@ const ZZ_TRANS_PACKED: &str = concat!(
   "\u{3}\u{bf1}\u{1}\u{b29}\u{2}\u{bf1}\u{1}\u{b20}\u{1}\u{c0a}\u{f}\u{bf1}\u{1}\u{bcb}\u{1a}\u{bf1}\u{1}\u{c04}\u{1b}\u{bf1}",
 );
 
+// Bit 0 marks accepting states. Bit 3 lets the scanner stop without further lookahead.
 #[rustfmt::skip]
 static ZZ_ATTRIBUTE: [u8; 3082] = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 9, 9, 9, 1, 1, 1,
@@ -4500,28 +4509,42 @@ const ENTITY: usize = 1;
 const CONTINUE: i32 = -2;
 const NEWLINE: i32 = b'\n' as i32;
 
-/// Strips HTML markup and decodes character references while tracking source offsets.
+/// Strips HTML markup from a reader and decodes character references. The scanner recognizes code
+/// points but records input and output offsets in UTF-16 units.
 #[derive(Clone)]
 pub struct HTMLStripCharFilter<R = ReaderEnum> {
   base: BaseCharFilter,
+  // The underlying reader supplies UTF-16 units across scanner refills.
   input: R,
+  // Current lexical context, distinct from the DFA state used to recognize one match.
   zz_lexical_state: usize,
+  // The current match and unread lookahead share this UTF-16 buffer.
   zz_buffer: Vec<u16>,
+  // Position just past the last accepting match.
   zz_marked_pos: usize,
+  // Next unit to examine, possibly beyond the last accepted match.
   zz_current_pos: usize,
+  // Beginning of the current match.
   zz_start_read: usize,
+  // End of usable input, excluding a high surrogate held for the next refill.
   zz_end_read: usize,
+  // No further input can be read. A final buffered segment may still need to be emitted.
   zz_at_eof: bool,
+  // One if the buffer ended with a high surrogate that must be retried, zero otherwise.
   zz_final_high_surrogate: usize,
   pending_low: Option<u16>,
+  // Absolute input offset at the start of the current match.
   yychar: usize,
   escaped_tags: EscapedTags,
+  // Offset where the current multi-rule construct began.
   input_start: usize,
   cumulative_diff: i32,
+  // Save the enclosing lexical state while scanning a nested construct.
   restore_state: usize,
   previous_restore_state: usize,
+  // Number of UTF-16 units already returned, used to locate offset corrections.
   output_char_count: i32,
-  // The output aliases either the accumulated input or the entity segment.
+  // Select the accumulated input for literal text or the decoded entity for substitution.
   segments: [TextSegment; 2],
   output_segment: usize,
   pending: Option<u16>,
@@ -4541,6 +4564,8 @@ impl EscapedTags {
     let mut names = None;
     if let Some(tags) = tags {
       for tag in tags {
+        // Line breaks and raw-text elements have dedicated scanner actions. Other escaped names
+        // share a case-insensitive set.
         if tag.eq_ignore_ascii_case("BR") {
           escaped.br = true;
         } else if tag.eq_ignore_ascii_case("SCRIPT") {
@@ -4570,6 +4595,8 @@ impl EscapedTags {
 }
 
 impl<R: Reader> HTMLStripCharFilter<R> {
+  /// Preserves the opening and closing tags whose names occur in `escaped_tags`. Escaping
+  /// `script` or `style` preserves the markup while still removing the body.
   pub fn with_escaped_tags(input: R, escaped_tags: &HashSet<String>) -> Self {
     Self::with_tags(input, EscapedTags::new(Some(escaped_tags)))
   }
@@ -4584,6 +4611,8 @@ impl<R: Reader> CharFilterInput for HTMLStripCharFilter<R> {
     if let Some(unit) = self.pending.take() {
       return Ok(i32::from(unit));
     }
+    // Drain any remaining units of the previous action before asking the scanner for a new match.
+    // This also drains a final segment after EOF.
     let segment = &mut self.segments[self.output_segment];
     let ch = if segment.is_read() {
       if self.zz_at_eof {
@@ -4635,6 +4664,7 @@ impl<R: Reader> CharFilter<R> for HTMLStripCharFilter<R> {
   }
 }
 
+/// Returns the initial lookahead capacity for buffer-boundary tests.
 pub const fn get_initial_buffer_size() -> usize {
   ZZ_BUFFERSIZE
 }
@@ -4642,15 +4672,18 @@ pub const fn get_initial_buffer_size() -> usize {
 #[derive(Clone, Default)]
 struct TextSegment {
   buf: SmallVec<u16, 8>,
+  // Index of the next unread unit in this segment.
   pos: usize,
 }
 
 impl TextSegment {
+  // Discard the buffered text and rewind the read cursor together.
   fn clear(&mut self) {
     self.buf.clear();
     self.pos = 0;
   }
 
+  // Return the next buffered UTF-16 unit and advance the cursor.
   fn next_char(&mut self) -> i32 {
     debug_assert!(!self.is_read());
     let ch = self.buf[self.pos];
@@ -4658,12 +4691,14 @@ impl TextSegment {
     i32::from(ch)
   }
 
+  // True once every buffered unit has been returned.
   fn is_read(&self) -> bool {
     self.pos >= self.buf.len()
   }
 }
 
 impl<R: Reader> HTMLStripCharFilter<R> {
+  /// Creates a scanner over `input` with no escaped tags.
   pub fn new(input: R) -> Self {
     Self::with_tags(input, EscapedTags::default())
   }
@@ -4695,6 +4730,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
   }
 }
 
+// Translate a code point to a transition column. The first 256 labels use the first block
+// directly.
 #[inline]
 fn zz_c_map(input: usize) -> usize {
   let offset = input & 255;
@@ -4707,6 +4744,8 @@ fn zz_c_map(input: usize) -> usize {
 }
 
 impl<R: Reader> HTMLStripCharFilter<R> {
+  // Refill the scanner buffer. A true result signals EOF. Propagate reader failures and reject a
+  // zero-length response to a nonempty bulk request.
   fn zz_refill(&mut self) -> Result<bool> {
     // Make room without discarding lookahead or a trailing high surrogate.
     if self.zz_start_read > 0 {
@@ -4715,12 +4754,15 @@ impl<R: Reader> HTMLStripCharFilter<R> {
       self
         .zz_buffer
         .copy_within(self.zz_start_read..self.zz_end_read, 0);
+      // Translate all three cursors by the same amount after moving the retained text.
       self.zz_end_read -= self.zz_start_read;
       self.zz_current_pos -= self.zz_start_read;
       self.zz_marked_pos -= self.zz_start_read;
       self.zz_start_read = 0;
     }
     if self.zz_current_pos >= self.zz_buffer.len() - self.zz_final_high_surrogate {
+      // The match and its lookahead still fill the buffer. Grow it and expose any deferred high
+      // surrogate.
       self.zz_buffer.resize(self.zz_buffer.len() * 2, 0);
       self.zz_end_read += self.zz_final_high_surrogate;
       self.zz_final_high_surrogate = 0;
@@ -4741,9 +4783,12 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     self.zz_end_read += n as usize;
     if (0xd800..=0xdbff).contains(&self.zz_buffer[self.zz_end_read - 1]) {
       if n as usize == requested {
+        // There was room for only half a pair. Hide this unit until a refill can expose the
+        // following one too.
         self.zz_end_read -= 1;
         self.zz_final_high_surrogate = 1;
       } else {
+        // Room remains, so ask for the possible low surrogate immediately.
         let pos = self.zz_end_read;
         let count = self
           .input
@@ -4757,21 +4802,25 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     Ok(false)
   }
 
+  // Mark EOF and invalidate buffered input before closing the underlying reader.
   fn yyclose(&mut self) -> Result<()> {
     self.zz_at_eof = true;
     self.zz_end_read = self.zz_start_read;
     self.input.close()
   }
 
+  // Length of the accepted match in UTF-16 units, excluding speculative lookahead.
   fn yylength(&self) -> usize {
     self.zz_marked_pos - self.zz_start_read
   }
 
+  // Return a suffix of the match to the scanner. Only units in this match may be pushed back.
   fn yypushback(&mut self, number: usize) {
     debug_assert!(number <= self.yylength());
     self.zz_marked_pos -= number;
   }
 
+  // Resolve a pending construct when the scanner first reaches EOF with no further match.
   fn zz_do_eof(&mut self) -> i32 {
     let state = self.zz_lexical_state;
     if [
@@ -4790,6 +4839,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     ]
     .contains(&state)
     {
+      // Discard the unterminated construct. No replacement is emitted, so record the entire
+      // skipped length at the current output position.
       self.cumulative_diff += (self.yychar - self.input_start) as i32;
       self
         .base
@@ -4798,7 +4849,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
       return -1;
     }
     if state == CHARACTER_REFERENCE_TAIL {
-      // At end of file, allow character references without semicolons.
+      // A complete reference may omit its semicolon at EOF. Account for the decoded length at the
+      // end of the replacement.
       let len = self.segments[self.output_segment].buf.len() as i32;
       self.cumulative_diff += self.segments[INPUT].buf.len() as i32 - len;
       self
@@ -4817,6 +4869,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     ]
     .contains(&state)
     {
+      // Preserve the accumulated input for literal prefixes and tags selected for inclusion.
       self.output_segment = INPUT;
     } else {
       return -1;
@@ -4833,6 +4886,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
   fn next_char(&mut self) -> Result<i32> {
     let zz_trans = ZZ_TRANS.as_ref().map_err(Clone::clone)?;
     loop {
+      // Resume at the end of the last accepted match. Any lookahead beyond it is scanned again.
       self.yychar += self.zz_marked_pos - self.zz_start_read;
       self.zz_start_read = self.zz_marked_pos;
       self.zz_current_pos = self.zz_marked_pos;
@@ -4857,6 +4911,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
         }
         let mut ch = usize::from(self.zz_buffer[self.zz_current_pos]);
         self.zz_current_pos += 1;
+        // Combine surrogate pairs for the DFA lookup while keeping all cursors in UTF-16 units.
         if (0xd800..=0xdbff).contains(&ch) && self.zz_current_pos < self.zz_end_read {
           let low = usize::from(self.zz_buffer[self.zz_current_pos]);
           if (0xdc00..=0xdfff).contains(&low) {
@@ -4911,6 +4966,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     |s| Ok(s.begin_segment(b'<', LEFT_ANGLE_BRACKET)),
     // case 4 (HTMLStripCharFilter.jflex:915)
     |s| {
+      // The candidate was literal text. Rescan the lookahead after returning the buffered prefix.
       s.yypushback(s.yylength());
       s.output_segment = INPUT;
       s.segments[INPUT].pos = 0;
@@ -4924,6 +4980,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     // case 7 (HTMLStripCharFilter.jflex:564)
     |s| {
       let length = s.segments[s.output_segment].buf.len();
+      // Account for both the buffered reference and its terminator, less the emitted units.
       s.correct_segment(s.segments[INPUT].buf.len() + s.yylength(), length);
       s.zz_lexical_state = YYINITIAL;
       Ok(s.segments[s.output_segment].next_char())
@@ -5024,6 +5081,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     |s| Ok(s.line_break()),
     // case 35 (HTMLStripCharFilter.jflex:806)
     |s| {
+      // The closing delimiter completes a discarded comment, including its buffered opening.
       s.correct_segment(s.yychar - s.input_start + s.yylength(), 0);
       s.segments[INPUT].clear();
       s.zz_lexical_state = YYINITIAL;
@@ -5038,6 +5096,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     |s| Ok(s.line_break()),
     // case 38 (HTMLStripCharFilter.jflex:788)
     |s| {
+      // Only the CDATA terminator is removed here. The contents have already passed through.
       s.correct_segment(s.yylength(), 0);
       s.zz_lexical_state = YYINITIAL;
       Ok(CONTINUE)
@@ -5074,6 +5133,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     |s| Ok(s.start_raw_text(SCRIPT, s.escaped_tags.script)),
     // case 48 (HTMLStripCharFilter.jflex:770)
     |s| {
+      // Recognize the CDATA opener only if nothing came between `<!` and `[CDATA[`.
       if s.segments[INPUT].buf.len() > 2 {
         s.append_text();
       } else {
@@ -5121,6 +5181,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     self.segments[INPUT].next_char()
   }
 
+  // Advance the cumulative input-minus-output difference by the removed length. Record it at the
+  // end of the substitution, or at the current output offset for a deletion.
   fn correct_segment(&mut self, consumed: usize, emitted: usize) {
     self.cumulative_diff += consumed as i32 - emitted as i32;
     self.base.add_off_correct_map(
@@ -5142,6 +5204,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     CONTINUE
   }
 
+  // Combine the buffered tag prefix and the current tail. Dropped tags emit zero units and
+  // substituted tags emit one newline.
   fn finish_tag(&mut self, emitted: usize) -> i32 {
     self.correct_segment(self.segments[INPUT].buf.len() + self.yylength(), emitted);
     self.segments[INPUT].clear();
@@ -5156,6 +5220,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
   }
 
   fn enter_quoted(&mut self, state: usize) -> i32 {
+    // A quoted string inside a server-side include has two contexts to restore, first the include
+    // and then its enclosing comment.
     self.previous_restore_state = self.restore_state;
     self.enter(SERVER_SIDE_INCLUDE, state)
   }
@@ -5173,6 +5239,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     self.zz_lexical_state = state;
     if escape {
       self.append_text();
+      // Exclude the opening tag from the removal span because it passes through unchanged.
       self.input_start += 1 + self.yylength();
       return self.emit_input();
     }
@@ -5184,11 +5251,13 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     self.zz_lexical_state = YYINITIAL;
     let removed = self.yychar - self.input_start;
     if escape {
+      // Keep the closing tag. Charge just the omitted body at the current output offset.
       self.append_text();
       let ch = self.emit_input();
       self.correct_segment(removed, 0);
       return ch;
     }
+    // Replace both tags and their contents with one newline.
     self.correct_segment(removed + self.yylength(), 1);
     NEWLINE
   }
@@ -5196,6 +5265,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
   fn numeric_reference(&mut self, hex: bool) -> Result<i32> {
     let length = self.yylength();
     self.append_text();
+    // Bound the matched spelling before parsing. The hexadecimal match includes its radix marker,
+    // which is skipped when converting the digits.
     if length <= if hex { 6 } else { 7 } {
       let cp = number(
         &self.zz_buffer[self.zz_start_read + usize::from(hex)..self.zz_marked_pos],
@@ -5205,6 +5276,7 @@ impl<R: Reader> HTMLStripCharFilter<R> {
         self.output_segment = ENTITY;
         let segment = &mut self.segments[ENTITY];
         segment.clear();
+        // Decode a scalar into one or two UTF-16 units. An isolated surrogate becomes U+FFFD.
         let ch = char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER);
         segment.buf.extend(&*ch.encode_utf16(&mut [0; 2]));
         self.zz_lexical_state = CHARACTER_REFERENCE_TAIL;
@@ -5219,6 +5291,8 @@ impl<R: Reader> HTMLStripCharFilter<R> {
     let text = &self.zz_buffer[self.zz_start_read..self.zz_marked_pos];
     let high = number(&text[1 + usize::from(high_hex)..6], high_hex)? as u16;
     let low = number(&text[9 + usize::from(low_hex)..14], low_hex)? as u16;
+    // A pair of numeric references must encode a high surrogate followed by a low one. Emit the
+    // high unit now and leave the low unit buffered. Both count toward the correction.
     if (0xd800..=0xdbff).contains(&high) && (0xdc00..=0xdfff).contains(&low) {
       self.output_segment = ENTITY;
       self.segments[ENTITY].clear();

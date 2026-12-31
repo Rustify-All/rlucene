@@ -27,6 +27,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestHTMLStripCharFilterFactory;
 
+// Without markup, the offsets are the positions in the original 20-character string.
 #[test]
 fn test_nothing_changed() -> Result<()> {
   let text = "this is only a test.";
@@ -47,6 +48,7 @@ fn test_nothing_changed() -> Result<()> {
   )
 }
 
+// Strip all tags. The first term starts after the opening tag at offset 3.
 #[test]
 fn test_no_escaped_tags() -> Result<()> {
   let text = "<u>this</u> is <b>only</b> a <I>test</I>.";
@@ -64,6 +66,8 @@ fn test_no_escaped_tags() -> Result<()> {
   )
 }
 
+// Escaping U and i keeps both tags, including their original case. Their tokens start at 0 and
+// 29.
 #[test]
 fn test_escaped_tags() -> Result<()> {
   let text = "<u>this</u> is <b>only</b> a <I>test</I>.";
@@ -81,6 +85,7 @@ fn test_escaped_tags() -> Result<()> {
   )
 }
 
+// A list containing only separators behaves like an absent list.
 #[test]
 fn test_separator_only_escaped_tags() -> Result<()> {
   let text = "<u>this</u> is <b>only</b> a <I>test</I>.";
@@ -98,6 +103,7 @@ fn test_separator_only_escaped_tags() -> Result<()> {
   )
 }
 
+// An empty escape list also strips every tag and preserves the original offsets.
 #[test]
 fn test_empty_escaped_tags() -> Result<()> {
   let text = "<u>this</u> is <b>only</b> a <I>test</I>.";
@@ -115,6 +121,7 @@ fn test_empty_escaped_tags() -> Result<()> {
   )
 }
 
+// Only the bold term keeps its tags. Its start moves back from 18 to 15.
 #[test]
 fn test_single_escaped_tag() -> Result<()> {
   let text = "<u>this</u> is <b>only</b> a <I>test</I>.";
@@ -135,6 +142,7 @@ fn test_single_escaped_tag() -> Result<()> {
   )
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let e = char_filter_factory(HTMLStripCharFilterFactory::new, &["bogusArg", "bogusValue"])

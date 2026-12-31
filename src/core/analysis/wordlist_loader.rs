@@ -24,7 +24,9 @@ use std::io::{BufRead, BufReader, Read};
 pub struct WordlistLoader;
 
 impl WordlistLoader {
-  /// Reads one word per line. Blank lines are skipped, comments are literal.
+  /// Reads one word per line into a case-sensitive set and closes the reader. Trims leading and
+  /// trailing characters through U+0020, skips blank lines and treats comment markers as literal
+  /// text.
   pub fn get_word_set<R: Reader>(reader: &mut R) -> Result<CharArraySet> {
     let mut result = CharArraySet::new(false);
     let mut word = String::new();
@@ -33,6 +35,7 @@ impl WordlistLoader {
       loop {
         let n = reader.read_buf(&mut buf)?;
         if n == -1 {
+          // Keep the final word even if the input has no trailing line break.
           Self::add_word(&word, &mut result);
           break;
         }
@@ -58,7 +61,9 @@ impl WordlistLoader {
     }
   }
 
-  /// Adds whitespace-separated UTF-8 words, ignoring text after a vertical bar.
+  /// Adds UTF-8 Snowball stop words to the supplied set. Each line may contain several words
+  /// separated by ASCII whitespace. The first vertical bar starts a comment that extends to the
+  /// end of the line.
   pub fn get_snowball_word_set<R: Read>(stream: R, result: &mut CharArraySet) -> Result<()> {
     Self::read_lines(stream, |line| {
       let line = line.split_once('|').map_or(line, |(words, _)| words);
@@ -70,7 +75,8 @@ impl WordlistLoader {
     })
   }
 
-  /// Reads non-blank, non-comment lines from a UTF-8 resource.
+  /// Reads trimmed, nonblank lines from a UTF-8 resource. Lines starting with `#` are skipped
+  /// before trimming, so a space before `#` makes it part of the data.
   pub fn get_lines<R: Read>(stream: R) -> Result<Vec<String>> {
     let mut lines = Vec::new();
     Self::read_lines(stream, |mut word| {
@@ -78,10 +84,12 @@ impl WordlistLoader {
       if lines.is_empty() {
         word = word.strip_prefix('\u{feff}').unwrap_or(word);
       }
+      // Recognize comments only at the start of the line.
       if word.starts_with('#') {
         return;
       }
       let word = word.trim_matches(|c| c <= ' ');
+      // Discard lines that are empty after trimming.
       if !word.is_empty() {
         lines.push(word.to_owned());
       }

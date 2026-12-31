@@ -22,7 +22,8 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::sparse_fixed_bit_set::SparseFixedBitSet;
 use std::sync::LazyLock;
 
-/// Unicode properties used by the common character tokenizers.
+/// Unicode properties used by character tokenizers. Keep the version and whitespace list together
+/// when updating from the Lucene data generated with ICU4J 74.2.
 pub struct UnicodeProps;
 
 impl UnicodeProps {

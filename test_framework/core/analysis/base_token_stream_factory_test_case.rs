@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Build analysis factories in tests from typed constructors and key-value pairs. For example,
+//! use a character filter factory to strip HTML, pass its reader to a tokenizer, then add
+//! lowercase and ASCII folding filters before checking the resulting terms.
 use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::tokenizer_factory::TokenizerFactory;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -49,10 +52,12 @@ where
       "duplicate values for key: luceneMatchVersion"
     );
   }
+  // Propagate the constructor error directly so tests can check invalid parameters.
   constructor(&mut args)
 }
 
-/// Builds a character filter factory with the default match version.
+/// Builds a character filter factory from alternating keys and values using the latest match
+/// version.
 pub fn char_filter_factory<F, C>(constructor: C, keys_and_values: &[&str]) -> Result<F>
 where
   C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
@@ -60,7 +65,7 @@ where
   analysis_factory(constructor, Some(&LATEST), keys_and_values)
 }
 
-/// Builds a typed tokenizer factory with the default match version.
+/// Builds a tokenizer factory from alternating keys and values using the latest match version.
 pub fn tokenizer_factory<F, C>(constructor: C, keys_and_values: &[&str]) -> Result<F>
 where
   F: TokenizerFactory,
@@ -69,7 +74,7 @@ where
   analysis_factory(constructor, Some(&LATEST), keys_and_values)
 }
 
-/// Builds a typed token filter factory with the default match version.
+/// Builds a token filter factory from alternating keys and values using the latest match version.
 pub fn token_filter_factory<
   F: TokenFilterFactory,
   C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
@@ -80,7 +85,8 @@ pub fn token_filter_factory<
   analysis_factory(constructor, Some(&LATEST), keys_and_values)
 }
 
-/// Supplies the test class's resources after validating the factory arguments.
+/// Validates the arguments, then loads the token filter factory’s resources through the supplied
+/// test loader. Returns the initialized factory.
 pub fn token_filter_factory_with_loader<
   F: ResourceLoaderAware,
   L: ResourceLoader + ?Sized,

@@ -37,6 +37,7 @@ use std::collections::{HashMap, HashSet};
 #[allow(dead_code)] // for quick search
 struct TestMinHashFilter;
 
+// Check the hash on integer input before exercising the token filter.
 #[test]
 fn test_int_hash() {
   let hash = murmurhash3_x64_128(&get_bytes(0), 0);
@@ -333,6 +334,7 @@ fn test_token_stream5() -> Result<()> {
   )?;
   let tokens = get_tokens(&mut ts)?;
   ts.close()?;
+  // Rotation fills all 100 buckets from just two distinct hashes.
   assert_eq!(100, tokens.len());
   let set: HashSet<_> = tokens.iter().collect();
   assert_eq!(2, set.len());
@@ -343,6 +345,7 @@ fn test_token_stream5() -> Result<()> {
     if let Some(previous) = last {
       if !rolled {
         if current < previous {
+          // At the wrap point the ordering may decrease only to the first hash.
           assert_eq!(first, current, "Incorrect hash order");
           rolled = true;
         }

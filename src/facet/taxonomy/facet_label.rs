@@ -107,7 +107,8 @@ impl FacetLabel {
     )
   }
 
-  /// Compare paths lexicographically. For a prefix, return the difference in lengths.
+  /// Compare paths lexicographically by UTF-16 code units within each component. If one path is a
+  /// prefix, return the difference in component counts.
   pub fn compare_to(&self, other: &Self) -> i32 {
     let len = self.length.min(other.length);
     for i in 0..len {
@@ -131,7 +132,7 @@ impl PartialEq for FacetLabel {
     if self.length != other.length {
       return false;
     }
-    // Category paths are more likely to differ at the last components.
+    // Paths tend to differ near the leaf. Compare equal-length paths from the end.
     for i in (0..self.length).rev() {
       if self.components[i] != other.components[i] {
         return false;
@@ -159,7 +160,8 @@ impl HashCode for FacetLabel {
 }
 
 impl FacetLabel {
-  /// 64-bit path hash used to reduce collisions in the taxonomy writer cache.
+  /// Computes a 64-bit path hash to reduce the risk of undetected collisions in a taxonomy writer
+  /// cache keyed by hash.
   pub fn long_hash_code(&self) -> i64 {
     if self.length == 0 {
       return 0;
@@ -194,6 +196,7 @@ impl FacetLabel {
 }
 
 impl Display for FacetLabel {
+  /// Formats just the components belonging to this path, even when the backing array is shared.
   fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
     if self.length == 0 {
       return f.write_str("FacetLabel: []");

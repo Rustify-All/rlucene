@@ -21,7 +21,8 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates [`NGramTokenizer`] streams.
+/// Creates [`NGramTokenizer`] streams. The default `minGramSize=1` and `maxGramSize=2` generate
+/// unigrams and bigrams.
 #[derive(Debug)]
 pub struct NGramTokenizerFactory {
   pub base: AbstractAnalysisFactory,
@@ -30,8 +31,10 @@ pub struct NGramTokenizerFactory {
 }
 
 impl NGramTokenizerFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "nGram";
 
+  /// Parses the inclusive gram bounds and rejects unused arguments.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let min_gram_size =
@@ -46,6 +49,7 @@ impl NGramTokenizerFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -54,6 +58,7 @@ impl NGramTokenizerFactory {
 impl TokenizerFactory for NGramTokenizerFactory {
   type Stream = NGramTokenizer;
 
+  /// Builds the tokenizer with the supplied attributes. The reader is attached later.
   fn create_with_att(&self, att: Attributes) -> Result<Self::Stream> {
     NGramTokenizer::with_att(att, self.min_gram_size, self.max_gram_size)
   }

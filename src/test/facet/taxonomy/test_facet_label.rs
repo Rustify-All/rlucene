@@ -39,14 +39,14 @@ fn test_basic() -> Result<()> {
 
 #[test]
 fn test_to_string() -> Result<()> {
-  // When the category is empty, we expect an empty string
+  // An empty path displays an empty component list after the label name.
   assert_eq!("FacetLabel: []", FacetLabel::new::<&str>(&[])?.to_string());
-  // one category
+  // A single component needs no separator.
   assert_eq!(
     "FacetLabel: [hello]",
     FacetLabel::new(&["hello"])?.to_string()
   );
-  // more than one category
+  // Separate multiple components with a comma and a space.
   assert_eq!(
     "FacetLabel: [hello, world]",
     FacetLabel::new(&["hello", "world"])?.to_string()
@@ -68,9 +68,8 @@ fn test_get_component() -> Result<()> {
 
 #[test]
 fn test_default_constructor() -> Result<()> {
-  // The default constructor (no parameters) currently creates an object
-  // with a 0 initial capacity. If we change this default later, we also
-  // need to change this test.
+  // An empty component slice creates a zero-length path. Check both the stored length and its
+  // displayed form.
   let p = FacetLabel::new::<&str>(&[])?;
   assert_eq!(0, p.length);
   assert_eq!("FacetLabel: []", p.to_string());
@@ -185,21 +184,21 @@ fn test_compare_to() -> Result<()> {
 
 #[test]
 fn test_empty_null_components() {
-  // LUCENE-4724: CategoryPath should not allow empty or null components.
+  // LUCENE-4724 rejects both empty strings and missing components at any position.
   let components_tests: &[&[Option<&str>]] = &[
     &[Some(""), Some("test")],              // empty in the beginning
     &[Some("test"), Some("")],              // empty in the end
     &[Some("test"), Some(""), Some("foo")], // empty in the middle
-    &[None, Some("test")],                  // null at the beginning
-    &[Some("test"), None],                  // null in the end
-    &[Some("test"), None, Some("foo")],     // null in the middle
+    &[None, Some("test")],                  // missing at the beginning
+    &[Some("test"), None],                  // missing at the end
+    &[Some("test"), None, Some("foo")],     // missing in the middle
   ];
   fn expect_illegal_argument<T>(result: Result<T>) {
     assert!(
       matches!(result, Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_)))
     );
   }
-  // Empty or null components should not be allowed.
+  // Apply the same validation to the label and all the field representations.
   for &components in components_tests {
     expect_illegal_argument(FacetLabel::new(components));
     expect_illegal_argument(FacetField::new("dim", components));
@@ -236,7 +235,7 @@ fn test_long_path() {
     }
     break big_comp;
   };
-  // Long paths should not be allowed.
+  // The component alone reaches the limit. Adding the dimension and separator must exceed it.
   let long_path = big_comp;
   assert!(matches!(FacetLabel::new(&["dim", long_path.as_str()]),
     Err(error) if matches!(error.kind(), LuceneErrorKind::IllegalArgument(_))));

@@ -144,6 +144,7 @@ fn test_offsets() -> Result<()> {
   fixture.tear_down()
 }
 
+// Check that a keyword analyzer can consume arbitrary input as one term.
 #[test]
 fn test_random_strings() -> Result<()> {
   let fixture = TestKeywordAnalyzer::set_up()?;

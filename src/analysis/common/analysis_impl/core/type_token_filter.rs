@@ -30,7 +30,8 @@ pub struct TypeTokenFilter {
 }
 
 impl TypeTokenFilter {
-  /// If `use_white_list` is true, only listed types are accepted.
+  /// Filters the types in `stop_types` out of `input` by default. Set `use_white_list` to keep
+  /// only those types instead.
   pub fn with_white_list<T: TokenStream, S: Into<Arc<HashSet<String>>>>(
     input: T,
     stop_types: S,
@@ -60,6 +61,7 @@ impl TypeTokenFilter {
 
 impl FilteringTokenFilterBase for TypeTokenFilter {
   fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool> {
+    // Membership accepts a token in whitelist mode and rejects it in blocklist mode.
     Ok(self.use_white_list == self.stop_types.contains(att.type_()?))
   }
 }

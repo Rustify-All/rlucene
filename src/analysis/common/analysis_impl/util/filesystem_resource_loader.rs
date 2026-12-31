@@ -20,14 +20,16 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-/// Looks in a directory first, delegating only when the file cannot be found.
-/// Absolute resource paths are supported. The base directory is not a sandbox.
+/// Looks in a directory first, delegating only when the file cannot be found. Chain loaders to
+/// search several directories. Absolute paths and parent components can resolve outside the base
+/// directory.
 pub struct FilesystemResourceLoader<'a, L: ?Sized> {
   base_directory: PathBuf,
   delegate: &'a L,
 }
 
 impl<'a, L: ResourceLoader + ?Sized> FilesystemResourceLoader<'a, L> {
+  /// Resolves relative resources against an existing directory and borrows a fallback loader.
   pub fn new<P: AsRef<Path>>(base_directory: P, delegate: &'a L) -> Result<Self> {
     let base_directory = base_directory.as_ref();
     if !base_directory.is_dir() {

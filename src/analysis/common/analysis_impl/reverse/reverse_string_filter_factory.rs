@@ -21,7 +21,8 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Factory for [`ReverseStringFilter`].
+/// Creates a [`ReverseStringFilter`] without a marker. Applied after whitespace tokenization,
+/// this reverses each word independently.
 #[derive(Debug)]
 pub struct ReverseStringFilterFactory {
   /// Original configuration and compatibility version.

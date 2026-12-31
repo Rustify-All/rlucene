@@ -375,7 +375,8 @@ where
 {
   CharTokenizerImpl::new(att, f)
 }
-/// Creates a tokenizer that splits where the supplied predicate is true.
+/// Splits at code points for which the predicate returns true, dropping the separators. For
+/// example, testing for whitespace produces runs of non-whitespace characters.
 pub fn from_separator_char_predicate<P>(
   separator_char_predicate: P,
 ) -> Result<CharTokenizer<CharTokenizerImpl<impl Fn(i32) -> bool>>>
@@ -385,7 +386,8 @@ where
   from_separator_char_predicate_with_attr(default_attribute()?, separator_char_predicate)
 }
 
-/// Uses explicit attributes and wraps the separator predicate in a negating closure.
+/// Uses explicit attributes and negates the separator predicate so each run of non-separators
+/// forms a token, subject to the length limit.
 pub fn from_separator_char_predicate_with_attr<P>(
   att: Attributes,
   separator_char_predicate: P,

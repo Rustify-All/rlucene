@@ -24,8 +24,12 @@ use crate::core::util::error::lucene_error::Result;
 
 pub const DEFAULT_PRESERVE_ORIGINAL: bool = false;
 
-/// Emits overlapping grams in order of starting position and then length at the input token's
-/// position, preserving its offsets, position length and other attributes.
+/// Emits overlapping grams ordered by start within the input token and then by increasing length.
+/// With sizes 1 through 3, `abc` yields `a`, `ab`, `abc`, `b`, `bc` and `c`. They share the
+/// token’s position, offsets, position length and other attributes.
+///
+/// For highlighting individual grams, use `NGramTokenizer` to obtain separate offsets and
+/// customize its token-character predicate if needed.
 pub struct NGramTokenFilter<T> {
   base: TokenFilterBase<T>,
   grams: GramRange,
@@ -39,7 +43,10 @@ pub struct NGramTokenFilter<T> {
 }
 
 impl<T: TokenStream> NGramTokenFilter<T> {
-  /// Gram sizes count Unicode code points. Optionally retain terms outside the range.
+  /// Sizes count Unicode code points, including supplementary characters. Require `1 <= min_gram
+  /// <= max_gram`. Set `preserve_original` to emit short tokens unchanged and append long
+  /// originals after their grams. A token within the range already appears as its own longest
+  /// gram. Wide ranges on long tokens can generate quadratically many terms.
   pub fn new(input: T, min_gram: i32, max_gram: i32, preserve_original: bool) -> Result<Self> {
     Ok(Self::with_range(
       input,
@@ -97,6 +104,8 @@ impl<T: TokenStream> TokenStream for NGramTokenFilter<T> {
         self.cur_gram_size = self.grams.min;
       }
 
+      // Advance the starting position when the next size exceeds either the configured maximum or
+      // the remaining suffix.
       if self.cur_gram_size > self.grams.max
         || self.cur_pos + self.cur_gram_size > self.cur_term_length
       {
@@ -105,9 +114,13 @@ impl<T: TokenStream> TokenStream for NGramTokenFilter<T> {
       }
       if self.cur_pos + self.cur_gram_size <= self.cur_term_length {
         let att = self.base.get_attribute_source_mut();
+        // Recover the input attributes for every slice. Only the first gram consumes the
+        // accumulated position increment.
         att.restore_state(self.state.as_ref())?;
         let start = self.cur_pos;
         let end = start + self.cur_gram_size;
+        // Move the selected characters to the front of the term buffer when the gram starts
+        // inside the original term.
         if start != 0 {
           att.buffer_mut()?.copy_within(start..end, 0);
         }

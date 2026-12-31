@@ -21,7 +21,9 @@ use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
 use crate::core::util::attribute_source::AttributeKey;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
-/// Normalizes token text to upper case.
+/// Normalizes token text to uppercase using simple Unicode mappings. Different lowercase
+/// characters may share an uppercase form, so this can lose distinctions. Use it when uppercase
+/// terms are required. For general search matching, prefer `LowerCaseFilter`.
 pub struct UpperCaseFilter<TS> {
   pub(crate) token_filter_base: TokenFilterBase<TS>,
 }

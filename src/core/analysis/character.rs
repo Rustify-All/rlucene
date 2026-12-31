@@ -33,6 +33,7 @@ impl Character {
     GeneralCategoryGroup::Letter.contains(maps::general_category().get(ch))
   }
 
+  /// Tests for Unicode decimal digits (general category Nd).
   #[inline]
   pub(crate) fn is_digit(ch: char) -> bool {
     if ch.is_ascii() {
@@ -61,6 +62,7 @@ impl Character {
     ((cp - starts[end - 1]) % 10) as u8
   }
 
+  /// Maps one character to its simple lowercase equivalent without expanding the term.
   #[inline]
   pub(super) fn to_lower_case(ch: char) -> char {
     if ch < '\u{C0}' {
@@ -69,6 +71,7 @@ impl Character {
     CASE_MAPPER.simple_lowercase(ch)
   }
 
+  /// Maps one character to its simple uppercase equivalent without expanding the term.
   #[inline]
   pub(super) fn to_upper_case(ch: char) -> char {
     if ch.is_ascii() {

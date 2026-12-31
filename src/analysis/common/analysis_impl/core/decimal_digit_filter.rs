@@ -21,7 +21,8 @@ use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
 use crate::core::util::attribute_source::AttributeKey;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
-/// Folds Unicode decimal digits to their ASCII equivalents.
+/// Converts Unicode decimal digits (general category `Nd`) to their ASCII equivalents `0` through
+/// `9`. Other numeric characters pass through unchanged.
 pub struct DecimalDigitFilter<TS> {
   pub(crate) token_filter_base: TokenFilterBase<TS>,
 }
@@ -62,7 +63,8 @@ where
       for ch in &mut buffer[..length] {
         // Look for digits outside of Basic Latin.
         if !ch.is_ascii() && Character::is_digit(*ch) {
-          // A Rust char holds one scalar even for a supplementary digit.
+          // Replace the digit by its decimal value in ASCII. Even a supplementary digit occupies
+          // one `char` slot, so the rest of the term stays in place.
           *ch = char::from(b'0' + Character::get_numeric_value(*ch));
         }
       }

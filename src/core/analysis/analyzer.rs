@@ -939,7 +939,9 @@ impl ReuseStrategy for PerFieldReuseStrategy {
 pub struct TokenStreamComponents {
   /// The outermost filter, or the tokenizer itself when there are no filters.
   sink: Arc<Mutex<AnalyzerTokenStreams>>,
+  // Shared with the standard analyzer so cached components see later changes.
   max_token_length: Option<Arc<AtomicUsize>>,
+  // An explicit reader consumer takes precedence over the built-in tokenizer paths.
   source: Option<Arc<ReaderSource>>,
 }
 type ReaderSource = dyn Fn(ReaderEnum) -> Result<()> + Send + Sync;
@@ -959,6 +961,7 @@ impl TokenStreamComponents {
     )
   }
 
+  // Keep the live token length setting with the sink across reader changes.
   pub(super) fn with_max_token_length(
     sink: AnalyzerTokenStreams,
     max_token_length: Option<Arc<AtomicUsize>>,
@@ -998,12 +1001,10 @@ impl TokenStreamComponents {
     })
   }
 
-  /// Borrows the sink exclusively, installs `reader` on its source and
-  /// returns the guard. For a standard stream, also apply the token length
-  /// saved with these components. The caller still has to reset the stream.
-  ///
-  /// Fails if the sink is already borrowed, the source rejects the reader,
-  /// or the standard tokenizer's length setting is missing or invalid.
+  /// Borrows the sink exclusively, installs `reader` through the source and returns the guard.
+  /// The built-in standard tokenizer reads the current shared length limit before accepting the
+  /// reader. The caller still has to reset the stream. Fails if the sink is already borrowed, the
+  /// source rejects the reader, or the required length setting is missing or invalid.
   fn set_reader(
     &mut self,
     reader: ReaderEnum,
@@ -1020,6 +1021,8 @@ impl TokenStreamComponents {
           .max_token_length
           .as_ref()
           .ok_or_else(|| LuceneError::illegal_state("max_token_length is not set"))?;
+        // Refresh the limit on every reuse, even if this thread created its components before the
+        // analyzer setting changed.
         src.set_max_token_length(max_token_length.load(Ordering::Relaxed))?;
         src.set_reader(reader)?;
       },

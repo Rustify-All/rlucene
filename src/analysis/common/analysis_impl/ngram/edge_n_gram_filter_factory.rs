@@ -22,7 +22,9 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates [`EdgeNGramTokenFilter`] streams.
+/// Creates [`EdgeNGramTokenFilter`] streams. For example, apply `minGramSize=1`, `maxGramSize=2`
+/// and `preserveOriginal=true` after a whitespace tokenizer to retain longer words alongside
+/// their grams. Normalization passes through unchanged.
 #[derive(Debug)]
 pub struct EdgeNGramFilterFactory {
   pub base: AbstractAnalysisFactory,
@@ -31,8 +33,11 @@ pub struct EdgeNGramFilterFactory {
 }
 
 impl EdgeNGramFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "edgeNGram";
 
+  /// Requires both gram sizes, with `1 <= minGramSize <= maxGramSize`. The optional
+  /// `preserveOriginal` defaults to false.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let min = AbstractAnalysisFactory::require_int(args, "minGramSize")?;
@@ -48,6 +53,7 @@ impl EdgeNGramFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

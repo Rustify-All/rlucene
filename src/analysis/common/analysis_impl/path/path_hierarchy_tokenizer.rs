@@ -27,7 +27,9 @@ pub const DEFAULT_DELIMITER: char = '/';
 /// Include all path levels by default.
 pub const DEFAULT_SKIP: i32 = 0;
 
-/// Emits successively longer prefixes, skipping levels at the start of a path.
+/// Emits successively longer prefixes, optionally skipping initial levels. With the default slash
+/// separator, `/something/something/else` produces `/something`, `/something/something` and
+/// `/something/something/else`.
 pub struct PathHierarchyTokenizer {
   base: TokenizerBase,
   delimiter: char,
@@ -132,6 +134,7 @@ impl TokenStream for PathHierarchyTokenizer {
     // Keep the accumulated prefix separate from the term that downstream filters can change.
     att.set_position_increment(1)?;
     let mut added = false;
+    // The separator that ended the previous prefix becomes part of the next one.
     if self.end_delimiter {
       self.result_token.push(self.replacement);
       self.end_delimiter = false;
@@ -178,6 +181,8 @@ impl TokenStream for PathHierarchyTokenizer {
         self.start_position += units;
       }
     }
+    // Exclude the deferred delimiter from this token’s end offset, using its original UTF-16
+    // width.
     let end = if self.end_delimiter {
       self.chars_read - self.delimiter.len_utf16() as i32
     } else {
@@ -192,6 +197,7 @@ impl TokenStream for PathHierarchyTokenizer {
   }
   fn end(&mut self) -> Result<()> {
     self.base.end()?;
+    // Set both final offsets to the corrected end of all input, including skipped levels.
     let final_offset = self.correct_offset(self.chars_read);
     self
       .base

@@ -111,6 +111,7 @@ impl<T: TokenStream> Closeable for DelimitedPayloadTokenFilter<T> {
   }
 }
 
+// The default tokenizer emits unigrams and bigrams.
 #[test]
 fn test_ngram_tokenizer() -> Result<()> {
   let reader = StringReader::new("test");
@@ -119,6 +120,7 @@ fn test_ngram_tokenizer() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t", "te", "e", "es", "s", "st", "t"])
 }
 
+// Limit the tokenizer to bigrams and trigrams.
 #[test]
 fn test_ngram_tokenizer2() -> Result<()> {
   let reader = StringReader::new("test");
@@ -131,6 +133,7 @@ fn test_ngram_tokenizer2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["te", "tes", "es", "est", "st"])
 }
 
+// Specify the former filter defaults explicitly.
 #[test]
 fn test_ngram_filter() -> Result<()> {
   let reader = StringReader::new("test");
@@ -143,6 +146,7 @@ fn test_ngram_filter() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t", "te", "e", "es", "s", "st", "t"])
 }
 
+// Test both inclusive gram bounds on a token.
 #[test]
 fn test_ngram_filter2() -> Result<()> {
   let reader = StringReader::new("test");
@@ -155,6 +159,7 @@ fn test_ngram_filter2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["te", "tes", "es", "est", "st"])
 }
 
+// Retain the original token after the shorter grams.
 #[test]
 fn test_ngram_filter3() -> Result<()> {
   let reader = StringReader::new("test");
@@ -174,6 +179,7 @@ fn test_ngram_filter3() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["te", "tes", "es", "est", "st", "test"])
 }
 
+// Every gram must carry the original floating-point payload.
 #[test]
 fn test_ngram_filter_payload() -> Result<()> {
   let reader = StringReader::new("test|0.1");
@@ -200,6 +206,7 @@ fn test_ngram_filter_payload() -> Result<()> {
   stream.close()
 }
 
+// The default edge tokenizer emits the first character only.
 #[test]
 fn test_edge_ngram_tokenizer() -> Result<()> {
   let reader = StringReader::new("test");
@@ -208,6 +215,7 @@ fn test_edge_ngram_tokenizer() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t"])
 }
 
+// Generate both one- and two-character prefixes.
 #[test]
 fn test_edge_ngram_tokenizer2() -> Result<()> {
   let reader = StringReader::new("test");
@@ -220,6 +228,7 @@ fn test_edge_ngram_tokenizer2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t", "te"])
 }
 
+// Reproduce the old edge filter default with both bounds set to one.
 #[test]
 fn test_edge_ngram_filter() -> Result<()> {
   let reader = StringReader::new("test");
@@ -232,6 +241,7 @@ fn test_edge_ngram_filter() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t"])
 }
 
+// Apply the configured prefix range to each token.
 #[test]
 fn test_edge_ngram_filter2() -> Result<()> {
   let reader = StringReader::new("test");
@@ -244,6 +254,7 @@ fn test_edge_ngram_filter2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t", "te"])
 }
 
+// Preserve the original term alongside the prefixes.
 #[test]
 fn test_edge_ngram_filter3() -> Result<()> {
   let reader = StringReader::new("test");
@@ -263,6 +274,7 @@ fn test_edge_ngram_filter3() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t", "te", "test"])
 }
 
+// Every prefix must carry the original floating-point payload.
 #[test]
 fn test_edge_ngram_filter_payload() -> Result<()> {
   let reader = StringReader::new("test|0.1");
@@ -289,6 +301,7 @@ fn test_edge_ngram_filter_payload() -> Result<()> {
   stream.close()
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() -> Result<()> {
   let expected =

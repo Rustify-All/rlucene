@@ -107,6 +107,8 @@ impl Analyzer for StandardAnalyzer {
     let mut src = StandardTokenizer::new()?;
     src.set_max_token_length(self.get_max_token_length())?;
     let tok = StopFilter::with_empty_stop_words(LowerCaseFilter::new(src));
+    // Share the setting with the cached chain. TokenStreamComponents applies it again before
+    // setting each new reader.
     Ok(TokenStreamComponents::with_max_token_length(
       tok.into(),
       Some(Arc::clone(&self.max_token_length)),

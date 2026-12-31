@@ -21,7 +21,8 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::HashMap;
 
-/// Factory for [`UpperCaseFilter`].
+/// Creates a [`UpperCaseFilter`] for analysis and normalization. For example, put it after a
+/// whitespace tokenizer to uppercase token text.
 #[derive(Debug)]
 pub struct UpperCaseFilterFactory {
   /// Original configuration and compatibility version.

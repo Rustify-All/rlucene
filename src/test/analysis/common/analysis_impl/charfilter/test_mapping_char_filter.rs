@@ -49,6 +49,7 @@ fn set_up() -> Result<NormalizeCharMap> {
   builder.add("k", "kkk")?;
   builder.add("ll", "llll")?;
   builder.add("empty", "")?;
+  // The non-BMP input occupies two UTF-16 units.
   builder.add("𝄢", "fclef")?;
   builder.add("！", "full-width-exclamation")?;
   builder.build()
@@ -80,6 +81,7 @@ fn test_reader_reset() -> Result<()> {
   assert_eq!(1, cs.read_range(&mut buf, 0, 10)?);
   assert_eq!('x', buf[0]);
   assert_eq!(-1, cs.read_range(&mut buf, 0, 10)?);
+  // Rewind after EOF and read the same input again.
   cs.reset()?;
   assert_eq!(1, cs.read_range(&mut buf, 0, 10)?);
   assert_eq!('x', buf[0]);
@@ -152,6 +154,8 @@ fn test_full_width_char() -> Result<()> {
   assert_stream(cs, &["full-width-exclamation"], &[0], &[1], 1)
 }
 
+// The input “h i j k ll cccc bbb aa” becomes “i i jj kkk llll cc b a”. Even though individual
+// terms expand or shrink, each offset pair spans the original term.
 #[test]
 fn test_token_stream() -> Result<()> {
   let text = "h i j k ll cccc bbb aa";
@@ -165,6 +169,8 @@ fn test_token_stream() -> Result<()> {
   )
 }
 
+// The first pass gives “aa llll i” and the second gives “a llllllll i”. Correct through both
+// filters to recover the original ranges 0..4, 5..7 and 8..9.
 #[test]
 fn test_chained() -> Result<()> {
   let text = "aaaa ll h";
@@ -214,10 +220,12 @@ fn test_random() -> Result<()> {
   Arc::into_inner(a).expect("released analyzer").close()
 }
 
+// LUCENE-3971 checks the final offset when the last character disappears.
 #[test]
 fn test_final_offset_special_case() -> Result<()> {
   let mut builder = Builder::new();
   builder.add("t", "")?;
+  // This longer rule cannot match here, but forces lookahead past the final t.
   builder.add("tmakdbl", "c")?;
   let mut a = MappingAnalyzer::new(builder.build()?);
   check_analysis_consistency1(&mut random(), &a, false, "gzw f quaxot")?;
@@ -241,6 +249,7 @@ fn random_map() -> Result<NormalizeCharMap> {
   let mut keys = HashSet::new();
   for _ in 0..rng.random_range(0..5) {
     let key = TestUtil::random_simple_string(&mut rng);
+    // The builder rejects duplicate mapping keys.
     if !keys.contains(&key) && !key.is_empty() {
       builder.add(&key, &TestUtil::random_simple_string(&mut rng))?;
       keys.insert(key);
@@ -261,6 +270,7 @@ fn test_random_maps2() -> Result<()> {
       let key: String = (0..rng.random_range(0..=7))
         .map(|_| rng.random_range(b'a'..=end_letter) as char)
         .collect();
+      // Keep the reference map and builder in sync by adding only new, nonempty keys.
       if !key.is_empty() && !map.contains_key(&key) {
         let value = TestUtil::random_simple_string(&mut rng);
         builder.add(&key, &value)?;
@@ -273,7 +283,9 @@ fn test_random_maps2() -> Result<()> {
       let content: String = (0..rng.random_range(0..=limit))
         .map(|_| rng.random_range(b'a'..=end_letter) as char)
         .collect();
+      // Build a slow reference result by checking every key at each input position.
       let mut output = String::new();
+      // For every output character, record its original position. Both sides use ASCII here.
       let mut offsets = Vec::new();
       let mut cum_diff = 0;
       let mut char_idx = 0;
@@ -284,11 +296,15 @@ fn test_random_maps2() -> Result<()> {
           .filter(|(key, _)| content[char_idx..].starts_with(key.as_str()))
           .max_by_key(|(key, _)| key.len());
         if let Some((key, repl)) = best {
+          // Replace the longest match and advance past the entire key.
           output.push_str(repl);
+          // The shared prefix of the two lengths maps one-to-one. A contraction drops the
+          // remaining input positions.
           let min_len = key.len().min(repl.len());
           for i in 0..min_len {
             offsets.push((output.len() - repl.len() + i) as i32 + cum_diff);
           }
+          // Equal lengths leave the cumulative difference unchanged.
           cum_diff += key.len() as i32 - repl.len() as i32;
           char_idx += key.len();
           // Map all extra characters to a single input offset.
@@ -302,6 +318,7 @@ fn test_random_maps2() -> Result<()> {
           char_idx += 1;
         }
       }
+      // Exercise the real filter with a random mix of single-character and bulk reads.
       let mut filter = MappingCharFilter::new(char_map.clone(), StringReader::new(content));
       let mut actual = String::new();
       let mut actual_offsets = Vec::new();
@@ -326,15 +343,18 @@ fn test_random_maps2() -> Result<()> {
           }
           actual.extend(&buf[off..off + count as usize]);
         }
+        // Occasionally collect corrections before the entire input has been read.
         if rng.random_range(0..10) == 7 {
           while actual_offsets.len() < actual.len() {
             actual_offsets.push(filter.correct_offset(actual_offsets.len() as i32));
           }
         }
       }
+      // At EOF finish mapping any positions not yet checked.
       while actual_offsets.len() < actual.len() {
         actual_offsets.push(filter.correct_offset(actual_offsets.len() as i32));
       }
+      // Compare both the text and its complete offset map with the reference.
       assert_eq!(output, actual);
       assert_eq!(offsets, actual_offsets);
     }

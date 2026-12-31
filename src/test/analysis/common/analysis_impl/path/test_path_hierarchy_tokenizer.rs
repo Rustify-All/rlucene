@@ -345,6 +345,7 @@ impl Analyzer for PathAnalyzer {
 }
 crate::impl_analyzer_close!(PathAnalyzer);
 
+// Check path tokenization on random strings.
 #[test]
 fn test_random_strings() -> Result<()> {
   let a = Arc::new(PathAnalyzer {
@@ -370,6 +371,7 @@ fn test_random_strings() -> Result<()> {
   Arc::into_inner(a).expect("released analyzer").close()
 }
 
+// Use longer random paths to exercise the tokenizer across buffer boundaries.
 #[test]
 fn test_random_huge_strings() -> Result<()> {
   let mut rng = random();

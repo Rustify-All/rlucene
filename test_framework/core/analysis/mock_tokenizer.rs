@@ -81,17 +81,17 @@ pub static SIMPLE: LazyLock<CharacterRunAutomaton> = LazyLock::new(|| {
 ///
 /// See <https://issues.apache.org/jira/browse/LUCENE-10541>.
 pub const DEFAULT_MAX_TOKEN_LENGTH: i32 = 255;
-/// Tokenizer for testing token filters and other stream consumers. Choose
-/// [`WHITESPACE`], [`SIMPLE`] or [`KEYWORD`] to approximate the corresponding
-/// tokenizer, or supply a custom automaton.
+/// Tokenizer for testing token filters and other stream consumers. Choose [`WHITESPACE`],
+/// [`SIMPLE`] or [`KEYWORD`] to approximate the corresponding tokenizer, or supply a custom
+/// automaton.
 ///
-/// The automaton sees the original input. When lowercasing is enabled, only
-/// the first scalar of each lowercase mapping is appended. The length limit
-/// counts appended `char` values, while offsets count UTF-16 units of input
-/// before any reader corrections.
+/// The automaton sees the original input. When lowercasing is enabled, only the first scalar of
+/// each lowercase mapping is appended. The length limit counts UTF-16 units of the normalized
+/// term. Offsets count UTF-16 units of the original input before reader corrections. Complete the
+/// current scalar even if it takes the term past the limit.
 ///
-/// A state machine checks the order of stream operations. Disabling these
-/// checks with [`Self::set_enable_checks`] leaves offset validation in place.
+/// A state machine checks the order of stream operations. Disabling these checks with
+/// [`Self::set_enable_checks`] leaves offset validation in place.
 pub struct MockTokenizer<R> {
   tokenizer_base: TokenizerBase,
   run_automaton: CharacterRunAutomaton,
@@ -330,7 +330,7 @@ where
         break;
       } else if self.is_token_char(cp) {
         let mut end_offset;
-        // CharTermAttribute.length() counts UTF-16 code units in Lucene.
+        // Track the UTF-16 length separately because the term buffer stores one entry per scalar.
         let mut term_length = 0;
         loop {
           let normalized = self.normalize(cp);

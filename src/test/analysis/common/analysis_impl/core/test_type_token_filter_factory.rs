@@ -71,6 +71,7 @@ fn test_creation_with_white_list() -> Result<()> {
   Ok(())
 }
 
+// The factory requires a types file even if all other options use defaults.
 #[test]
 fn test_missing_types_parameter() {
   let Err(expected) = token_filter_factory(&[]) else {
@@ -82,6 +83,7 @@ fn test_missing_types_parameter() {
   ));
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let Err(expected) = token_filter_factory(&["types", "stoptypes-1.txt", "bogusArg", "bogusValue"])

@@ -25,7 +25,9 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Factory for filtering token types. Call [`ResourceLoaderAware::inform`] before creating streams.
+/// Filters token types after [`ResourceLoaderAware::inform`] loads the files listed in `types`.
+/// For example, after a standard tokenizer, `types=stoptypes.txt` removes the listed types. Set
+/// `useWhitelist=true` to keep only those types. Normalization leaves the stream unchanged.
 pub struct TypeTokenFilterFactory<S = ()> {
   /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
@@ -65,6 +67,7 @@ impl ResourceLoaderAware for TypeTokenFilterFactory {
     if files.is_empty() {
       return Err(LuceneError::illegal_argument("No type files specified"));
     }
+    // Combine all resources into one set so duplicate type names have no effect.
     let mut stop_types = HashSet::new();
     for file in files {
       let types_lines =

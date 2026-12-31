@@ -28,6 +28,8 @@ impl BaseCharFilter {
     Self::default()
   }
 
+  /// Maps a UTF-16 output offset back to this filter’s input. Offsets before the first correction
+  /// pass through unchanged. The enclosing filter then applies upstream corrections.
   pub fn correct(&self, current_off: i32) -> i32 {
     // The preceding entry is the exact hit or the last offset below current_off.
     let index = self
@@ -39,10 +41,14 @@ impl BaseCharFilter {
     current_off.wrapping_add(self.corrections[index - 1].1)
   }
 
+  /// Returns the cumulative input length minus output length, initially zero.
   pub fn get_last_cumulative_diff(&self) -> i32 {
     self.corrections.last().map_or(0, |&(_, diff)| diff)
   }
 
+  /// Records a correction at output offset `off`. Add `cumulative_diff` to output offsets from
+  /// this point onwards to recover input offsets. Supply offsets in nondecreasing order. A
+  /// repeated offset replaces the previous correction.
   pub fn add_off_correct_map(&mut self, off: i32, cumulative_diff: i32) {
     if let Some((last, diff)) = self.corrections.last_mut() {
       debug_assert!(off >= *last);
@@ -58,7 +64,8 @@ impl BaseCharFilter {
   }
 }
 
-/// The scanners operate on Java char units. Decode only at a scalar Reader boundary.
+/// Scan UTF-16 units and decode pairs only for scalar reads. Replace unpaired surrogates with
+/// U+FFFD, retaining a nonmatching second unit for the next read.
 pub(super) trait CharFilterInput {
   fn read_unit(&mut self) -> Result<i32>;
   fn pending_unit(&mut self) -> &mut Option<u16>;

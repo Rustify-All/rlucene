@@ -14,7 +14,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Hierarchical categories and associations between labels and values.
+//! A taxonomy organizes categories into a hierarchy. A bookstore might use paths such as
+//! `Author/Mark Twain` and `Date/2010/March`. The first component names the dimension.
+//!
+//! A taxonomy maps each path to an integer ordinal and back. `Author` and `Author/Mark Twain`
+//! have distinct ordinals, with every parent preceding its children. The types here represent the
+//! paths and the byte, integer or floating-point values associated with them.
 
 pub mod association_facet_field;
 pub mod facet_label;

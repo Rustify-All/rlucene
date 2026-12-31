@@ -74,6 +74,7 @@ impl TestDecimalDigitFilter {
   }
 }
 
+// Normalize decimal digits to the corresponding ASCII digits.
 #[test]
 fn test_simple() -> Result<()> {
   let fixture = TestDecimalDigitFilter::set_up();
@@ -81,6 +82,7 @@ fn test_simple() -> Result<()> {
   fixture.tear_down()
 }
 
+// Check digit normalization outside the BMP.
 #[test]
 fn test_double_struck() -> Result<()> {
   let fixture = TestDecimalDigitFilter::set_up();
@@ -98,6 +100,7 @@ fn test_double_struck() -> Result<()> {
   fixture.tear_down()
 }
 
+// Mix sequences of decimal digits with random simple text.
 #[test]
 fn test_random_sequences() -> Result<()> {
   let fixture = TestDecimalDigitFilter::set_up();
@@ -123,6 +126,7 @@ fn test_random_sequences() -> Result<()> {
       expected.push(char::from(b'0' + value));
       actual.push(codepoint);
     }
+    // Give an empty suffix an extra chance so the sequence often ends in a digit.
     let suffix = if rng.random() {
       String::new()
     } else {
@@ -135,6 +139,7 @@ fn test_random_sequences() -> Result<()> {
   fixture.tear_down()
 }
 
+// Visit every decimal digit with varying text on either side.
 #[test]
 fn test_random() -> Result<()> {
   let fixture = TestDecimalDigitFilter::set_up();
@@ -159,6 +164,7 @@ fn test_random() -> Result<()> {
     num_code_points_checked += 1;
     codepoint = DECIMAL_DIGIT_CODEPOINTS.next_set_bit(codepoint + 1);
   }
+  // Verify that the walk visited every digit in the set.
   assert_eq!(
     DECIMAL_DIGIT_CODEPOINTS.cardinality(),
     num_code_points_checked
@@ -166,6 +172,7 @@ fn test_random() -> Result<()> {
   fixture.tear_down()
 }
 
+// An empty term must pass through unchanged.
 #[test]
 fn test_empty_term() -> Result<()> {
   let fixture = TestDecimalDigitFilter::set_up();
@@ -173,6 +180,7 @@ fn test_empty_term() -> Result<()> {
   fixture.tear_down()
 }
 
+// Exercise the digit filter with random input.
 #[test]
 fn test_random_strings() -> Result<()> {
   let fixture = TestDecimalDigitFilter::set_up();
@@ -185,6 +193,7 @@ fn test_random_strings() -> Result<()> {
   fixture.tear_down()
 }
 
+// Choose a random code point and return a nearby Unicode decimal digit.
 fn get_random_decimal_digit<R: RngExt>(rng: &mut R) -> Result<char> {
   let approx = TestUtil::next_int(rng, 0, DECIMAL_DIGIT_CODEPOINTS.length() as i32 - 1) as usize;
   let digit = |point: usize| {
@@ -193,11 +202,13 @@ fn get_random_decimal_digit<R: RngExt>(rng: &mut R) -> Result<char> {
     ch
   };
   if DECIMAL_DIGIT_CODEPOINTS.get(approx)? {
+    // The sampled code point is already a digit.
     return Ok(digit(approx));
   }
   // Seek up and down for the closest set bit.
   let lower = DECIMAL_DIGIT_CODEPOINTS.prev_set_bit(approx);
   let higher = DECIMAL_DIGIT_CODEPOINTS.next_set_bit(approx);
+  // At either end of the set only one neighbor may exist.
   let Some(lower) = lower else {
     assert_ne!(higher, NO_MORE_DOCS as usize);
     return Ok(digit(higher));
@@ -205,6 +216,7 @@ fn get_random_decimal_digit<R: RngExt>(rng: &mut R) -> Result<char> {
   if higher == NO_MORE_DOCS as usize {
     return Ok(digit(lower));
   }
+  // Choose the closer digit when both neighbors exist.
   let cmp = (approx - lower).cmp(&(higher - approx));
   if cmp.is_eq() {
     // Dead even, flip a coin.

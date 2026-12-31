@@ -35,14 +35,15 @@ pub trait Facets {
   /// Returns the count or aggregate for a path, or -1 if the path is missing.
   fn get_specific_value(&mut self, dim: &str, path: &[&str]) -> Result<Number>;
 
-  /// Returns the top labels of each dimension with hits, in descending order
-  /// of dimension count. Explicit mappings in [`MultiFacets`](super::MultiFacets)
-  /// retain their own order and can include missing results.
+  /// Returns up to `top_n` labels per dimension with hits, normally ordered by decreasing
+  /// dimension count. This is useful for sparse data where different document types have
+  /// different dimensions. Explicit mappings in [`MultiFacets`](super::MultiFacets) retain their
+  /// own order and can include missing results.
   fn get_all_dims(&mut self, top_n: i32) -> Result<Vec<Option<FacetResult>>>;
 
-  /// Returns a prefix of the dimensions from [`Self::get_all_dims`].
-  /// Configure dimension counts for accurate ranking. Implementations may
-  /// override this method to avoid computing all dimensions.
+  /// Returns at most `top_n_dims` results with up to `top_n_children` labels each. The default
+  /// takes a prefix of [`Self::get_all_dims`]. Configure dimension counts for accurate ranking.
+  /// Implementations can avoid computing dimensions outside that prefix.
   fn get_top_dims(
     &mut self,
     top_n_dims: i32,
@@ -56,7 +57,8 @@ pub trait Facets {
     Ok(all_results)
   }
 
-  /// Checks the child limit for top children and all dimensions.
+  /// Checks that the child limit for top children and all dimensions is positive. Returns an
+  /// invalid-argument error otherwise.
   fn validate_top_n(top_n: i32) -> Result<()>
   where
     Self: Sized,

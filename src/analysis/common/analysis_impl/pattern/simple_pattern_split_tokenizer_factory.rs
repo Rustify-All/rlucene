@@ -25,14 +25,21 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Compiles a Lucene `RegExp` that matches separators. For example, the Rust string literal `"[
+/// \t\r\n]+"` matches runs of spaces, tabs and line breaks. The tokenizer takes the longest match
+/// at a given start and never emits empty terms.
 pub struct SimplePatternSplitTokenizerFactory {
   pub base: AbstractAnalysisFactory,
   dfa: Arc<CharacterRunAutomaton>,
 }
 
 impl SimplePatternSplitTokenizerFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "simplePatternSplit";
+  /// Argument naming the Lucene regular expression.
   pub const PATTERN: &'static str = "pattern";
+  /// Requires `pattern`. The optional `determinizeWorkLimit` bounds the effort spent
+  /// determinizing the automaton and defaults to `Operations::DEFAULT_DETERMINIZE_WORK_LIMIT`.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let limit = AbstractAnalysisFactory::get_int(
@@ -51,6 +58,7 @@ impl SimplePatternSplitTokenizerFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

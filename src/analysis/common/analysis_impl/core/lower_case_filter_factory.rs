@@ -21,7 +21,8 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::HashMap;
 
-/// Factory for [`LowerCaseFilter`].
+/// Creates a [`LowerCaseFilter`] for analysis and normalization. For example, put it after a
+/// whitespace tokenizer to lowercase token text.
 #[derive(Debug)]
 pub struct LowerCaseFilterFactory {
   /// Original configuration and compatibility version.

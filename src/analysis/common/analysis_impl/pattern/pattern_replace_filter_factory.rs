@@ -23,6 +23,8 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Creates a per-term replacement filter. For example, `pattern=([^a-z])` with `replace=all` and
+/// no replacement strips all characters outside the lowercase ASCII range from each term.
 #[derive(Debug)]
 pub struct PatternReplaceFilterFactory {
   pub base: AbstractAnalysisFactory,
@@ -32,8 +34,11 @@ pub struct PatternReplaceFilterFactory {
 }
 
 impl PatternReplaceFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "patternReplace";
 
+  /// Requires `pattern`. The `replacement` defaults to empty and `replace` accepts `first` or
+  /// `all` (the default).
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let pattern = AbstractAnalysisFactory::get_pattern::<Self>(args, "pattern")?;
@@ -49,6 +54,7 @@ impl PatternReplaceFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

@@ -21,7 +21,8 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Factory for [`DecimalDigitFilter`].
+/// Creates a [`DecimalDigitFilter`] for analysis and normalization. For example, put it after a
+/// whitespace tokenizer to convert non-ASCII decimal digits to ASCII.
 #[derive(Debug)]
 pub struct DecimalDigitFilterFactory {
   /// Original configuration and compatibility version.

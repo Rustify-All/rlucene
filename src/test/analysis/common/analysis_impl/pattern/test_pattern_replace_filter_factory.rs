@@ -26,6 +26,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestPatternReplaceFilterFactory;
 
+// Verify that the factory replaces all matching occurrences within a term.
 #[test]
 fn test_replace_all() -> Result<()> {
   let mut stream =
@@ -39,6 +40,7 @@ fn test_replace_all() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["-foo-foo-foo-", "-", "c-"])
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() -> Result<()> {
   let err = token_filter_factory(

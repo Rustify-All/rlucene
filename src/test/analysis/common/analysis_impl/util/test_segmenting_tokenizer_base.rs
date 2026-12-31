@@ -78,6 +78,7 @@ impl<S> Closeable for SentenceAnalyzer<S> {
   }
 }
 
+// Emit whole sentences as terms and keep abbreviations inside their sentence.
 #[test]
 fn test_basics() -> Result<()> {
   let f = TestSegmentingTokenizerBase::set_up();
@@ -93,6 +94,7 @@ fn test_basics() -> Result<()> {
   f.tear_down()
 }
 
+// The word tokenizer adds a position gap at the start of the second sentence.
 #[test]
 fn test_custom_attributes() -> Result<()> {
   let f = TestSegmentingTokenizerBase::set_up();
@@ -111,6 +113,7 @@ fn test_custom_attributes() -> Result<()> {
   f.tear_down()
 }
 
+// Reuse the word tokenizer across inputs and verify that sentence state is reset.
 #[test]
 fn test_reuse() -> Result<()> {
   let f = TestSegmentingTokenizerBase::set_up();
@@ -138,6 +141,7 @@ fn test_reuse() -> Result<()> {
   f.tear_down()
 }
 
+// Check the final offset reported by end().
 #[test]
 fn test_end() -> Result<()> {
   let f = TestSegmentingTokenizerBase::set_up();
@@ -158,6 +162,7 @@ fn test_end() -> Result<()> {
   f.tear_down()
 }
 
+// Place the first word across a buffer boundary after a long run of line breaks.
 #[test]
 fn test_huge_doc() -> Result<()> {
   let f = TestSegmentingTokenizerBase::set_up();
@@ -172,6 +177,7 @@ fn test_huge_doc() -> Result<()> {
   f.tear_down()
 }
 
+// Without a safe boundary, the long run breaks into ten full buffers.
 #[test]
 fn test_huge_term() -> Result<()> {
   let f = TestSegmentingTokenizerBase::set_up();
@@ -186,6 +192,7 @@ fn test_huge_term() -> Result<()> {
   f.tear_down()
 }
 
+// Check both sentence and word tokenization on random input.
 #[test]
 fn test_random_strings() -> Result<()> {
   let f = TestSegmentingTokenizerBase::set_up();
@@ -264,6 +271,8 @@ impl SentenceTokenizer for SentenceAndWordTokenizer {
     self.pos_boost += 1;
   }
   fn reset(&mut self) {
+    // The next sentence increments this value. Start at -1 so the first word in the document gets
+    // no extra position.
     self.pos_boost = -1;
   }
   fn increment_word(

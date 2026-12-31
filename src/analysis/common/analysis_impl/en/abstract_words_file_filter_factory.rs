@@ -21,7 +21,13 @@ use crate::core::util::resource_loader::ResourceLoader;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Common configuration for filters that load sets of words.
+/// Common options for filters that load word sets. `ignoreCase` defaults to false. If `words`
+/// names files, `format` selects the parser. Without `words`, leave `format` unset so the caller
+/// can supply the default set during [`Self::inform`].
+///
+/// The default `wordset` format reads one entry per line, preserving internal whitespace and
+/// skipping blank lines and lines that start with `#`. The `snowball` format splits a line into
+/// words and ignores text after `|`.
 pub struct AbstractWordsFileFilterFactory<W = ()> {
   /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
@@ -55,7 +61,9 @@ impl AbstractWordsFileFilterFactory {
     })
   }
 
-  /// Loads named files or invokes the concrete factory's default word provider.
+  /// Consumes the parsed configuration, loads the named files or invokes the supplied default
+  /// word provider, and returns a factory with a shared word set. Unknown formats and a format
+  /// without files are errors.
   pub fn inform<L: ResourceLoader + ?Sized, F: FnOnce(bool) -> CharArraySet>(
     self,
     loader: &L,

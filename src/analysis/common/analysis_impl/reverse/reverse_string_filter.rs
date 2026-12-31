@@ -31,7 +31,9 @@ pub const PUA_EC00_MARKER: char = '\u{ec00}';
 /// Right-to-left mark.
 pub const RTL_DIRECTION_MARKER: char = '\u{200f}';
 
-/// Reverses each term by Unicode code point, preserving offsets and positions.
+/// Reverses terms by Unicode code point while preserving offsets and positions. For example,
+/// `country` becomes `yrtnuoc`. Supplying `START_OF_HEADING_MARKER` prefixes the result with
+/// U+0001, allowing reversed terms to be distinguished for leading wildcard searches.
 pub struct ReverseStringFilter<T> {
   base: TokenFilterBase<T>,
   marker: char,
@@ -41,7 +43,8 @@ impl<T: TokenStream> ReverseStringFilter<T> {
   pub fn new(input: T) -> Self {
     Self::with_marker(input, NOMARKER)
   }
-  /// Appends the marker before reversing so it becomes the first character.
+  /// Appends the marker before reversal so it becomes the first character. U+FFFF disables
+  /// marking.
   pub fn with_marker(mut input: T, marker: char) -> Self {
     input
       .get_attribute_source_mut()
@@ -111,6 +114,7 @@ pub fn reverse_prefix(buffer: &mut [u16], len: usize) {
 
 /// Reverses a range measured in UTF-16 units. A pair crossing a boundary is split.
 pub fn reverse_range(buffer: &mut [u16], start: usize, len: usize) {
+  // Adapted from Apache Harmony’s AbstractStringBuilder.reverse0.
   if len < 2 {
     return;
   }
@@ -126,6 +130,7 @@ pub fn reverse_range(buffer: &mut [u16], start: usize, len: usize) {
     let end_high = buffer[end - 1];
     let sur_at_front = allow_front_sur && is_surrogate_pair(front_high, front_low);
     if sur_at_front && len < 3 {
+      // A single complete pair is already in order.
       return;
     }
     let sur_at_end = allow_end_sur && is_surrogate_pair(end_high, end_low);
@@ -133,6 +138,7 @@ pub fn reverse_range(buffer: &mut [u16], start: usize, len: usize) {
     allow_end_sur = true;
     if sur_at_front == sur_at_end {
       if sur_at_front {
+        // Swap two pairs without reversing the units inside either pair.
         buffer[end] = front_low;
         end -= 1;
         buffer[end] = front_high;
@@ -142,17 +148,20 @@ pub fn reverse_range(buffer: &mut [u16], start: usize, len: usize) {
         front_high = buffer[i + 1];
         end_low = buffer[end - 1];
       } else {
+        // Both ends hold single units.
         buffer[end] = front_high;
         buffer[i] = end_low;
         front_high = front_low;
         end_low = end_high;
       }
     } else if sur_at_front {
+      // Only the front holds a pair. Move its low surrogate now and carry the high one.
       buffer[end] = front_low;
       buffer[i] = end_low;
       end_low = end_high;
       allow_front_sur = false;
     } else {
+      // Only the back holds a pair. Move its high surrogate now and carry the low one.
       buffer[end] = front_high;
       buffer[i] = end_high;
       front_high = front_low;
@@ -161,6 +170,7 @@ pub fn reverse_range(buffer: &mut [u16], start: usize, len: usize) {
     i += 1;
     end -= 1;
   }
+  // An odd-length range may still have a carried unit for the middle slot.
   if len & 1 == 1 && !(allow_front_sur && allow_end_sur) {
     buffer[end] = if allow_front_sur { end_low } else { front_high };
   }

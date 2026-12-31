@@ -45,12 +45,14 @@ fn test_parse_string() -> Result<()> {
     LuceneErrorKind::IllegalArgument(_)
   ));
   assert!(matches!(
+    // The fourth digit is present but is not hexadecimal.
     f.parse_string("\\u123x").unwrap_err().kind(),
     LuceneErrorKind::NumberFormat(_)
   ));
   Ok(())
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let e =

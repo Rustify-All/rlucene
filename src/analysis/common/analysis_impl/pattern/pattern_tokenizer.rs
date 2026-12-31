@@ -22,7 +22,11 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attribu
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Splits on matches for negative groups or emits nonempty captures otherwise.
+/// Splits the input on matches for a negative group (normally `-1`), or emits a selected group
+/// from each match. Neither mode produces empty tokens.
+///
+/// For the pattern `'([^']+)'` and input `aaa 'bbb' 'ccc'`, group 0 returns the complete matches
+/// `'bbb'` and `'ccc'`. Group 1 returns `bbb` and `ccc` without the quotes.
 pub struct PatternTokenizer {
   base: TokenizerBase,
   text: String,
@@ -35,10 +39,12 @@ pub struct PatternTokenizer {
 }
 
 impl PatternTokenizer {
+  /// Creates a tokenizer with default attributes. A positive group must exist in the pattern.
   pub fn new(pattern: Pattern, group: i32) -> Result<Self> {
     Self::with_att(default_attribute()?, pattern, group)
   }
 
+  /// Uses the supplied attributes with the same group selection as `new`.
   pub fn with_att(mut att: Attributes, pattern: Pattern, group: i32) -> Result<Self> {
     att.ensure_packed_token_attributes(&[AttributeKey::CharTerm, AttributeKey::Offset]);
     if group >= 0 && group as usize > pattern.group_count() {
@@ -88,6 +94,7 @@ impl TokenStream for PatternTokenizer {
     }
     self.base.get_attribute_source_mut().clear_attributes()?;
     if self.group >= 0 {
+      // Skip absent optional groups and zero-width captures.
       while let Some((_, groups)) = self.pattern.captures(&self.text, &mut self.from)? {
         let Some(capture) = groups.get(self.group as usize) else {
           continue;
@@ -100,9 +107,11 @@ impl TokenStream for PatternTokenizer {
         self.emit(self.index, end)?;
         return Ok(true);
       }
+      // Mark the search exhausted so another call cannot restart it.
       self.index = usize::MAX;
       return Ok(false);
     }
+    // In split mode, delimiters are consumed even when there is no intervening text.
     while let Some(found) = self.pattern.find(&self.text, &mut self.from)? {
       let end = found.end();
       if found.start() > self.index {
@@ -116,6 +125,7 @@ impl TokenStream for PatternTokenizer {
       self.index = usize::MAX;
       return Ok(false);
     }
+    // Emit the final nonempty suffix after the last delimiter.
     self.emit(self.index, self.text.len())?;
     self.index = usize::MAX;
     Ok(true)
@@ -172,6 +182,7 @@ impl Closeable for PatternTokenizer {
 }
 
 impl PatternTokenizer {
+  // Read the complete input so the matcher can examine text across buffer boundaries.
   fn fill_buffer(&mut self) -> Result<()> {
     self.text.clear();
     // end() may run after a partial read fails. The cursor belongs to this text.

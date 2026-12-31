@@ -78,6 +78,8 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestFactories;
 
+// Try each listed factory with only the compatibility version. Once initialization succeeds, the
+// resulting analyzer should accept random data.
 #[test]
 #[cfg_attr(not(feature = "nightly"), ignore = "nightly")]
 fn test() -> Result<()> {
@@ -118,6 +120,7 @@ where
   T::Stream: Into<AnalyzerTokenStreams>,
 {
   if let Some(factory) = factory {
+    // Use the tokenizer directly, with no extra filters.
     FactoryAnalyzer::new(factory, (), NoCharFilter).check()?;
   }
   Ok(())
@@ -129,6 +132,7 @@ where
   F::Stream<MockTokenizer<StdRng>>: Send + Sync + 'static,
 {
   if let Some(factory) = factory {
+    // Exercise the token filter after the test tokenizer.
     FactoryAnalyzer::new(AssertingTokenizer, factory, ()).check()?;
   }
   Ok(())
@@ -140,12 +144,13 @@ where
   F::Output<ReaderEnum>: Into<ReaderEnum>,
 {
   if let Some(factory) = factory {
+    // Apply the character filter before the test tokenizer.
     FactoryAnalyzer::new(AssertingTokenizer, (), factory).check()?;
   }
   Ok(())
 }
 
-// Try to initialize a factory with no arguments.
+// Omit factory-specific options so factories with defaults can initialize.
 fn initialize<F, C>(constructor: C) -> Result<Option<F>>
 where
   C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
@@ -166,6 +171,7 @@ fn inform<F: ResourceLoaderAware>(factory: Option<F>) -> Result<Option<F::Loaded
   let Some(factory) = factory else {
     return Ok(None);
   };
+  // The mock resource is empty. A factory that needs real data can reject it during loading.
   match factory.inform(&StringMockResourceLoader::new("")) {
     Ok(loaded) => Ok(Some(loaded)),
     Err(e)
@@ -180,6 +186,7 @@ fn inform<F: ResourceLoaderAware>(factory: Option<F>) -> Result<Option<F::Loaded
   }
 }
 
+// Adapt the factories to the analyzer interface used by the randomized checks.
 struct AssertingTokenizer;
 
 impl TokenizerFactory for AssertingTokenizer {

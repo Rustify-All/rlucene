@@ -36,8 +36,10 @@ use std::sync::LazyLock;
 /// Placeholder field type. The index field type is determined when building the document.
 pub static TYPE: LazyLock<FieldType> = LazyLock::new(FieldType::new);
 
-/// A facet label to add to a document. Facet fields must be processed by
-/// `FacetsConfig.build` before the document is passed to an index writer.
+/// Add one placeholder per facet label to a document. Before sending the document to an index
+/// writer, translate these placeholders into ordinary index fields. In Lucene this is the
+/// document-building step of `FacetsConfig`. The Rust configuration here covers dimension
+/// settings and path encoding.
 pub struct FacetField {
   parent_field: Field<&'static FieldType>,
   /// Dimension for this field.
@@ -99,7 +101,8 @@ impl FacetField {
   }
 }
 
-// These fields inherit all indexing behavior from their parent field.
+// Delegate IndexableField operations to the wrapped field. Numeric associations delegate through
+// their byte-valued association first.
 macro_rules! impl_facet_field {
   ($name:ty, $base:ident) => {
     impl IndexableField for $name {

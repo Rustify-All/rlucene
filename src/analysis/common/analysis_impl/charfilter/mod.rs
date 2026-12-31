@@ -14,6 +14,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Character filters transform text before tokenization and map offsets back through the chain of
+//! readers. Both lengths and corrections are measured in UTF-16 code units.
+//!
+//! Equal-length substitutions need no adjustment. For a shorter replacement, including a
+//! deletion, add the length difference to the cumulative correction at the output end of the
+//! replacement. For a longer replacement, start where the original substring would have ended in
+//! the output. Decrease the correction by one at each extra output position so that the added
+//! units map back to the same input position.
 pub mod base_char_filter;
 pub mod html_strip_char_filter;
 pub mod html_strip_char_filter_factory;

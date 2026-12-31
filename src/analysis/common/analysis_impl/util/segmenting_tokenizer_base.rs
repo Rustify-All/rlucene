@@ -67,7 +67,7 @@ impl BreakIterator for IcuSentenceIterator {
   }
 }
 
-/// The subclass operations used by [`SegmentingTokenizerBase`].
+/// Operations supplied by the word tokenizer used with [`SegmentingTokenizerBase`].
 pub trait SentenceTokenizer {
   /// Returns true at an unambiguous sentence boundary.
   fn is_safe_end(&self, ch: u16) -> bool {
@@ -86,10 +86,13 @@ pub trait SentenceTokenizer {
   fn reset(&mut self) {}
 }
 
-/// Splits input into sentences and delegates word extraction to a concrete tokenizer.
+/// Splits input into sentences and delegates word extraction to a tokenizer that needs sentence
+/// context, such as a CJK segmenter. The tokenizer can mark boundaries for downstream filters
+/// with an attribute, an extra token or a position increment.
 pub struct SegmentingTokenizerBase<I, S> {
   base: TokenizerBase,
   buffer: [u16; BUFFERMAX],
+  // Number of UTF-16 units currently in the buffer.
   length: usize,
   // Portion of the buffer that can be evaluated safely.
   usable_length: usize,
@@ -101,9 +104,12 @@ pub struct SegmentingTokenizerBase<I, S> {
 }
 
 impl<I: BreakIterator, S: SentenceTokenizer> SegmentingTokenizerBase<I, S> {
+  /// Creates a tokenizer with default attributes. Give each stream its own sentence iterator.
   pub fn new(iterator: I, sub: S) -> Result<Self> {
     Ok(Self::with_att(default_attribute()?, iterator, sub))
   }
+  /// Uses the supplied attributes and takes ownership of the sentence iterator and word
+  /// tokenizer.
   pub fn with_att(mut att: Attributes, iterator: I, sub: S) -> Self {
     att.ensure_packed_token_attributes(&[AttributeKey::Offset]);
     Self {
@@ -126,6 +132,7 @@ impl<I: BreakIterator, S: SentenceTokenizer> TokenStream for SegmentingTokenizer
       while !self.increment_sentence()? {
         self.refill()?;
         if self.length == 0 {
+          // No input remains after the refill.
           return Ok(false);
         }
       }
@@ -163,6 +170,7 @@ impl<I: BreakIterator, S: SentenceTokenizer> TokenStream for SegmentingTokenizer
 }
 
 impl<I: BreakIterator, S: SentenceTokenizer> SegmentingTokenizerBase<I, S> {
+  // Find the last unambiguous break and return the index immediately after it.
   fn find_safe_end(&self) -> Option<usize> {
     for i in (0..self.length).rev() {
       if self.sub.is_safe_end(self.buffer[i]) {
@@ -173,6 +181,7 @@ impl<I: BreakIterator, S: SentenceTokenizer> SegmentingTokenizerBase<I, S> {
   }
 
   fn refill(&mut self) -> Result<()> {
+    // Advance past the processed prefix and preserve any incomplete sentence for the next read.
     self.offset += self.usable_length as i32;
     let leftover = self.length - self.usable_length;
     self.buffer.copy_within(self.usable_length..self.length, 0);
@@ -189,7 +198,7 @@ impl<I: BreakIterator, S: SentenceTokenizer> SegmentingTokenizerBase<I, S> {
       // Reader has been emptied, process the rest.
       self.length
     } else {
-      // More than a buffer of text without safe breaks may truncate a token.
+      // Stop at a safe boundary if possible. A full buffer without one may truncate a token.
       self.find_safe_end().unwrap_or(self.length)
     };
     let mut wrapper = CharArrayIterator::new_sentence_instance();
@@ -218,6 +227,7 @@ impl<I: BreakIterator, S: SentenceTokenizer> SegmentingTokenizerBase<I, S> {
     Ok(length - remaining)
   }
 
+  // Try successive sentences until one supplies a word or the buffer needs refilling.
   fn increment_sentence(&mut self) -> Result<bool> {
     if self.length == 0 {
       return Ok(false);
@@ -226,6 +236,7 @@ impl<I: BreakIterator, S: SentenceTokenizer> SegmentingTokenizerBase<I, S> {
       let Some(start) = self.iterator.current() else {
         return Ok(false);
       };
+      // The current boundary starts the sentence. The next boundary, if any, ends it.
       let Some(end) = self.iterator.next(&self.buffer) else {
         return Ok(false);
       };

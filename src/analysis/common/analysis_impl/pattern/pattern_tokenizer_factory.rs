@@ -22,6 +22,8 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
+/// Creates a tokenizer from a required `pattern` and an optional `group`. For example, `\s+` with
+/// the default group splits on runs of whitespace.
 #[derive(Debug)]
 pub struct PatternTokenizerFactory {
   pub base: AbstractAnalysisFactory,
@@ -30,9 +32,14 @@ pub struct PatternTokenizerFactory {
 }
 
 impl PatternTokenizerFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "pattern";
+  /// Argument naming the regular expression.
   pub const PATTERN: &'static str = "pattern";
+  /// Argument selecting the group or split mode.
   pub const GROUP: &'static str = "group";
+  /// Defaults to splitting (`-1`). Use 0 for whole matches or a positive number for a capturing
+  /// group.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let pattern = AbstractAnalysisFactory::get_pattern::<Self>(args, Self::PATTERN)?;
@@ -45,6 +52,7 @@ impl PatternTokenizerFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

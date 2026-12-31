@@ -34,9 +34,11 @@ use rand::RngExt;
 #[allow(dead_code)] // for quick search
 struct TestCharTokenizers;
 
-// Keep a surrogate pair together at the border of the internal I/O buffer.
+// Check that a supplementary letter spanning the original Lucene test boundary survives
+// conversion to a scalar and tokenization.
 #[test]
 fn test_read_supplementary_chars() -> Result<()> {
+  // Vary the input length and separate every tenth group with a space.
   let mut builder = Vec::new();
   let num = (1024 + random().random_range(0..1024)) * random_multiplier();
   for i in 1..num {
@@ -45,6 +47,8 @@ fn test_read_supplementary_chars() -> Result<()> {
       builder.push(u16::from(b' '));
     }
   }
+  // Place the two UTF-16 units on opposite sides of offset 1024. The Rust reader then processes
+  // the decoded string one scalar at a time.
   builder.splice(1023..1023, "\u{1041c}".encode_utf16());
   let text = String::from_utf16(&builder).unwrap();
   let mut tokenizer = LetterTokenizer::with_att(new_attribute_factory()?)?;
@@ -56,7 +60,8 @@ fn test_read_supplementary_chars() -> Result<()> {
   )
 }
 
-// Extending by one slot is insufficient when the next character is supplementary.
+// Vary the prefix so the term buffer may need to grow at a supplementary letter. It occupies one
+// Rust char and contributes two UTF-16 units.
 #[test]
 fn test_extend_char_buffer() -> Result<()> {
   for i in 0..40 {
@@ -72,6 +77,7 @@ fn test_extend_char_buffer() -> Result<()> {
   Ok(())
 }
 
+// Two adjacent copies must split at the default limit of 255 UTF-16 units.
 #[test]
 fn test_max_word_length() -> Result<()> {
   let builder = "A".repeat(255);
@@ -83,6 +89,7 @@ fn test_max_word_length() -> Result<()> {
   )
 }
 
+// Verify explicit length limits, invalid settings and terms that span more than one refill.
 #[test]
 fn test_custom_max_token_length() -> Result<()> {
   fn invalid<T>(result: Result<T>, length: i32) {
@@ -99,6 +106,7 @@ fn test_custom_max_token_length() -> Result<()> {
   }
   let builder = "A".repeat(100);
   let mut tokenizer = LetterTokenizer::with_max_token_len_and_att(new_attribute_factory()?, 100)?;
+  // Pass two adjacent copies without adding a separator at the expected split.
   tokenizer.set_reader(StringReader::new(builder.repeat(2)).into())?;
   assert_contents(
     &mut LowerCaseFilter::new(tokenizer),
@@ -118,7 +126,8 @@ fn test_custom_max_token_length() -> Result<()> {
   tokenizer.set_reader(StringReader::new(&builder).into())?;
   assert_contents(&mut tokenizer, &[&builder])?;
 
-  // A token longer than the I/O buffer (4096).
+  // Six hundred eight-character blocks give 4,800 characters, longer than the 4,096-character
+  // input buffer.
   let builder = "aUrOkIjq".repeat(600);
   invalid(
     LetterTokenizer::with_max_token_len_and_att(new_attribute_factory()?, 0),
@@ -173,6 +182,7 @@ fn test_custom_max_token_length() -> Result<()> {
   assert_contents(&mut tokenizer, &[&builder])
 }
 
+// A supplementary letter starting at unit 255 takes the token to 256 units. Keep it whole.
 #[test]
 fn test_max_word_length_with_supplementary() -> Result<()> {
   let mut builder = "A".repeat(254);

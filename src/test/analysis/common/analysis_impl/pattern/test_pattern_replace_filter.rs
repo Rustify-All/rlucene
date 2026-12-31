@@ -106,6 +106,7 @@ impl Analyzer for ReplaceAnalyzer {
   }
 }
 crate::impl_analyzer_close!(ReplaceAnalyzer);
+// Exercise per-token replacement with random input.
 #[test]
 fn test_random_strings() -> Result<()> {
   for all in [false, true] {

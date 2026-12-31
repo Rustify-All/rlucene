@@ -19,10 +19,12 @@ use super::reader::ReaderEnum;
 use super::token_stream::NormalizeTokenStream;
 use crate::core::util::error::lucene_error::Result;
 
-/// Selects analyzers by field and optionally wraps their components and readers.
-/// Use [`impl_analyzer_wrapper!`](crate::impl_analyzer_wrapper) inside the concrete
-/// [`Analyzer`] implementation to share the component, reader and attribute logic.
-/// For pure delegation with shared streams, see
+/// Selects analyzers by field and optionally wraps their components and readers. Use
+/// [`impl_analyzer_wrapper!`](crate::impl_analyzer_wrapper) inside the concrete [`Analyzer`]
+/// implementation to share the component, reader and attribute logic.
+///
+/// For one delegate, the wrapper can adopt its reuse policy. When selecting different analyzers
+/// by field, cache components per field. For pure delegation with shared streams, see
 /// [`DelegatingAnalyzerWrapper`](super::delegating_analyzer_wrapper::DelegatingAnalyzerWrapper).
 pub trait AnalyzerWrapper: Analyzer {
   /// The analyzer selected for a field.
@@ -31,7 +33,8 @@ pub trait AnalyzerWrapper: Analyzer {
   /// Returns the analyzer selected for this field.
   fn get_wrapped_analyzer(&self, field_name: &str) -> &Self::Wrapped;
 
-  /// Adds filters to a fresh component chain before it is cached.
+  /// Adds filters to a fresh component chain before caching. The default keeps the chain
+  /// unchanged.
   fn wrap_components(
     &self,
     _field_name: &str,
@@ -40,7 +43,8 @@ pub trait AnalyzerWrapper: Analyzer {
     Ok(components)
   }
 
-  /// Adds filters after the wrapped analyzer's normalization filters.
+  /// Adds filters after the wrapped analyzer’s normalization filters. The default returns the
+  /// input unchanged.
   fn wrap_token_stream_for_normalization(
     &self,
     _field_name: &str,
@@ -49,12 +53,14 @@ pub trait AnalyzerWrapper: Analyzer {
     Ok(input)
   }
 
-  /// Filters input before the wrapped analyzer initializes its reader.
+  /// Optionally adds character filters before the wrapped analyzer initializes its reader. The
+  /// default passes the reader through.
   fn wrap_reader(&self, _field_name: &str, reader: ReaderEnum) -> ReaderEnum {
     reader
   }
 
-  /// Filters normalization input before the wrapped analyzer initializes its reader.
+  /// Optionally adds character filters before the wrapped analyzer initializes its normalization
+  /// reader. The default passes the reader through.
   fn wrap_reader_for_normalization(&self, _field_name: &str, reader: ReaderEnum) -> ReaderEnum {
     reader
   }

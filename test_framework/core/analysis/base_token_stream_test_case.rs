@@ -65,7 +65,8 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct BaseTokenStreamTestCase;
 
-/// Creates attributes from a randomly chosen test factory.
+/// Randomly choose default token attributes, a test token with packed attributes, or an initially
+/// empty source. This exercises different ways of supplying the same interfaces.
 pub fn new_attribute_factory() -> Result<Attributes> {
   let mut random = crate::test_framework::core::util::lucene_test_case::random();
   match random.random_range(0..3) {
@@ -1384,8 +1385,9 @@ pub(crate) fn check_random_data<R: Rng + ?Sized, A: Analyzer + 'static>(
   check_random_data_with_options(random, a, iterations, max_word_length, false, true)
 }
 
-/// Exercises a token stream with randomized inputs to uncover unexpected behavior.
-/// Prefer varied Unicode input. Set `simple` to restrict the test to ASCII.
+/// Exercises an analyzer with randomized input. Prefer varied Unicode input. Set `simple` to
+/// restrict the test to ASCII. Enable `graph_offsets_are_correct` to require common start and end
+/// offsets at shared graph positions.
 pub(crate) fn check_random_data_with_options<R: Rng + ?Sized, A: Analyzer + 'static>(
   random: &mut R,
   a: &Arc<A>,
@@ -1621,6 +1623,8 @@ where
   )
 }
 
+// Analyze the same text repeatedly with the same optional character filter. Compare the results
+// across reuse and prepare the reader-backed field when indexing is requested.
 fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
   random: &mut R,
   a: &A,

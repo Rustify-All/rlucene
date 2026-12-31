@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! MinHash token streams for document similarity.
+//! MinHash filtering for locality-sensitive hashing and document similarity.
 
 pub mod min_hash_filter;
 pub mod min_hash_filter_factory;

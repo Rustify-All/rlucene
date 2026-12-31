@@ -20,7 +20,7 @@ use crate::core::util::attribute_impl::AttributeImpl;
 use crate::core::util::clone::TryClone;
 use crate::core::util::error::lucene_error::Result;
 
-/// Default implementation of the optional token flags.
+/// Default token flags. A new or cleared attribute has all bits unset.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct FlagsAttributeImpl {
   flags: i32,

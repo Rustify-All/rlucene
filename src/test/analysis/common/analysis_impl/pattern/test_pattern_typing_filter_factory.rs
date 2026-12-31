@@ -26,6 +26,7 @@ use crate::test_framework::core::util::string_mock_resource_loader::StringMockRe
 #[allow(dead_code)] // for quick search
 struct TestPatternTypingFilterFactory;
 
+// Loading rules from the pattern file must preserve both their order and their flag values.
 #[test]
 fn test_factory() -> Result<()> {
   let ts = CannedTokenStream::new(vec![

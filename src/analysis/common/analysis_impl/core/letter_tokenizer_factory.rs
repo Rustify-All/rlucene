@@ -23,7 +23,8 @@ use crate::core::util::attribute_source::Attributes;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::HashMap;
 
-/// Factory for [`LetterTokenizer`].
+/// Creates a [`LetterTokenizer`]. The optional `maxTokenLen` defaults to 255 UTF-16 units. Use a
+/// value from 1 through 1,048,576, for example 256.
 #[derive(Debug)]
 pub struct LetterTokenizerFactory {
   /// Original configuration and compatibility version.

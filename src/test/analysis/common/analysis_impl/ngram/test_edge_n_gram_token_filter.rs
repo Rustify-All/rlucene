@@ -98,6 +98,7 @@ fn test_preserve_original() -> Result<()> {
   let input_string = "a bcd efghi jk";
   {
     let ts = whitespace_mock_tokenizer(input_string)?;
+    // Discard short terms and omit the original when only shorter prefixes fit.
     let mut filter = EdgeNGramTokenFilter::new(ts, 2, 3, false)?;
     assert_token_stream_contents17(
       &mut filter,
@@ -109,6 +110,7 @@ fn test_preserve_original() -> Result<()> {
   }
   {
     let ts = whitespace_mock_tokenizer(input_string)?;
+    // Preserve both the short term and the full long term, without duplicating in-range terms.
     let mut filter = EdgeNGramTokenFilter::new(ts, 2, 3, true)?;
     assert_token_stream_contents17(
       &mut filter,
@@ -154,6 +156,7 @@ impl<T: TokenStream> TokenStream for PositionFilter<T> {
   type Attrs = T::Attrs;
   fn increment_token(&mut self) -> Result<bool> {
     if self.input.increment_token()? {
+      // Give every token after the first a zero position increment.
       if self.started {
         self
           .input
@@ -196,7 +199,8 @@ fn test_first_token_position_increment() -> Result<()> {
     started: false,
   };
   let mut filter = EdgeNGramTokenFilter::new(ts, 2, 3, false)?;
-  // Skipping "a" must carry its increment to the first gram of "abc".
+  // The first term “a” is too short for a bigram. The following “abc” has zero increment, so its
+  // first prefix must inherit the skipped position.
   assert_token_stream_contents17(
     &mut filter,
     &["ab", "abc"],
@@ -235,6 +239,7 @@ fn test_reset() -> Result<()> {
   )
 }
 
+// Exercise random terms with varying prefix bounds and original-term preservation.
 #[test]
 fn test_random_strings() -> Result<()> {
   let _input = set_up()?;

@@ -63,6 +63,7 @@ fn new_test_analyzer() -> TestAnalyzer {
 #[test]
 fn test() -> Result<()> {
   let test = "<div class=\"foo\">this is some text</div> here is a <a href=\"#bar\">link</a> and another <a href=\"http://lucene.apache.org/\">link</a>. This is an entity: &amp; plus a &lt;.  Here is an &. <!-- is a comment -->";
+  // Block tags introduce line breaks, inline links retain their text and entities decode once.
   let gold = "\nthis is some text\n here is a link and another link. This is an entity: & plus a <.  Here is an &. ";
   assert_html_strips_to(test, gold, &[])?;
   Ok(())
@@ -72,6 +73,7 @@ fn test() -> Result<()> {
 fn test_html() -> Result<()> {
   let input = include_str!("htmlStripReaderTest.html");
   let text = read_string(HTMLStripCharFilter::new(StringReader::new(input)))?;
+  // Spot-check the sample page, including the text at both ends.
   assert!(!text.contains("&lt;"));
   assert!(!text.contains("forrest") && !text.contains("Forrest"));
   assert!(text.trim().starts_with("Welcome to Solr"));
@@ -83,6 +85,7 @@ fn test_html() -> Result<()> {
 fn test_ms_word14_generated_html() -> Result<()> {
   let input = String::from_utf8_lossy(include_bytes!("MS-Word 14 generated.htm"));
   let text = read_string(HTMLStripCharFilter::new(StringReader::new(input)))?;
+  // Ignore surrounding whitespace when comparing the text extracted from Word HTML.
   assert_eq!("This is a test", text.trim());
   Ok(())
 }
@@ -164,6 +167,7 @@ fn test_malformed_html() -> Result<()> {
       "<a href='http://alievi.wordpress.com/category/01-todos-posts/' style='font-size: 275%; padding: 1px; margin: 1px;' title='01 - Todos Post's (83)'>",
       "",
     ),
+    // A second opening angle bracket before the end of the tag interrupts recognition.
     (
       "The <a href=<a href=\"http://www.advancedmd.com>medical\">http://www.advancedmd.com>medical</a> practice software</a>",
       "The <a href=http://www.advancedmd.com>medical practice software",
@@ -212,6 +216,7 @@ fn test_malformed_html() -> Result<()> {
       "",
     ),
     ("<a href=#Services & Support>", ""),
+    // Angle brackets in a quoted event handler belong to the attribute value.
     (
       "<input type=\"image\" src=\"http://apologyindex.com/ThemeFiles/83401-72905/images/btn_search.gif\"value=\"Search\" name=\"Search\" alt=\"Search\" class=\"searchimage\" onclick=\"incom ='&sc=' + document.getElementById('sel').value ; var dt ='&dt=' + document.getElementById('dt').value; var searchKeyword = document.getElementById('q').value ; searchKeyword = searchKeyword.replace(/\\s/g,''); if (searchKeyword.length < 3){alert('Nothing to search. Search keyword should contain atleast 3 chars.'); return false; } var al='&al=' +  document.getElementById('advancedlink').style.display ;  document.location.href='http://apologyindex.com/search.aspx?q=' + document.getElementById('q').value + incom + dt + al;\" />",
       "",
@@ -283,9 +288,11 @@ fn test_malformed_html() -> Result<()> {
       "<a  href=\"http://blog.edu-cyberpg.com/ct.ashx?id=6143c528-080c-4bb2-b765-5ec56c8256d3&url=http%3a%2f%2fwww.gsa.ac.uk%2fmackintoshsketchbook%2f\"\" eudora=\"autourl\">",
       "",
     ),
+    // LUCENE-10520. HTML5 permits angle brackets within quoted attribute values.
     ("<input type=\"text\" value=\"<search here>\">", ""),
     ("<input type=\"text\" value=\"<search here\">", ""),
     ("<input type=\"text\" value=\"search here>\">", ""),
+    // The same applies to the literal brackets in the onFocus handler.
     (
       "<input type=\"text\" value=\"&lt;search here&gt;\" onFocus=\"this.value='<search here>'\">",
       "",
@@ -309,16 +316,20 @@ fn test_malformed_html() -> Result<()> {
 fn test_buffer_overflow() -> Result<()> {
   let size = get_initial_buffer_size();
   let mut test = String::with_capacity(size + 50);
+  // Force lookahead past the initial buffer while testing a possible processing instruction.
   test.push_str("ah<?> ??????");
   append_chars(&mut test, size + 500);
+  // Pass the text through two readers to exercise buffered reads of the first filter.
   let reader = HTMLStripCharFilter::new(StringReader::new(test.as_str()));
   assert_eq!(test, read_string(HTMLStripCharFilter::new(reader))?);
   test.clear();
+  // A comment can span multiple refills while the scanner looks ahead for its terminator.
   test.push_str("<!--");
   append_chars(&mut test, 3 * size + 500);
   test.push_str("-->foo");
   assert_html_strips_to(&test, "foo", &[])?;
   test.clear();
+  // Put the end of a processing instruction beyond the first buffer.
   test.push_str("<?");
   append_chars(&mut test, size + 500);
   test.push_str("?>");
@@ -338,6 +349,7 @@ fn append_chars(s: &mut String, n: usize) {
 #[test]
 fn test_comment() -> Result<()> {
   assert_html_strips_to("<!--- three dashes, still a valid comment ---> ", " ", &[])?;
+  // Whitespace between the exclamation mark and dashes prevents comment recognition.
   assert_html_strips_to("<! -- blah > ", " ", &[])?;
   let mut test = String::from("<!--");
   append_chars(&mut test, random().random_range(0..=1000));
@@ -345,6 +357,7 @@ fn test_comment() -> Result<()> {
 }
 fn do_test_offsets(input: &str) -> Result<()> {
   let mut reader = HTMLStripCharFilter::new(StringReader::new(input));
+  // Track positions in the filtered text and the original ASCII input separately.
   let mut off = 0;
   let mut positions = input.match_indices('X');
   loop {
@@ -365,6 +378,7 @@ fn do_test_offsets(input: &str) -> Result<()> {
 fn test_offsets() -> Result<()> {
   do_test_offsets("hello <p> X<p> how <p>X are you")?;
   do_test_offsets("X &amp; X &#40; X &lt; &gt; X")?;
+  // Exercise backtracking when possible tags and character references fail to match.
   do_test_offsets("X < &zz >X &# < X > < &l > &g < X")
 }
 fn assert_legal_offsets(input: &str) -> Result<()> {
@@ -490,6 +504,7 @@ fn test_inline_tags_no_space() -> Result<()> {
 fn test_cdata() -> Result<()> {
   let mut rng = random();
   let mut htmlish = || {
+    // Keep the generated declaration open and prevent its prefix from starting a comment.
     let text = TestUtil::random_htmlish_string(&mut rng, 100).replace('>', " ");
     if let Some(tail) = text.strip_prefix("--") {
       format!("__{tail}")
@@ -521,6 +536,7 @@ fn test_cdata() -> Result<()> {
     ("<![CDATA[<br>]]>", "<br>"),
     ("<![CDATA[<br>] ] >", "<br>] ] >"),
     ("<![CDATA[<br>] ] >", "<br>] ] >"),
+    // An unterminated declaration that did not enter CDATA is returned verbatim.
     ("<! [CDATA[", "<! [CDATA["),
     (unclosed.as_str(), unclosed.as_str()),
   ];
@@ -532,6 +548,7 @@ fn test_cdata() -> Result<()> {
 
 #[test]
 fn test_unclosed_angle_bang() -> Result<()> {
+  // Preserve all input after an unclosed declaration opener.
   assert_html_strips_to("<![endif]", "<![endif]", &[])
 }
 
@@ -575,6 +592,8 @@ fn test_random_text() -> Result<()> {
   let mut text = String::new();
   let mut rng = random();
   let num_words = rng.random_range(10..=10000);
+  // Three of the five choices use simple text. The others exercise different Unicode
+  // distributions.
   let kind = rng.random_range(0..=4);
   for _ in 0..num_words {
     let word = if kind == 0 {
@@ -596,6 +615,8 @@ fn test_random_text() -> Result<()> {
 fn test_utf16_surrogates() -> Result<()> {
   let mut a = new_test_analyzer();
   let mut rng = random();
+  // A high and low surrogate in adjacent numeric references form one scalar, even with different
+  // radices.
   assert_analyzes_to6(
     &mut rng,
     &a,
@@ -605,16 +626,20 @@ fn test_utf16_surrogates() -> Result<()> {
   assert_analyzes_to6(&mut rng, &a, " &#55404;&#XdC01;", &["𫀁"])?;
   assert_analyzes_to6(&mut rng, &a, " &#xD86C;&#56321;", &["𫀁"])?;
   assert_analyzes_to6(&mut rng, &a, " &#55404;&#56321;", &["𫀁"])?;
+  // Replace the unpaired half of an invalid pair while preserving the adjacent scalar.
   assert_analyzes_to6(&mut rng, &a, " &#55404;&#57999;", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#xD86C;&#57999;", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#55002;&#XdC01;", &["훚�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#55002;&#56321;", &["훚�"])?;
+  // A lone high surrogate decodes to the replacement character. Before a tag, a reference missing
+  // its semicolon stays literal.
   assert_analyzes_to6(&mut rng, &a, " &#Xd921;", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#Xd921", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#Xd921<br>", &["&#Xd921"])?;
   assert_analyzes_to6(&mut rng, &a, " &#55528;", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#55528", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#55528<br>", &["&#55528"])?;
+  // Check the same cases for an unpaired low surrogate.
   assert_analyzes_to6(&mut rng, &a, " &#xdfdb;", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#xdfdb", &["�"])?;
   assert_analyzes_to6(&mut rng, &a, " &#xdfdb<br>", &["&#xdfdb"])?;
@@ -624,6 +649,8 @@ fn test_utf16_surrogates() -> Result<()> {
   a.close()
 }
 
+// Regression for Lucene issue #11556. Angle brackets inside quoted attribute values must not
+// change where a tag ends.
 #[test]
 fn test_for_issue10520() -> Result<()> {
   let test = "<!DOCTYPE html><html lang=\"en\"><head><title>Test</title></head><body><p class=\"foo>bar\" id=\"baz\">Some text.</p></body></html>";

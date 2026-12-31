@@ -955,15 +955,20 @@ impl TestUtil {
     Self::random_regexpish_string_with_len(random, 20)
   }
 
+  /// Generates a random expression that compiles and can be applied to text containing a
+  /// supplementary character. Use short inputs because some expressions can take exponential time
+  /// in a backtracking matcher.
   pub fn random_pattern<R: Rng + ?Sized>(
     random: &mut R,
   ) -> crate::core::analysis::pattern::Pattern {
     use crate::core::analysis::pattern::Pattern;
     loop {
+      // Retry malformed expressions and patterns that fail during replacement.
       let Ok(pattern) = Pattern::compile(&Self::random_regexpish_string(random)) else {
         continue;
       };
-      // LUCENE-4078. Exercise a supplementary code point before accepting the pattern.
+      // LUCENE-4078. Exercise replacement across a supplementary character. A successful Rust
+      // string replacement already guarantees valid UTF-8.
       if pattern
         .replace("AB𠀀C", "_", true, &mut String::new())
         .is_ok()

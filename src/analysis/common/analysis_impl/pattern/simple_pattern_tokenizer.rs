@@ -26,7 +26,9 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::Arc;
 
-/// Emits the longest nonempty matches of a Lucene automaton.
+/// Uses Lucene’s more restricted `RegExp` syntax or a prebuilt deterministic automaton. The
+/// expression describes tokens. At each possible start the longest nonempty match becomes the
+/// next token.
 pub struct SimplePatternTokenizer {
   base: TokenizerBase,
   run_dfa: Arc<CharacterRunAutomaton>,
@@ -34,6 +36,7 @@ pub struct SimplePatternTokenizer {
 }
 
 impl SimplePatternTokenizer {
+  /// Compiles a token expression that must already yield a deterministic automaton.
   pub fn new(regexp: &str) -> Result<Self> {
     Self::with_att(
       default_attribute()?,
@@ -42,16 +45,20 @@ impl SimplePatternTokenizer {
     )
   }
 
+  /// Uses a deterministic automaton with default token attributes.
   pub fn from_automaton(dfa: Automaton) -> Result<Self> {
     Self::with_att_and_automaton(default_attribute()?, dfa)
   }
 
+  /// Uses the supplied attributes. This constructor checks determinism without applying the work
+  /// limit. Use the factory to determinize a nondeterministic expression.
   pub fn with_att(att: Attributes, regexp: &str, _determinize_work_limit: usize) -> Result<Self> {
     // The string constructor also requires a deterministic automaton. The
     // factory performs determinization before it creates the tokenizer.
     Self::with_att_and_automaton(att, RegExp::from_string(regexp)?.to_automaton()?)
   }
 
+  /// Uses the supplied attributes and rejects nondeterministic automata.
   pub fn with_att_and_automaton(att: Attributes, dfa: Automaton) -> Result<Self> {
     // Determinization can be expensive. Require it up front for supplied automata.
     if !dfa.is_deterministic() {
@@ -105,6 +112,7 @@ impl TokenStream for SimplePatternTokenizer {
           }
         }
         if let Some((length, end)) = last_accept {
+          // Return lookahead beyond the longest match before exposing the term.
           let extra = self.input.token_upto - length;
           if extra != 0 {
             self
@@ -221,17 +229,20 @@ impl PatternInput {
     self.buffer_next_read = 0;
   }
 
+  // Rewind by a count of scalar values and restore the corresponding UTF-16 offset.
   pub(super) fn push_back(&mut self, att: &Attributes, count: usize, offset: i32) -> Result<()> {
     if self.pending.is_empty() {
       // Usually the lookahead still fits in the current input buffer.
       if self.buffer_limit != -1 && self.buffer_next_read >= count {
         self.buffer_next_read -= count;
       } else {
+        // Lookahead crossed a refill. Save the tail of the term buffer for replay.
         self
           .pending
           .extend_from_slice(&att.buffer()?[self.token_upto - count..self.token_upto]);
       }
     } else {
+      // These characters are still in the pending buffer.
       self.pending_upto -= count;
     }
     self.token_upto -= count;
@@ -250,6 +261,7 @@ impl PatternInput {
       let ch = self.pending[self.pending_upto];
       self.pending_upto += 1;
       if self.pending_upto == self.pending.len() {
+        // The pending characters are exhausted. Resume reading the main buffer.
         self.pending.clear();
         self.pending_upto = 0;
       }

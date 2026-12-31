@@ -17,7 +17,8 @@
 use crate::core::analysis::char_array_set::CharArraySet;
 use std::sync::{Arc, LazyLock};
 
-/// Default French articles removed before an apostrophe.
+/// Default French articles for elision filtering. The shared set compares the text preceding an
+/// apostrophe without regard to case.
 pub static DEFAULT_ARTICLES: LazyLock<Arc<CharArraySet>> = LazyLock::new(|| {
   let mut words = CharArraySet::new(true);
   words.add_all([

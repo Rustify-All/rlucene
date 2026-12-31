@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Compare the buffered letter tokenizer with a simple mock tokenizer. Both must use the same
+//! Unicode definition of a letter so property differences cannot cause false failures.
 use crate::analysis::common::analysis_impl::core::letter_tokenizer::LetterTokenizer;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::character::Character;
@@ -92,6 +94,7 @@ fn test_letter_ascii() -> Result<()> {
   right.close()
 }
 
+// Even a single run of letters can span more than one input buffer.
 #[test]
 fn test_letter_ascii_huge() -> Result<()> {
   let mut rng = random();

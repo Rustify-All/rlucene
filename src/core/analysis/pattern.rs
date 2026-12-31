@@ -25,6 +25,8 @@ use std::sync::Arc;
 pub struct Pattern(Arc<Regex>);
 
 impl Pattern {
+  /// Translates the supported Java character classes and quoted literals before compiling the
+  /// expression.
   pub fn compile(expression: &str) -> Result<Self> {
     RegexOptionsBuilder::new()
       .build(java_pattern(expression))
@@ -32,6 +34,7 @@ impl Pattern {
       .map_err(|e| LuceneError::illegal_argument(e.to_string()))
   }
 
+  /// Counts explicit capturing groups, excluding the whole match at index zero.
   pub fn group_count(&self) -> usize {
     self.0.captures_len() - 1
   }
@@ -76,6 +79,8 @@ impl Pattern {
     Ok(Some((found, groups)))
   }
 
+  // Replace the first or all matches. Return false and leave the output empty when there is no
+  // match so the caller can keep the original term.
   pub(crate) fn replace(
     &self,
     text: &str,

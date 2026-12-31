@@ -27,7 +27,9 @@ use regex::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// Loads mapping files in declaration order and shares the compiled FST.
+/// Loads rules from `mapping` files in declaration order and shares one compiled map for analysis
+/// and normalization. For example, set `mapping` to `mapping.txt` and call `inform` with a loader
+/// before creating readers.
 #[derive(Debug)]
 pub struct MappingCharFilterFactory<M = ()> {
   pub base: AbstractAnalysisFactory,
@@ -36,8 +38,10 @@ pub struct MappingCharFilterFactory<M = ()> {
 }
 
 impl MappingCharFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "mapping";
 
+  /// Records the optional file list without opening resources. Rejects unknown arguments.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let mapping = args.remove("mapping");
@@ -49,6 +53,7 @@ impl MappingCharFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -69,6 +74,7 @@ impl ResourceLoaderAware for MappingCharFilterFactory {
       }
       let mut builder = Builder::new();
       self.parse_rules(&rules, &mut builder)?;
+      // With no rules, build an empty map so the filter can forward reads unchanged.
       norm_map = builder.build()?;
     }
     Ok(MappingCharFilterFactory {
@@ -92,6 +98,8 @@ impl CharFilterFactory for MappingCharFilterFactory<NormalizeCharMap> {
   }
 }
 
+// Each rule pairs a quoted source with a quoted replacement, as in `"æ" => "ae"`. An empty
+// replacement deletes the match.
 static RULE: LazyLock<Result<Regex>> = LazyLock::new(|| {
   Regex::new(r#""(.*)"(?-u:\s*)=>(?-u:\s*)"(.*)"(?-u:\s*)$"#)
     .map_err(|err| LuceneError::illegal_state(format!("Invalid mapping rule pattern: {err}")))
@@ -135,7 +143,8 @@ impl<M> MappingCharFilterFactory<M> {
               for h in &mut hex {
                 *h = units.next().ok_or_else(invalid)?;
               }
-              // Integer.parseInt accepts decimal digits and full-width hex letters.
+              // Map Unicode decimal digits and full-width hex letters to ASCII before radix
+              // conversion to preserve the accepted escape syntax.
               let bytes = hex.map(|unit| {
                 if unit < 128 {
                   return unit as u8;

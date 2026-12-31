@@ -24,10 +24,10 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::fmt;
 
-/// Selects an analyzer by field name for indexing and query parsing.
-///
-/// Use [`AnalyzerEnum`] for different built-in analyzers, or share existing
-/// instances with `Arc<dyn Analyzer>`. The selected analyzer owns its streams.
+/// Selects an analyzer by field name for indexing and query parsing. For example, map `firstname`
+/// and `lastname` to keyword analyzers and use a standard analyzer for all other fields. Use
+/// [`AnalyzerEnum`] for different built-in analyzers, or share existing instances with `Arc<dyn
+/// Analyzer>`. Stream reuse follows the selected analyzer.
 pub struct PerFieldAnalyzerWrapper<A = AnalyzerEnum> {
   default_analyzer: A,
   field_analyzers: HashMap<String, A>,

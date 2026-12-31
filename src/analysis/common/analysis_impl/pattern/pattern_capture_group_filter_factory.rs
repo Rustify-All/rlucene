@@ -22,6 +22,8 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
+/// Creates a capture filter for a single `pattern`. For example, `([^a-z])` emits each character
+/// outside the lowercase ASCII range at the position of its input term.
 #[derive(Debug)]
 pub struct PatternCaptureGroupFilterFactory {
   pub base: AbstractAnalysisFactory,
@@ -30,8 +32,11 @@ pub struct PatternCaptureGroupFilterFactory {
 }
 
 impl PatternCaptureGroupFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "patternCaptureGroup";
 
+  /// Reads the required pattern. Set `preserve_original=false` to omit the original when captures
+  /// are available.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let pattern = AbstractAnalysisFactory::get_pattern::<Self>(args, "pattern")?;
@@ -46,6 +51,7 @@ impl PatternCaptureGroupFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

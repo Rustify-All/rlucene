@@ -45,6 +45,7 @@ impl<'a> CharArrayIterator<'a> {
     &self.array[self.start..self.limit]
   }
 
+  /// Selects `length` UTF-16 units from `start` and resets the cursor to the start of that range.
   pub fn set_text(&mut self, array: &'a [u16], start: usize, length: usize) {
     self.array = array;
     self.start = start;
@@ -111,10 +112,11 @@ impl<'a> CharArrayIterator<'a> {
     Ok(self.current())
   }
 
-  /// No JRE workaround is needed for either kind of segmenter.
+  /// Creates a cursor for sentence segmentation. Surrogate units pass through unchanged.
   pub fn new_sentence_instance() -> Self {
     Self::default()
   }
+  /// Creates a cursor for word segmentation, preserving the original UTF-16 units.
   pub fn new_word_instance() -> Self {
     Self::default()
   }

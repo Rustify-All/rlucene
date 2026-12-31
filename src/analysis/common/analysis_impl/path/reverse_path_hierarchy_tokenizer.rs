@@ -34,7 +34,8 @@ struct Position {
   offset: i32,
 }
 
-/// Emits successively shorter suffixes, skipping levels at the end of a path.
+/// Emits successively shorter suffixes, optionally skipping trailing levels. With a dot
+/// separator, `www.site.co.uk` produces `www.site.co.uk`, `site.co.uk`, `co.uk` and `uk`.
 pub struct ReversePathHierarchyTokenizer {
   base: TokenizerBase,
   delimiter: char,
@@ -147,6 +148,7 @@ impl TokenStream for ReversePathHierarchyTokenizer {
     let input = &mut self.base.input;
     let att = &mut self.base.token_stream_base.att;
     att.clear_attributes()?;
+    // Read the complete path once and remember the position immediately after each separator.
     if self.delimiter_positions.is_empty() {
       let mut offset = 0;
       self.delimiter_positions.push(Position::default());
@@ -168,6 +170,7 @@ impl TokenStream for ReversePathHierarchyTokenizer {
           self.result_token.push(c);
         }
       }
+      // Add the input end only if a trailing separator has not already recorded it.
       if self
         .delimiter_positions
         .last()
@@ -178,10 +181,13 @@ impl TokenStream for ReversePathHierarchyTokenizer {
           offset,
         });
       }
-      // The scalar buffer already holds the complete path and can be sliced directly.
+      // Select a common end for all suffixes. If too many levels are skipped, the bounds check
+      // below emits no token and the end position is unused.
       if let Some(idx) = self.delimiter_positions.len().checked_sub(1 + self.skip) {
         self.end_position = self.delimiter_positions[idx];
       }
+      // Keep the corrected end of the original input for end(), even when trailing levels are
+      // skipped.
       self.final_offset = input.correct_offset(offset);
     }
     att.set_position_increment(1)?;

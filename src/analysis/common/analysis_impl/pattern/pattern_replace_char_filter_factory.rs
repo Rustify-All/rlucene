@@ -23,6 +23,9 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Creates a character filter that replaces all matches before tokenization and during
+/// normalization. With `pattern=([^a-z])` and an empty replacement, only lowercase ASCII letters
+/// remain.
 #[derive(Debug)]
 pub struct PatternReplaceCharFilterFactory {
   pub base: AbstractAnalysisFactory,
@@ -31,8 +34,10 @@ pub struct PatternReplaceCharFilterFactory {
 }
 
 impl PatternReplaceCharFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "patternReplace";
 
+  /// Requires `pattern`. Omitting `replacement` deletes every match.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let pattern = AbstractAnalysisFactory::get_pattern::<Self>(args, "pattern")?;
@@ -45,6 +50,7 @@ impl PatternReplaceCharFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

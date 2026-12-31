@@ -38,7 +38,15 @@ pub const DEFAULT_BUCKET_COUNT: i32 = 512;
 /// Type of the generated tokens.
 pub const MIN_HASH_TYPE: &str = "MIN_HASH";
 
-/// Generates minimum hashes from a token stream, usually a stream of shingles.
+/// Generates minimum-hash tokens, typically from five-word shingles. A vocabulary of 100,000
+/// words allows 10²⁵ combinations of five words, far more than a 64-bit value can distinguish.
+/// The filter uses 128-bit hashes.
+///
+/// For one bucket, one variant can retain the 100 lowest values, or 100 variants can each retain
+/// one minimum. Buckets subdivide the hash space for each variant. A single variant uses all 128
+/// bits. Multiple variants reserve 32 bits for the variant index and keep the upper 96 hash bits.
+/// Use [`Self::hash_units`] for the exact bits because the text attribute replaces unpaired
+/// surrogates.
 pub struct MinHashFilter<T> {
   base: TokenFilterBase<T>,
   min_hash_sets: Vec<FixedSizeTreeSet>,
@@ -96,7 +104,10 @@ impl MinHashConfig {
 }
 
 impl<T: TokenStream> MinHashFilter<T> {
-  /// Creates one set of buckets per hash variant. Rotation fills empty single-value buckets.
+  /// Creates `hash_count` variants with `bucket_count` buckets each, retaining up to
+  /// `hash_set_size` distinct minima per bucket. All three counts must be positive. With
+  /// `with_rotation` enabled, an empty single-value bucket takes the next occupied bucket’s
+  /// minimum, wrapping at the end.
   pub fn new(
     input: T,
     hash_count: i32,
@@ -119,6 +130,7 @@ impl<T: TokenStream> MinHashFilter<T> {
         AttributeKey::PositionIncrement,
         AttributeKey::PositionLength,
       ]);
+    // Partition the unsigned high 32 bits. Rounding up keeps the largest value in range.
     let bucket_size = (1u64 << 32).div_ceil(config.bucket_count as u64);
     let min_hash_sets = (0..config.hash_count * config.bucket_count)
       .map(|_| FixedSizeTreeSet::new(config.hash_set_size))
@@ -161,6 +173,8 @@ impl<T: TokenStream> TokenStream for MinHashFilter<T> {
   fn increment_token(&mut self) -> Result<bool> {
     let mut position_increment = 0;
     let config = self.config;
+    // The first call drains the input and collects the minima. Later calls resume at the current
+    // variant and bucket until every retained value has been emitted.
     if self.requires_initialisation {
       self.requires_initialisation = false;
       let mut found = false;
@@ -182,6 +196,8 @@ impl<T: TokenStream> TokenStream for MinHashFilter<T> {
           .chunks_exact_mut(config.bucket_count)
           .enumerate()
         {
+          // Derive each variant from the same token hash, then keep its minimum values within the
+          // selected high-bit range.
           let rehashed = combine_ordered(hash, get_int_hash(cached, i));
           buckets[((rehashed.val2 >> 32) / self.bucket_size) as usize].add(rehashed);
         }
@@ -213,6 +229,8 @@ impl<T: TokenStream> TokenStream for MinHashFilter<T> {
     }
     let att = self.base.get_attribute_source_mut();
     att.clear_attributes()?;
+    // Emit in variant and bucket order, smallest first within a bucket. Only the first output
+    // advances the position. Every hash spans the stream through the last input token.
     while self.hash_position < config.hash_count {
       while self.bucket_position < config.bucket_count {
         let index = self.hash_position * config.bucket_count + self.bucket_position;
@@ -385,13 +403,16 @@ impl PartialOrd for LongPair {
 }
 
 /// MurmurHash3 x64 128-bit with an unsigned 32-bit seed.
+/// Hashes the input bytes with MurmurHash3 x64 and returns the two halves of the 128-bit result.
 pub(crate) fn murmurhash3_x64_128(key: &[u8], seed: u32) -> LongPair {
+  // Zero-extend the unsigned seed into both 64-bit accumulators.
   let mut h1 = u64::from(seed);
   let mut h2 = h1;
   const C1: u64 = 0x87c37b91114253d5;
   const C2: u64 = 0x4cf5ad432745937f;
   let mix1 = |k: u64| k.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
   let mix2 = |k: u64| k.wrapping_mul(C2).rotate_left(33).wrapping_mul(C1);
+  // Process complete 16-byte blocks as two little-endian words and retain the short suffix.
   let (blocks, tail) = key.as_chunks::<16>();
   for block in blocks {
     let (words, _) = block.as_chunks::<8>();
@@ -408,7 +429,8 @@ pub(crate) fn murmurhash3_x64_128(key: &[u8], seed: u32) -> LongPair {
       .wrapping_mul(5)
       .wrapping_add(0x38495ab5);
   }
-  // Zero padding yields the same little-endian tail words for all remainders.
+  // Zero padding assembles the remaining little-endian words without a separate case for each
+  // tail length. Mix the second word only if the suffix extends beyond eight bytes.
   let mut padded = [0u8; 16];
   padded[..tail.len()].copy_from_slice(tail);
   let (words, _) = padded.as_chunks::<8>();
@@ -418,7 +440,7 @@ pub(crate) fn murmurhash3_x64_128(key: &[u8], seed: u32) -> LongPair {
   if !tail.is_empty() {
     h1 ^= mix1(u64::from_le_bytes(words[0]));
   }
-  // Finalization.
+  // Fold in the original byte length, mix the two accumulators and combine them again.
   h1 ^= key.len() as u64;
   h2 ^= key.len() as u64;
   h1 = h1.wrapping_add(h2);

@@ -21,7 +21,11 @@ use crate::core::analysis::reader::{Reader, ReaderEnum, StringReader};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::Arc;
 
-/// Applies a regular expression to the complete input on first read.
+/// Applies a regular expression to the entire input on the first read. For example, replacing
+/// `(aa)\s+(bb)` with `$1#$2` joins the two words with a hash.
+///
+/// Length changes can make highlights imprecise inside a match. Replacing `(aa)\d+(bb)` with `$1
+/// $2` in `aa123bb` can map the start of `bb` back into the digits.
 #[derive(Debug, Clone)]
 pub struct PatternReplaceCharFilter<R = ReaderEnum> {
   base: BaseCharFilter,
@@ -42,6 +46,7 @@ impl<R: Reader> PatternReplaceCharFilter<R> {
     }
   }
 
+  // Buffer once so a match can span any number of reader refills.
   fn fill(&mut self) -> Result<&mut StringReader> {
     if self.transformed_input.is_none() {
       let mut buffered = String::new();
@@ -100,6 +105,7 @@ impl<R: Reader> CharFilter<R> for PatternReplaceCharFilter<R> {
 }
 
 impl<R: Reader> PatternReplaceCharFilter<R> {
+  // Build the replacement text and the offset correction map in the same pass.
   pub(crate) fn process_pattern(&mut self, input: &str) -> Result<String> {
     let mut from = 0;
     let mut output = String::with_capacity(input.len());
@@ -110,6 +116,8 @@ impl<R: Reader> PatternReplaceCharFilter<R> {
       let group_size = found.as_str().encode_utf16().count() as i32;
       let skipped = &input[last_match_end..found.start()];
       last_match_end = found.end();
+      // Unmatched text advances both offsets equally. Measure corrections in UTF-16 units even
+      // though match ranges index UTF-8 bytes.
       let length_before = output_length + skipped.encode_utf16().count() as i32;
       output.push_str(skipped);
       let start = output.len();
@@ -119,15 +127,18 @@ impl<R: Reader> PatternReplaceCharFilter<R> {
       let replacement_size = output[start..].encode_utf16().count() as i32;
       output_length = length_before + replacement_size;
       if replacement_size < group_size {
+        // At the end of a contraction, skip the removed input units in one step.
         cumulative += group_size - replacement_size;
         self.base.add_off_correct_map(output_length, cumulative);
       } else {
+        // Map each extra output unit back to the last unit of the match.
         for i in group_size..replacement_size {
           cumulative -= 1;
           self.base.add_off_correct_map(length_before + i, cumulative);
         }
       }
     }
+    // Copy the unmatched tail, or the entire input if nothing matched.
     output.push_str(&input[last_match_end..]);
     Ok(output)
   }

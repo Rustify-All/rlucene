@@ -26,6 +26,7 @@ use crate::test_framework::core::analysis::base_token_stream_test_case::{
 #[allow(dead_code)] // for quick search
 struct TestPatternTokenizerFactory;
 
+// Create a split tokenizer with the supplied attributes and the default group.
 #[test]
 fn test_factory() -> Result<()> {
   let mut stream = tokenizer_factory(PatternTokenizerFactory::new, &["pattern", r"[,;/\s]+"])?
@@ -34,6 +35,7 @@ fn test_factory() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["Günther", "Günther", "is", "here"])
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() -> Result<()> {
   let err = tokenizer_factory(

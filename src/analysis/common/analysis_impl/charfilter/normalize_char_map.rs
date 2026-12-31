@@ -55,6 +55,8 @@ pub(super) struct CompiledMap {
 
 impl NormalizeCharMap {
   fn new(fst: FST<PositiveIntOutputs, SharedBytes>, replacements: Vec<Box<[u16]>>) -> Result<Self> {
+    // Cache the first arc for each possible starting unit present in the FST. Most unmatched
+    // positions then need only one map lookup.
     let mut cached_root_arcs = HashMap::new();
     let mut scratch_arc = fst.get_first_arc_owned();
     let mut reader = fst.get_bytes_reader()?;
@@ -83,7 +85,8 @@ impl NormalizeCharMap {
   }
 }
 
-/// Collects mappings in the UTF-16 order required by the two-byte FST.
+/// Collects mappings in the UTF-16 order required by the two-byte FST. Call [`Self::add`] for
+/// each rule, then [`Self::build`] to compile the map.
 #[derive(Default)]
 pub struct Builder {
   pending_pairs: BTreeMap<Box<[u16]>, Box<[u16]>>,
@@ -94,6 +97,8 @@ impl Builder {
     Self::default()
   }
 
+  /// Replaces each matching `pattern` with `replacement`, which may be empty. Returns an error
+  /// for an empty pattern or a duplicate key.
   pub fn add(&mut self, pattern: &str, replacement: &str) -> Result<()> {
     self.add_utf16(
       pattern.encode_utf16().collect(),
@@ -118,6 +123,9 @@ impl Builder {
     Ok(())
   }
 
+  /// Compiles the pending mappings, returning an empty map if none were added. The FST stores
+  /// one-based ordinals in the same order in which the replacements are drained from the sorted
+  /// map.
   pub fn build(&mut self) -> Result<NormalizeCharMap> {
     let mut compiler =
       FSTCompilerBuilder::<_, DummyIndexOutput>::new(InputType::Byte2, PositiveIntOutputs)

@@ -24,7 +24,8 @@ use std::sync::LazyLock;
 
 /// Field type used before the facet field is processed for indexing.
 pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
-  // FacetsConfig processes this field before indexing, so these index options are unused.
+  // The placeholder is converted to doc values before indexing. Its index options do not describe
+  // the resulting index field.
   let mut field_type = FieldType::new();
   expect_invariant!(
     field_type.set_index_options(IndexOptions::DocsAndFreqsAndPositions),
@@ -34,7 +35,8 @@ pub static TYPE: LazyLock<FieldType> = LazyLock::new(|| {
   field_type
 });
 
-/// A facet label to index via sorted-set doc values.
+/// Add one placeholder per facet label to represent the dimension and path using sorted-set doc
+/// values.
 pub struct SortedSetDocValuesFacetField {
   pub(in crate::facet) parent_field: Field<&'static FieldType>,
   /// Dimension.

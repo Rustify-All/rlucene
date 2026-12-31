@@ -22,7 +22,7 @@ use crate::core::util::error::lucene_error::Result;
 use crate::facet::taxonomy::AssociationFacetField;
 use std::fmt::{self, Display, Formatter};
 
-/// A facet label associated with an integer.
+/// Adds an integer association to a facet label for aggregation by label at search time.
 pub struct IntAssociationFacetField {
   /// The label and its encoded association.
   pub base: AssociationFacetField,
@@ -42,6 +42,7 @@ impl IntAssociationFacetField {
 
   /// Encode a value as four big-endian bytes.
   pub fn int_to_bytes_ref(v: i32) -> BytesRef<Vec<u8>> {
+    // Write the most significant byte first.
     BytesRef::from(v.to_be_bytes())
   }
 

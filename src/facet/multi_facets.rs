@@ -20,8 +20,9 @@ use crate::facet::facet_result::FacetResult;
 use crate::facet::facets::Facets;
 use std::collections::HashMap;
 
-/// Routes explicitly mapped dimensions to their own facets and the rest to an
-/// optional default. Explicit dimensions follow the map's iteration order.
+/// Routes explicitly mapped dimensions to their own facets and the rest to an optional default. A
+/// lookup without a mapping or default returns an error. Explicit dimensions follow the map’s
+/// iteration order.
 pub struct MultiFacets<F> {
   dim_to_facets: HashMap<String, F>,
   default_facets: Option<F>,

@@ -25,8 +25,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 
-/// A path tokenizer factory whose output direction is fixed during construction.
-/// Use [`Self::with_factory`] when the direction comes from the argument map.
+/// Creates a prefix or suffix tokenizer. Use [`Self::with_factory`] when `reverse` comes from the
+/// argument map. `delimiter` defaults to a slash, `replace` to the delimiter and `skip` to zero.
+///
+/// Typically expand the hierarchy on just one side of a search. With prefixes indexed, a single
+/// query term `Books/NonFic` matches that path and descendants such as `Books/NonFic/Law`, but
+/// neither `Books` nor `Books/Fic`.
 pub struct PathHierarchyTokenizerFactory<T = PathHierarchyTokenizer> {
   pub base: AbstractAnalysisFactory,
   delimiter: char,
@@ -48,6 +52,7 @@ impl<T> fmt::Debug for PathHierarchyTokenizerFactory<T> {
 }
 
 impl PathHierarchyTokenizerFactory {
+  /// The analysis configuration name for both directions.
   pub const NAME: &'static str = "pathHierarchy";
 
   /// Creates a prefix factory. An explicit reverse option must agree with the type.
@@ -107,6 +112,7 @@ impl PathHierarchyTokenizerFactory {
     })
   }
 
+  /// Returns an error because this factory requires an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

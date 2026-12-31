@@ -24,7 +24,8 @@ impl CSVUtil {
   const COMMA: char = ',';
   const ESCAPED_QUOTE: &'static str = "\"\"";
 
-  /// Returns no fields if the number of quotes is odd.
+  /// Splits one CSV line on commas outside quotes. Returns no fields if the number of quotes is
+  /// odd.
   pub fn parse(line: &str) -> Vec<String> {
     let mut inside_quote = false;
     let mut result = Vec::new();
@@ -58,6 +59,7 @@ impl CSVUtil {
       {
         result = inner;
       }
+      // Unescape each doubled quote after checking for enclosing quotes.
       if result.contains(Self::ESCAPED_QUOTE) {
         return result.replace(Self::ESCAPED_QUOTE, "\"");
       }

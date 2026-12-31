@@ -23,7 +23,9 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Replaces the first or all matches in each term, including empty results.
+/// Replaces matches within each term. The replacement can refer to captured groups with `$1`,
+/// `$2` and so on. Escape a literal `$` or `\` with a backslash. Removing the entire term leaves
+/// an empty token in the stream.
 pub struct PatternReplaceFilter<T> {
   base: TokenFilterBase<T>,
   replacement: Arc<str>,
@@ -34,6 +36,8 @@ pub struct PatternReplaceFilter<T> {
 }
 
 impl<T: TokenStream> PatternReplaceFilter<T> {
+  /// Use `None` to delete matched text. Set `all` to replace every match instead of just the
+  /// first.
   pub fn new(input: T, pattern: Pattern, replacement: Option<&str>, all: bool) -> Self {
     Self::with_replacement(
       input,

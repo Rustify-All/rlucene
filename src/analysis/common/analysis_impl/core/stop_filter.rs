@@ -14,5 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! The common and core stop filters share the same implementation.
+//! Removes terms in the supplied stop set from a token stream. The common analysis module
+//! re-exports the core implementation used by `StopFilterFactory`.
 pub use crate::core::analysis::stop_filter::StopFilter;

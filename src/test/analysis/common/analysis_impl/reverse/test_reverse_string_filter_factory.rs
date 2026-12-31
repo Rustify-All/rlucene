@@ -27,6 +27,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestReverseStringFilterFactory;
 
+// Verify that the factory reverses the text of each token.
 #[test]
 fn test_reversing() -> Result<()> {
   let reader = StringReader::new("simple test");
@@ -37,6 +38,7 @@ fn test_reversing() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["elpmis", "tset"])
 }
 
+// Reject unknown factory arguments instead of silently ignoring them.
 #[test]
 fn test_bogus_arguments() {
   let expected = token_filter_factory(ReverseStringFilterFactory::new, &["bogusArg", "bogusValue"])

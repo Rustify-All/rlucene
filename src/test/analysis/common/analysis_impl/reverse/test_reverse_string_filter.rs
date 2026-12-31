@@ -32,6 +32,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestReverseStringFilter;
 
+// Reverse each term independently, including lengths one through four.
 #[test]
 fn test_filter() -> Result<()> {
   let mut stream =
@@ -41,6 +42,7 @@ fn test_filter() -> Result<()> {
   assert_token_stream_contents12(&mut filter, &["oD", "evah", "a", "ecin", "yad"])
 }
 
+// Check the same lengths with a marker prefixed to each reversed term.
 #[test]
 fn test_filter_with_mark() -> Result<()> {
   let mut stream =
@@ -73,6 +75,7 @@ fn test_reverse_char() {
   assert_eq!("ABEDCF", String::from_utf16(&buffer).unwrap());
 }
 
+// Place the supplementary character last, next to last, first, second and in the middle.
 #[test]
 fn test_reverse_supplementary() {
   assert_eq!("𩬅艱鍟䇹愯瀛", reverse("瀛愯䇹鍟艱𩬅"));
@@ -82,6 +85,8 @@ fn test_reverse_supplementary() {
   assert_eq!("gfe𩬅dcba", reverse("abcd𩬅efg"));
 }
 
+// Repeat those five positions inside a UTF-16 range. The three units before the range must remain
+// untouched and the surrogate pair must stay together.
 #[test]
 fn test_reverse_supplementary_char() {
   let mut buffer: Vec<u16> = "abc瀛愯䇹鍟艱𩬅".encode_utf16().collect();
@@ -101,6 +106,7 @@ fn test_reverse_supplementary_char() {
   assert_eq!("abcfed𩬅愯瀛", String::from_utf16(&buffer).unwrap());
 }
 
+// Exercise reversal on random Unicode terms.
 #[test]
 fn test_random_strings() -> Result<()> {
   struct ReverseAnalyzer {

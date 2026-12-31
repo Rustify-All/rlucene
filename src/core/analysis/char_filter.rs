@@ -29,6 +29,7 @@ use crate::core::util::error::lucene_error::Result;
 pub trait CharFilter<R: Reader = ReaderEnum>: Reader {
   /// The underlying character-input stream.
   fn get_reader(&self) -> &R;
+  /// Borrows the wrapped reader for reading or closing.
   fn get_reader_mut(&mut self) -> &mut R;
   /// Closes the underlying input stream.
   /// Custom close implementations must also close the wrapped reader.

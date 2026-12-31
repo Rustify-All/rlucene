@@ -198,6 +198,7 @@ fn test_keep_short_term_keep_long_term() -> Result<()> {
   let input_string = "a bcd efghi jk";
   {
     let ts = whitespace_mock_tokenizer(input_string)?;
+    // With preservation disabled, emit only grams inside the selected range.
     let mut filter = NGramTokenFilter::new(ts, 2, 3, false)?;
     assert_token_stream_contents17(
       &mut filter,
@@ -211,6 +212,7 @@ fn test_keep_short_term_keep_long_term() -> Result<()> {
   }
   {
     let ts = whitespace_mock_tokenizer(input_string)?;
+    // Preserve terms shorter than the minimum and include full terms longer than the maximum.
     let mut filter = NGramTokenFilter::new(ts, 2, 3, true)?;
     assert_token_stream_contents17(
       &mut filter,
@@ -276,6 +278,7 @@ fn test_end_position_increment() -> Result<()> {
   Ok(())
 }
 
+// Exercise random terms, gram bounds and settings for preserving the input.
 #[test]
 fn test_random_strings() -> Result<()> {
   let _input = set_up()?;

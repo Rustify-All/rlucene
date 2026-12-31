@@ -14,7 +14,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Faceted search and hierarchical category labels.
+//! Faceted search groups matching documents by category and reports counts or aggregates.
+//!
+//! Taxonomy-based faceting assigns global integer ordinals to paths in a separate taxonomy index.
+//! Use [`FacetField`] for labels and association fields to attach values for aggregation.
+//! Sorted-set doc values represent labels directly in the document index, without a separate
+//! taxonomy. Numeric range facets in Lucene can instead group values into ranges chosen at search
+//! time.
+//!
+//! Collect matching documents and any scores needed by the aggregation, then use [`Facets`] to
+//! request child labels, specific values or results across dimensions. This module defines the
+//! field representations, configuration and result interfaces.
 
 pub mod facet_field;
 pub mod facet_result;

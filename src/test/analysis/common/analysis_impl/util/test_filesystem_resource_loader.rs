@@ -27,17 +27,17 @@ use std::path::Path;
 struct TestFilesystemResourceLoader;
 
 fn assert_not_found<L: ResourceLoader>(rl: &L) {
-  // The resource does not exist, should fail!
+  // Opening a resource missing from both directories must return an I/O error.
   let Err(e) = rl.open_resource("this-directory-really-really-really-should-not-exist/foo/bar.txt")
   else {
     panic!("opened missing resource")
   };
   assert!(matches!(e.kind(), LuceneErrorKind::Io { .. }));
-  // Class lookup is specific to Java class loaders.
 }
 
 fn assert_classpath_delegation<L: ResourceLoader>(rl: &L) -> Result<()> {
   let mut set = CharArraySet::new(false);
+  // Read the English stop list through the delegate when it is absent from the base directory.
   WordlistLoader::get_snowball_word_set(
     rl.open_resource("org/apache/lucene/analysis/snowball/english_stop.txt")?,
     &mut set,

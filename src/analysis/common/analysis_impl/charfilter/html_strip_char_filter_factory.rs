@@ -21,15 +21,19 @@ use crate::core::analysis::reader::Reader;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Strips HTML during analysis, preserving any explicitly escaped tags.
+/// Creates HTML filters for analysis. With `escapedTags` set to `a, title`, for example, the
+/// filter preserves those tags before tokenization. Normalization passes the original reader
+/// through unchanged.
 pub struct HTMLStripCharFilterFactory {
   pub base: AbstractAnalysisFactory,
   escaped_tags: EscapedTags,
 }
 
 impl HTMLStripCharFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "htmlStrip";
 
+  /// Parses the optional set of `escapedTags` and rejects unknown arguments.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let tags = AbstractAnalysisFactory::get_set(args, "escapedTags");
@@ -40,6 +44,7 @@ impl HTMLStripCharFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

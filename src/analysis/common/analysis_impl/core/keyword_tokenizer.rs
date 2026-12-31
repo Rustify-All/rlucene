@@ -47,7 +47,8 @@ impl KeywordTokenizer {
     Self::with_buffer_size(Self::DEFAULT_BUFFER_SIZE)
   }
 
-  /// Sets the initial buffer size. Longer inputs are never split.
+  /// Sets the initial term buffer size in characters. The size must be in `1..=1_048_576`. The
+  /// buffer grows as needed, so even a longer input produces one token.
   pub fn with_buffer_size(buffer_size: i32) -> Result<Self> {
     Self::with_att_and_buffer_size(default_attribute()?, buffer_size)
   }
@@ -105,7 +106,7 @@ impl KeywordTokenizerState {
 
   fn end<A: AttributeSource>(&self, att: &mut A) -> Result<()> {
     att.end_attributes();
-    // Set the final offset.
+    // Set both final offsets to the corrected end of the complete input.
     att.set_offset(self.final_offset, self.final_offset)
   }
 }

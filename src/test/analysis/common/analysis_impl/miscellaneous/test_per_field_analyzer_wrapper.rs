@@ -74,6 +74,7 @@ fn test_per_field() -> Result<()> {
     token_stream.end()?;
     token_stream.close()?;
   }
+  // Release the wrapper before taking back ownership of the default analyzer.
   analyzer.close()?;
   drop(analyzer);
   Arc::into_inner(default_analyzer)
@@ -188,9 +189,11 @@ fn test_char_filters() -> Result<()> {
   });
   let mut random = random();
   assert_analyzes_to9(&mut random, &a, "ab", &["aab"], Some(&[0]), Some(&[2]))?;
+  // Wrapping the analyzer must preserve the character filter and its corrected offsets.
   let mut p = PerFieldAnalyzerWrapper::with_field_analyzers(a.clone(), HashMap::new());
   assert_analyzes_to9(&mut random, &p, "ab", &["aab"], Some(&[0]), Some(&[2]))?;
   p.close()?;
+  // Release the wrapper’s reference before closing the shared delegate.
   drop(p);
   Arc::into_inner(a).expect("released analyzer").close()
 }

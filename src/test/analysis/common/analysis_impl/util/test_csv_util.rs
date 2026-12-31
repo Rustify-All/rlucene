@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Check CSV quoting for embedded quotes, commas and combinations of the two.
 use crate::analysis::common::analysis_impl::util::csv_util::CSVUtil;
 
 #[allow(dead_code)] // for quick search

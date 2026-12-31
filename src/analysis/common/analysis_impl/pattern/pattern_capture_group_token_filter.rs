@@ -64,7 +64,14 @@ impl Matcher {
   }
 }
 
-/// Emits captures at the original position in order of their start offsets.
+/// Emits nonempty capturing groups at the original position. Each pattern can match repeatedly.
+/// For example, `(...)` extracts `abc`, `def` and `ghi` from `abcdefghi`. Nested groups such as
+/// `(https?://([a-zA-Z0-9._-]+))` can extract both `http://www.foo.com` and `www.foo.com` from
+/// `http://www.foo.com/index`.
+///
+/// Use separate patterns for overlapping parts of a term, such as lowercase words and capitalized
+/// words in a camel-case identifier. The filter compares the next available group from each
+/// pattern and emits the one starting earliest.
 pub struct PatternCaptureGroupTokenFilter<T> {
   base: TokenFilterBase<T>,
   state: Option<State>,
@@ -75,6 +82,9 @@ pub struct PatternCaptureGroupTokenFilter<T> {
 }
 
 impl<T: TokenStream> PatternCaptureGroupTokenFilter<T> {
+  /// If `preserve_original` is true, emit the input first and skip captures covering the entire
+  /// term. Otherwise the first capture replaces the term. Terms with no usable captures pass
+  /// through either way.
   pub fn new<P: IntoIterator<Item = Pattern>>(
     mut input: T,
     preserve_original: bool,
@@ -106,10 +116,12 @@ impl<T: TokenStream> PatternCaptureGroupTokenFilter<T> {
         let group_count = matcher.groups.len() as isize;
         while matcher.current_group <= group_count {
           let (start, end) = matcher.group_bounds();
+          // An unmatched optional group also has an empty range.
           if start == end || self.preserve_original && start == 0 && self.spare.len() == end {
             matcher.current_group += 1;
             continue;
           }
+          // Keep the earlier pattern on ties. Advance only the chosen matcher after emission.
           if start < min_offset {
             min_offset = start;
             self.current_matcher = Some(i);
@@ -136,6 +148,7 @@ impl<T: TokenStream> TokenStream for PatternCaptureGroupTokenFilter<T> {
     {
       debug_assert!(self.state.is_some());
       let att = self.base.input.get_attribute_source_mut();
+      // Each additional capture inherits the original attributes but stays at the same position.
       att.clear_attributes()?;
       att.restore_state(self.state.as_ref())?;
       let matcher = &mut self.matchers[index];

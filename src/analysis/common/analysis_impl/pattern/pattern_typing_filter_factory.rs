@@ -25,6 +25,14 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Loads rules in file order for a filter that sets token types and flags. A later filter can use
+/// the type as a synonym or inspect the flags. Consider how these steps interact with multiword
+/// synonyms.
+///
+/// Each rule has the form `flags pattern ::: replacement`. Start with a decimal integer followed
+/// by one space and use 0 for no flags. Lines starting with `#` are comments. For example, `3
+/// (\d+)\(?([a-z])\)? ::: legal2_$1_$2` sets the two lowest bits and assigns `legal2_401_k` to
+/// both `401k` and `401(k)`.
 #[derive(Debug)]
 pub struct PatternTypingFilterFactory<R = ()> {
   pub base: AbstractAnalysisFactory,
@@ -33,8 +41,10 @@ pub struct PatternTypingFilterFactory<R = ()> {
 }
 
 impl PatternTypingFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "patternTyping";
 
+  /// Records the required `patternFile` resource. Call `inform` to load and compile its rules.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let pattern_file = AbstractAnalysisFactory::require(args, "patternFile")?;
@@ -46,6 +56,7 @@ impl PatternTypingFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -61,6 +72,8 @@ impl ResourceLoaderAware for PatternTypingFilterFactory {
         .split_once(' ')
         .ok_or_else(|| LuceneError::illegal_argument("Missing space after pattern flags"))?;
       let flags = AbstractAnalysisFactory::parse_int(flags)?;
+      // The spaces around the separator are significant. Keep the capture references in the
+      // template for expansion against each term.
       let mut parts = line.split(" ::: ");
       let pattern = parts.next().unwrap_or_default();
       let template = parts.next().unwrap_or_default();
