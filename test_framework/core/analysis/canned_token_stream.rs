@@ -75,6 +75,7 @@ impl TokenStream for CannedTokenStream {
   }
 
   fn end(&mut self) -> Result<()> {
+    self.default_end()?;
     AttributeSource::set_position_increment(&mut self.attr, self.final_pos_inc)?;
     self.attr.set_offset(self.final_offset, self.final_offset)?;
     Ok(())
@@ -82,7 +83,7 @@ impl TokenStream for CannedTokenStream {
 
   fn reset(&mut self) -> Result<()> {
     self.upto = 0;
-    Ok(())
+    self.default_reset()
   }
 
   fn get_attribute_source(&self) -> &Attributes {

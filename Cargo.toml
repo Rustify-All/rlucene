@@ -29,6 +29,7 @@ chrono = { default-features = false, features = ["clock", "std"], version = "0.4
 chrono-tz = "0.10.4"
 crossbeam = "0.8.5"
 crc32fast = "1.5.6"
+fancy-regex = { default-features = false, features = ["std", "unicode", "variable-lookbehinds"], version = "0.22.0" }
 flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1.11" }
 fs2 = "0.4.3"
 iana-time-zone = "0.1.65"

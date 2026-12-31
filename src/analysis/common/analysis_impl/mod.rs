@@ -22,5 +22,6 @@ pub mod minhash;
 pub mod miscellaneous;
 pub mod ngram;
 pub mod path;
+pub mod pattern;
 pub mod reverse;
 pub mod util;

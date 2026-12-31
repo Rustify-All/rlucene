@@ -948,12 +948,29 @@ impl TestUtil {
   /// Returns a string that's "regexpish" — it contains many characters
   /// typically found in regular expressions. If you call this enough
   /// times, you might get a valid regex!
-  #[allow(unused)]
   fn random_regexpish_string<R>(random: &mut R) -> String
   where
     R: Rng + ?Sized,
   {
     Self::random_regexpish_string_with_len(random, 20)
+  }
+
+  pub fn random_pattern<R: Rng + ?Sized>(
+    random: &mut R,
+  ) -> crate::core::analysis::pattern::Pattern {
+    use crate::core::analysis::pattern::Pattern;
+    loop {
+      let Ok(pattern) = Pattern::compile(&Self::random_regexpish_string(random)) else {
+        continue;
+      };
+      // LUCENE-4078. Exercise a supplementary code point before accepting the pattern.
+      if pattern
+        .replace("AB𠀀C", "_", true, &mut String::new())
+        .is_ok()
+      {
+        return pattern;
+      }
+    }
   }
   /// Upper bound in the finite repetitions that replace `+` and `*` in
   /// `random_regexpish_string_with_len`.

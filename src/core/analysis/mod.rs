@@ -650,6 +650,7 @@ pub mod delegating_analyzer_wrapper;
 pub mod dummy;
 pub mod filtering_token_filter;
 pub(crate) mod lower_case_filter;
+pub mod pattern;
 pub mod reader;
 pub(crate) mod reusable_string_reader;
 pub mod standard;

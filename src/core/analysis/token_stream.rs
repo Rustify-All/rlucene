@@ -49,6 +49,9 @@ pub trait TokenStreamAttributes: AttributeSource {
   /// Registers the payload attribute where the source permits registration.
   fn ensure_payload_attribute(&mut self) {}
 
+  /// Registers a flags attribute when the source permits registration.
+  fn ensure_flags_attribute(&mut self) {}
+
   /// Captures all attributes for filters emitting several tokens per input token.
   fn capture_state(&self) -> Result<Option<State>> {
     Err(LuceneError::unsupported_operation("capture_state"))

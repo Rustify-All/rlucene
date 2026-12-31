@@ -20,5 +20,6 @@ pub(crate) mod minhash;
 pub(crate) mod miscellaneous;
 pub(crate) mod ngram;
 pub(crate) mod path;
+pub(crate) mod pattern;
 pub(crate) mod reverse;
 pub(crate) mod util;

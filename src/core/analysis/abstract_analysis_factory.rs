@@ -16,6 +16,7 @@
  */
 use super::char_array_set::CharArraySet;
 use super::character::Character;
+use super::pattern::Pattern;
 use super::wordlist_loader::WordlistLoader;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::resource_loader::ResourceLoader;
@@ -112,7 +113,7 @@ impl AbstractAnalysisFactory {
     Self::parse_int(&value)
   }
 
-  fn parse_int(value: &str) -> Result<i32> {
+  pub(crate) fn parse_int(value: &str) -> Result<i32> {
     let parsed = if value.is_ascii() {
       value.parse()
     } else {
@@ -169,6 +170,20 @@ impl AbstractAnalysisFactory {
     Err(LuceneError::illegal_argument(format!(
       "{name} should be a char. \"{value}\" is invalid"
     )))
+  }
+
+  /// Compile the required pattern and identify the factory in configuration errors.
+  pub fn get_pattern<F>(args: &mut HashMap<String, String>, name: &str) -> Result<Pattern> {
+    let expression = Self::require(args, name)?;
+    Pattern::compile(&expression).map_err(|err| {
+      let factory = std::any::type_name::<F>()
+        .rsplit("::")
+        .next()
+        .unwrap_or_default();
+      LuceneError::illegal_argument(format!(
+        "Configuration Error: '{name}' can not be parsed in {factory}: {err}"
+      ))
+    })
   }
 
   /// Merges one or more UTF-8 lists, skipping blank lines and comments.

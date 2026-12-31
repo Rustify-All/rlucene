@@ -16,4 +16,5 @@
  */
 //! General-purpose attributes for text analysis.
 
+pub mod flags_attribute_impl;
 pub mod payload_attribute_impl;

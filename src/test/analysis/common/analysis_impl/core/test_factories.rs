@@ -40,6 +40,16 @@ use crate::analysis::common::analysis_impl::path::{
   path_hierarchy_tokenizer_factory::PathHierarchyTokenizerFactory,
   reverse_path_hierarchy_tokenizer::ReversePathHierarchyTokenizer,
 };
+use crate::analysis::common::analysis_impl::pattern::pattern_capture_group_filter_factory::PatternCaptureGroupFilterFactory;
+use crate::analysis::common::analysis_impl::pattern::pattern_replace_char_filter_factory::PatternReplaceCharFilterFactory;
+use crate::analysis::common::analysis_impl::pattern::pattern_replace_filter_factory::PatternReplaceFilterFactory;
+use crate::analysis::common::analysis_impl::pattern::pattern_tokenizer::PatternTokenizer;
+use crate::analysis::common::analysis_impl::pattern::pattern_tokenizer_factory::PatternTokenizerFactory;
+use crate::analysis::common::analysis_impl::pattern::pattern_typing_filter_factory::PatternTypingFilterFactory;
+use crate::analysis::common::analysis_impl::pattern::simple_pattern_split_tokenizer::SimplePatternSplitTokenizer;
+use crate::analysis::common::analysis_impl::pattern::simple_pattern_split_tokenizer_factory::SimplePatternSplitTokenizerFactory;
+use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer::SimplePatternTokenizer;
+use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer_factory::SimplePatternTokenizerFactory;
 use crate::analysis::common::analysis_impl::reverse::reverse_string_filter_factory::ReverseStringFilterFactory;
 use crate::analysis::common::analysis_impl::util::elision_filter_factory::ElisionFilterFactory;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
@@ -77,6 +87,9 @@ fn test() -> Result<()> {
   do_test_tokenizer(initialize(NGramTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new_reverse)?)?;
+  do_test_tokenizer(initialize(PatternTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(SimplePatternSplitTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(SimplePatternTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(WhitespaceTokenizerFactory::new)?)?;
 
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
@@ -86,11 +99,15 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
   do_test_token_filter(initialize(MinHashFilterFactory::new)?)?;
   do_test_token_filter(initialize(NGramFilterFactory::new)?)?;
+  do_test_token_filter(initialize(PatternCaptureGroupFilterFactory::new)?)?;
+  do_test_token_filter(initialize(PatternReplaceFilterFactory::new)?)?;
+  do_test_token_filter(inform(initialize(PatternTypingFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(ReverseStringFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(UpperCaseFilterFactory::new)?)?;
   do_test_char_filter(initialize(HTMLStripCharFilterFactory::new)?)?;
+  do_test_char_filter(initialize(PatternReplaceCharFilterFactory::new)?)?;
   do_test_char_filter(inform(initialize(MappingCharFilterFactory::new)?)?)?;
   Ok(())
 }
@@ -188,6 +205,21 @@ impl<S: NGramTokenizerBase + Send + Sync + 'static> From<NGramTokenizer<S>>
   }
 }
 
+impl From<PatternTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: PatternTokenizer) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+impl From<SimplePatternSplitTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: SimplePatternSplitTokenizer) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+impl From<SimplePatternTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: SimplePatternTokenizer) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
 impl From<PathHierarchyTokenizer> for AnalyzerTokenStreams {
   fn from(tokenizer: PathHierarchyTokenizer) -> Self {
     Self::Custom(Box::new(tokenizer))
