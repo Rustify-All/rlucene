@@ -305,10 +305,8 @@ where
     dispatch_weight!(
       &self.inner,
       |inner| Weight::<IRC, SIM>::scorer(inner, context, searcher),
-      |inner| convert_optional_scorer!(
-        Weight::<IRC, SIM>::scorer(inner, context, searcher),
-        QueryWeightSsScorer::<IRC, SIM>::new
-      )
+      |inner| Weight::<IRC, SIM>::scorer(inner, context, searcher)
+        .map(|scorer| scorer.map(QueryWeightSsScorer::<IRC, SIM>::new))
     )
   }
   fn scorer_supplier(

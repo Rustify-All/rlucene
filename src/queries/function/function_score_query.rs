@@ -374,18 +374,20 @@ impl<IRC: IndexReaderContext + 'static, SIM: Similarity> Weight<IRC, SIM>
     let Some(inner) = self.inner.scorer(context, searcher)? else {
       return Ok(None);
     };
-    let scores = self.value_source.get_values(context, searcher)?;
-    let supplier = dispatch_score_values!(scores, |scores| {
-      let scorer = FunctionScoreScorer {
-        inner,
-        scores,
-        boost: self.boost,
-      };
-      #[cfg(test)]
-      let scorer = crate::core::search::query::QueryWeightSsScorer::<IRC, SIM>::for_test(scorer);
-      DefaultScorerSupplier::new(scorer).into()
-    });
-    Ok(Some(supplier))
+    let values = self.value_source.get_values(context, searcher);
+    // Keep the dispatch temporaries out of the recursive frame in unoptimized builds.
+    values.map(|scores| {
+      Some(dispatch_score_values!(scores, |scores| {
+        let scorer = FunctionScoreScorer {
+          inner,
+          scores,
+          boost: self.boost,
+        };
+        #[cfg(test)]
+        let scorer = crate::core::search::query::QueryWeightSsScorer::<IRC, SIM>::for_test(scorer);
+        DefaultScorerSupplier::new(scorer).into()
+      }))
+    })
   }
 
   fn count(
