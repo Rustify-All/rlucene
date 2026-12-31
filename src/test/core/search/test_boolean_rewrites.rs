@@ -615,7 +615,6 @@ fn test_remove_match_all_filter() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Temporarily disabled after a stack overflow in debug builds"]
 fn test_random() -> Result<()> {
   let mut random = random();
   let dir = new_directory_shared(&mut random)?;

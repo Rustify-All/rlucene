@@ -322,10 +322,8 @@ where
     dispatch_weight!(
       &self.inner,
       |inner| Weight::<IRC, SIM>::scorer_supplier(inner, context, searcher),
-      |inner| convert_optional_scorer!(
-        Weight::<IRC, SIM>::scorer_supplier(inner, context, searcher),
-        Into::into
-      )
+      |inner| Weight::<IRC, SIM>::scorer_supplier(inner, context, searcher)
+        .map(|supplier| supplier.map(Into::into))
     )
   }
   fn bulk_scorer(
