@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod charfilter;
 pub(crate) mod core;
 pub(crate) mod minhash;
 pub(crate) mod miscellaneous;

@@ -20,8 +20,15 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 
 /// Reads forward while keeping an addressable window of UTF-16 code units.
 /// Call `reset` before reading, and `free_before` to discard unused history.
+#[derive(Clone, Debug)]
 pub struct RollingCharBuffer<R> {
   reader: Option<R>,
+  window: RollingCharWindow,
+}
+
+// A filter already owns its reader. Borrow it for refills instead of storing it twice.
+#[derive(Clone, Debug)]
+pub(crate) struct RollingCharWindow {
   pending_low: Option<u16>,
   buffer: Vec<u16>,
   // Next array index to write to in the buffer.
@@ -43,8 +50,39 @@ impl<R: Reader> RollingCharBuffer<R> {
   pub fn new() -> Self {
     Self {
       reader: None,
+      window: RollingCharWindow::new(true),
+    }
+  }
+
+  pub fn reset(&mut self, reader: R) {
+    self.reader = Some(reader);
+    self.window.rewind();
+  }
+
+  /// Returns a buffered unit or reads the next one. EOF is -1.
+  pub fn get(&mut self, pos: usize) -> Result<i32> {
+    let reader = self
+      .reader
+      .as_mut()
+      .ok_or_else(|| LuceneError::illegal_state("reset must precede get"))?;
+    self.window.get(reader, pos)
+  }
+
+  /// Copies a range already read and not yet freed.
+  pub fn get_range(&self, pos_start: usize, length: usize) -> Vec<u16> {
+    self.window.get_range(pos_start, length)
+  }
+
+  pub fn free_before(&mut self, pos: usize) {
+    self.window.free_before(pos)
+  }
+}
+
+impl RollingCharWindow {
+  pub(crate) fn new(buffered: bool) -> Self {
+    Self {
       pending_low: None,
-      buffer: vec![0; 512],
+      buffer: vec![0; if buffered { 512 } else { 0 }],
       next_write: 0,
       next_pos: 0,
       count: 0,
@@ -52,8 +90,7 @@ impl<R: Reader> RollingCharBuffer<R> {
     }
   }
 
-  pub fn reset(&mut self, reader: R) {
-    self.reader = Some(reader);
+  pub(crate) fn rewind(&mut self) {
     self.pending_low = None;
     self.next_pos = 0;
     self.next_write = 0;
@@ -61,8 +98,7 @@ impl<R: Reader> RollingCharBuffer<R> {
     self.end = false;
   }
 
-  /// Returns a buffered unit or reads the next one. EOF is -1.
-  pub fn get(&mut self, pos: usize) -> Result<i32> {
+  pub(crate) fn get<R: Reader>(&mut self, reader: &mut R, pos: usize) -> Result<i32> {
     if pos == self.next_pos {
       if self.end {
         return Ok(-1);
@@ -80,10 +116,6 @@ impl<R: Reader> RollingCharBuffer<R> {
         self.next_write = 0;
       }
       let to_read = self.buffer.len() - self.count.max(self.next_write);
-      let reader = self
-        .reader
-        .as_mut()
-        .ok_or_else(|| LuceneError::illegal_state("reset must precede get"))?;
       let read_count = reader.read_utf16(
         &mut self.buffer[self.next_write..self.next_write + to_read],
         &mut self.pending_low,
@@ -117,8 +149,7 @@ impl<R: Reader> RollingCharBuffer<R> {
     }
   }
 
-  /// Copies a range already read and not yet freed.
-  pub fn get_range(&self, pos_start: usize, length: usize) -> Vec<u16> {
+  fn get_range(&self, pos_start: usize, length: usize) -> Vec<u16> {
     debug_assert!(length > 0);
     debug_assert!(self.in_bounds(pos_start));
     debug_assert!(pos_start + length <= self.next_pos);
@@ -136,7 +167,7 @@ impl<R: Reader> RollingCharBuffer<R> {
     result
   }
 
-  pub fn free_before(&mut self, pos: usize) {
+  pub(crate) fn free_before(&mut self, pos: usize) {
     debug_assert!(pos <= self.next_pos);
     let new_count = self.next_pos - pos;
     debug_assert!(new_count <= self.count);

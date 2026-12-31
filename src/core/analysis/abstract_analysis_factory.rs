@@ -20,7 +20,7 @@ use super::wordlist_loader::WordlistLoader;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::resource_loader::ResourceLoader;
 use crate::core::util::version::{LATEST, Version};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Common argument handling for analysis factories.
 #[derive(Debug)]
@@ -137,6 +137,17 @@ impl AbstractAnalysisFactory {
     args
       .remove(name)
       .map_or(default_value, |s| s.eq_ignore_ascii_case("true"))
+  }
+
+  /// Reads comma and whitespace separated values. Empty lists give no set.
+  pub fn get_set(args: &mut HashMap<String, String>, name: &str) -> Option<HashSet<String>> {
+    let value = args.remove(name)?;
+    let set: HashSet<_> = value
+      .split([',', ' ', '\t', '\n', '\r', '\u{b}', '\u{c}'])
+      .filter(|item| !item.is_empty())
+      .map(str::to_owned)
+      .collect();
+    (!set.is_empty()).then_some(set)
   }
 
   /// Consumes a single Java char. Supplementary code points occupy two UTF-16 units.

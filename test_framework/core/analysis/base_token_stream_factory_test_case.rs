@@ -52,6 +52,14 @@ where
   constructor(&mut args)
 }
 
+/// Builds a character filter factory with the default match version.
+pub fn char_filter_factory<F, C>(constructor: C, keys_and_values: &[&str]) -> Result<F>
+where
+  C: FnOnce(&mut HashMap<String, String>) -> Result<F>,
+{
+  analysis_factory(constructor, Some(&LATEST), keys_and_values)
+}
+
 /// Builds a typed tokenizer factory with the default match version.
 pub fn tokenizer_factory<F, C>(constructor: C, keys_and_values: &[&str]) -> Result<F>
 where

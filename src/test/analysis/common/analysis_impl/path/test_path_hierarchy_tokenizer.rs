@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::charfilter::{
+  mapping_char_filter::MappingCharFilter, normalize_char_map::Builder,
+};
 use crate::analysis::common::analysis_impl::path::path_hierarchy_tokenizer::{
   DEFAULT_DELIMITER, DEFAULT_SKIP, PathHierarchyTokenizer,
 };
@@ -184,8 +187,9 @@ fn test_windows_path() -> Result<()> {
 #[test]
 fn test_normalize_win_delim_to_linux_delim() -> Result<()> {
   let path = "c:\\a\\b\\c";
-  // The mapping in this test replaces a single backslash with a slash of the same length.
-  let cs = path.replace('\\', "/");
+  let mut builder = Builder::new();
+  builder.add("\\", "/")?;
+  let cs = MappingCharFilter::new(builder.build()?, path.into());
   let mut t = PathHierarchyTokenizer::with_att(
     new_attribute_factory()?,
     DEFAULT_DELIMITER,

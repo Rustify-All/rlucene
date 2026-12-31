@@ -18,7 +18,8 @@ use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::Arc;
 
-#[cfg(test)]
+use crate::analysis::common::analysis_impl::charfilter::html_strip_char_filter::HTMLStripCharFilter;
+use crate::analysis::common::analysis_impl::charfilter::mapping_char_filter::MappingCharFilter;
 use crate::core::analysis::char_filter::CharFilter;
 #[cfg(test)]
 use crate::test::core::analysis::test_delegating_analyzer_wrapper::DummyCharFilter;
@@ -84,6 +85,14 @@ pub trait Reader {
       buf,
       pending_low,
     ))
+  }
+  /// Maps an output offset through the reader chain. Plain readers preserve offsets.
+  fn correct_input_offset(&self, off: i32) -> i32 {
+    off
+  }
+  /// Rewinds readers that support reset.
+  fn reset(&mut self) -> Result<()> {
+    Err(LuceneError::unsupported_operation("reset not supported"))
   }
   fn close(&mut self) -> Result<()>;
 }
@@ -154,6 +163,8 @@ pub enum ReaderEnum {
   String(StringReader),
   /// A string reader backed by one immutable shared text allocation.
   SharedText(StringReader<Arc<str>>),
+  Mapping(Box<MappingCharFilter>),
+  HtmlStrip(Box<HTMLStripCharFilter>),
   #[cfg(test)]
   DummyCharFilter(DummyCharFilter),
   #[cfg(test)]
@@ -196,6 +207,8 @@ impl ReadBuffer for (&mut [u16], &mut Option<u16>) {
 impl ReaderEnum {
   pub fn correct_offset(&self, corrected: i32) -> i32 {
     match self {
+      ReaderEnum::Mapping(r) => r.correct_offset(corrected),
+      ReaderEnum::HtmlStrip(r) => r.correct_offset(corrected),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => r.correct_offset(corrected),
       #[cfg(test)]
@@ -210,12 +223,27 @@ impl ReaderEnum {
   }
 }
 impl Reader for ReaderEnum {
+  fn correct_input_offset(&self, off: i32) -> i32 {
+    self.correct_offset(off)
+  }
+
+  fn reset(&mut self) -> Result<()> {
+    match self {
+      Self::String(r) => r.reset(),
+      Self::SharedText(r) => r.reset(),
+      Self::Mapping(r) => r.reset(),
+      _ => Err(LuceneError::unsupported_operation("reset not supported")),
+    }
+  }
+
   fn read(&mut self) -> Result<i32> {
     match self {
       ReaderEnum::ReusedString(r) => r.read(),
       ReaderEnum::IllegalState(r) => r.read(),
       ReaderEnum::String(r) => r.read(),
       ReaderEnum::SharedText(r) => r.read(),
+      ReaderEnum::Mapping(r) => r.read(),
+      ReaderEnum::HtmlStrip(r) => r.read(),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => r.read(),
       #[cfg(test)]
@@ -245,6 +273,8 @@ impl Reader for ReaderEnum {
       ReaderEnum::IllegalState(r) => r.close(),
       ReaderEnum::String(r) => r.close(),
       ReaderEnum::SharedText(r) => r.close(),
+      ReaderEnum::Mapping(r) => Reader::close(r.as_mut()),
+      ReaderEnum::HtmlStrip(r) => Reader::close(r.as_mut()),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => CharFilter::close(r),
       #[cfg(test)]
@@ -269,6 +299,8 @@ impl ReaderEnum {
       ReaderEnum::IllegalState(r) => buf.read_from(r),
       ReaderEnum::String(r) => buf.read_from(r),
       ReaderEnum::SharedText(r) => buf.read_from(r),
+      ReaderEnum::Mapping(r) => buf.read_from(r.as_mut()),
+      ReaderEnum::HtmlStrip(r) => buf.read_from(r.as_mut()),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => buf.read_from(r),
       #[cfg(test)]
@@ -507,10 +539,12 @@ where
     if self.next >= s.len() {
       return Ok(-1);
     }
-    let ch = expect_invariant!(
-      s[self.next..].chars().next(),
-      "reader position stays on a character boundary"
-    );
+    let ch = s
+      .get(self.next..)
+      .and_then(|tail| tail.chars().next())
+      .ok_or_else(|| {
+        LuceneError::illegal_state("Reader position is not a UTF-8 character boundary")
+      })?;
     self.next += ch.len_utf8();
     Ok(ch as i32)
   }
@@ -526,6 +560,14 @@ where
       .map(AsRef::as_ref)
       .ok_or_else(|| LuceneError::illegal_state("Stream closed"))?;
     Ok(read_utf16_from_str(s, &mut self.next, buf, pending_low))
+  }
+
+  fn reset(&mut self) -> Result<()> {
+    if self.source.is_none() {
+      return Err(LuceneError::illegal_state("Stream closed"));
+    }
+    self.next = 0;
+    Ok(())
   }
 
   fn close(&mut self) -> Result<()> {

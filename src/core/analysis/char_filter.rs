@@ -26,10 +26,10 @@ use crate::core::util::error::lucene_error::Result;
 /// methods such as [`Reader::read`] and [`Reader::read_buf`] for efficiency.
 /// See the [analysis module](crate::core::analysis) for examples of how to
 /// integrate character filters with analyzers.
-pub trait CharFilter: Reader {
+pub trait CharFilter<R: Reader = ReaderEnum>: Reader {
   /// The underlying character-input stream.
-  fn get_reader(&self) -> &ReaderEnum;
-  fn get_reader_mut(&mut self) -> &mut ReaderEnum;
+  fn get_reader(&self) -> &R;
+  fn get_reader_mut(&mut self) -> &mut R;
   /// Closes the underlying input stream.
   /// Custom close implementations must also close the wrapped reader.
   fn close(&mut self) -> Result<()> {
@@ -42,6 +42,6 @@ pub trait CharFilter: Reader {
   fn correct_offset(&self, current_off: i32) -> i32 {
     let corrected = self.correct(current_off);
     let base_reader = self.get_reader();
-    base_reader.correct_offset(corrected)
+    base_reader.correct_input_offset(corrected)
   }
 }

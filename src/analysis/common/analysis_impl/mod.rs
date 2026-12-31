@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub mod charfilter;
 pub mod core;
 pub mod en;
 pub mod fr;

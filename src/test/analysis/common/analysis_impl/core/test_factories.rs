@@ -14,6 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::charfilter::{
+  html_strip_char_filter_factory::HTMLStripCharFilterFactory,
+  mapping_char_filter_factory::MappingCharFilterFactory,
+};
 use crate::analysis::common::analysis_impl::core::{
   decimal_digit_filter_factory::DecimalDigitFilterFactory,
   keyword_tokenizer_factory::KeywordTokenizerFactory, letter_tokenizer::LetterTokenizer,
@@ -86,6 +90,8 @@ fn test() -> Result<()> {
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(UpperCaseFilterFactory::new)?)?;
+  do_test_char_filter(initialize(HTMLStripCharFilterFactory::new)?)?;
+  do_test_char_filter(inform(initialize(MappingCharFilterFactory::new)?)?)?;
   Ok(())
 }
 
@@ -111,8 +117,6 @@ where
   Ok(())
 }
 
-// No character filter factories have been ported yet.
-#[allow(dead_code)]
 fn do_test_char_filter<F>(factory: Option<F>) -> Result<()>
 where
   F: CharFilterFactory + 'static,

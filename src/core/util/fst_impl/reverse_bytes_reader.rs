@@ -16,6 +16,7 @@
  */
 
 use crate::core::store::data_input_ext::DataInputExt;
+use std::ops::Deref;
 use std::rc::Rc;
 
 use crate::core::store::DataInput;
@@ -24,20 +25,21 @@ use crate::core::util::fst_impl::fst::BytesReader;
 use crate::core::util::group_vint_util::GroupVIntUtil;
 
 /// Reads bytes in reverse order from one buffer.
-pub struct ReverseBytesReader {
-  bytes: Rc<Vec<u8>>,
+#[derive(Clone, Debug)]
+pub struct ReverseBytesReader<B = Rc<Vec<u8>>> {
+  bytes: B,
   pos: i64,
 }
 
-impl ReverseBytesReader {
-  pub fn new(bytes: Rc<Vec<u8>>) -> Self {
+impl<B> ReverseBytesReader<B> {
+  pub fn new(bytes: B) -> Self {
     Self { bytes, pos: 0 }
   }
 }
 
-impl crate::core::util::close::Closeable for ReverseBytesReader {}
+impl<B: Deref<Target = Vec<u8>>> crate::core::util::close::Closeable for ReverseBytesReader<B> {}
 
-impl DataInput for ReverseBytesReader {
+impl<B: Deref<Target = Vec<u8>>> DataInput for ReverseBytesReader<B> {
   fn read_byte(&mut self) -> Result<u8> {
     debug_assert!(self.pos >= 0);
     let b = self.bytes[self.pos as usize];
@@ -102,9 +104,9 @@ impl DataInput for ReverseBytesReader {
   }
 }
 
-impl DataInputExt for ReverseBytesReader {}
+impl<B: Deref<Target = Vec<u8>>> DataInputExt for ReverseBytesReader<B> {}
 
-impl BytesReader for ReverseBytesReader {
+impl<B: Deref<Target = Vec<u8>>> BytesReader for ReverseBytesReader<B> {
   fn get_position(&self) -> i64 {
     debug_assert!(self.pos >= 0);
     self.pos
@@ -115,7 +117,7 @@ impl BytesReader for ReverseBytesReader {
   }
 }
 
-impl std::fmt::Display for ReverseBytesReader {
+impl<B: Deref<Target = Vec<u8>>> std::fmt::Display for ReverseBytesReader<B> {
   fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
     write!(f, "{}", std::any::type_name::<Self>())
   }
