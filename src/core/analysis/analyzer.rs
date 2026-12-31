@@ -37,6 +37,7 @@ use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use thread_local::ThreadLocal;
 
 // Limit the borrowed text copied into each thread's reusable buffer.
@@ -938,7 +939,7 @@ impl ReuseStrategy for PerFieldReuseStrategy {
 pub struct TokenStreamComponents {
   /// The outermost filter, or the tokenizer itself when there are no filters.
   sink: Arc<Mutex<AnalyzerTokenStreams>>,
-  max_token_length: Option<usize>,
+  max_token_length: Option<Arc<AtomicUsize>>,
   source: Option<Arc<ReaderSource>>,
 }
 type ReaderSource = dyn Fn(ReaderEnum) -> Result<()> + Send + Sync;
@@ -952,8 +953,18 @@ impl TokenStreamComponents {
   where
     T: Into<AnalyzerTokenStreams>,
   {
+    Self::with_max_token_length(
+      sink.into(),
+      max_token_length.map(|length| Arc::new(AtomicUsize::new(length))),
+    )
+  }
+
+  pub(super) fn with_max_token_length(
+    sink: AnalyzerTokenStreams,
+    max_token_length: Option<Arc<AtomicUsize>>,
+  ) -> Self {
     Self {
-      sink: Arc::new(Mutex::new(sink.into())),
+      sink: Arc::new(Mutex::new(sink)),
       max_token_length,
       source: None,
     }
@@ -1005,11 +1016,12 @@ impl TokenStreamComponents {
     match &mut *sink {
       AnalyzerTokenStreams::Standard(ts) => {
         let src = &mut ts.base.input.token_filter_base.input;
-        src.set_reader(reader)?;
         let max_token_length = self
           .max_token_length
+          .as_ref()
           .ok_or_else(|| LuceneError::illegal_state("max_token_length is not set"))?;
-        src.set_max_token_length(max_token_length)?;
+        src.set_max_token_length(max_token_length.load(Ordering::Relaxed))?;
+        src.set_reader(reader)?;
       },
       AnalyzerTokenStreams::Whitespace(ts) => {
         ts.set_reader(reader)?;

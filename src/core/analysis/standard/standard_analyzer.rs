@@ -28,7 +28,8 @@ use crate::core::analysis::token_stream::NormalizeTokenStream;
 use crate::core::analysis::token_stream::{BuiltinTokenStream, ConcreteTokenStream};
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
 static EMPTY_STOP_WORDS: LazyLock<CharArraySet> = LazyLock::new(|| init_stop_wors(None));
 
@@ -41,7 +42,7 @@ pub const DEFAULT_MAX_TOKEN_LENGTH: usize = 255;
 ///
 /// Introduced in Lucene 3.1.
 pub struct StandardAnalyzer {
-  max_token_length: usize,
+  max_token_length: Arc<AtomicUsize>,
   stored_value: AnalyzerStoredValue,
 }
 
@@ -55,13 +56,12 @@ impl StandardAnalyzer {
   /// Builds an analyzer with no stop words.
   pub fn new() -> Self {
     Self {
-      max_token_length: DEFAULT_MAX_TOKEN_LENGTH,
+      max_token_length: Arc::new(AtomicUsize::new(DEFAULT_MAX_TOKEN_LENGTH)),
       stored_value: AnalyzerStoredValue::new(),
     }
   }
-  /// Sets the token length limit in UTF-16 code units for newly created
-  /// components. The default is [`DEFAULT_MAX_TOKEN_LENGTH`]. Components
-  /// already cached on a thread keep the limit stored at their creation.
+  /// Sets the token length limit in UTF-16 code units for the next reader,
+  /// including reused streams. The default is [`DEFAULT_MAX_TOKEN_LENGTH`].
   ///
   /// The scanner splits long runs at its window boundary, keeping complete
   /// Unicode characters together. To discard long tokens, increase the
@@ -78,13 +78,13 @@ impl StandardAnalyzer {
         "maxTokenLength may not exceed {MAX_TOKEN_LENGTH_LIMIT}"
       )));
     }
-    self.max_token_length = length;
+    self.max_token_length.store(length, Ordering::Relaxed);
     Ok(())
   }
 
   /// Returns the current maximum token length. See [`Self::set_max_token_length`].
   pub fn get_max_token_length(&self) -> usize {
-    self.max_token_length
+    self.max_token_length.load(Ordering::Relaxed)
   }
 }
 
@@ -105,9 +105,12 @@ impl BuiltinTokenStream for StandardAnalyzerTS {
 impl Analyzer for StandardAnalyzer {
   fn create_components(&self, _field: &str) -> Result<TokenStreamComponents> {
     let mut src = StandardTokenizer::new()?;
-    src.set_max_token_length(self.max_token_length)?;
+    src.set_max_token_length(self.get_max_token_length())?;
     let tok = StopFilter::with_empty_stop_words(LowerCaseFilter::new(src));
-    Ok(TokenStreamComponents::new(tok, Some(self.max_token_length)))
+    Ok(TokenStreamComponents::with_max_token_length(
+      tok.into(),
+      Some(Arc::clone(&self.max_token_length)),
+    ))
   }
 
   fn stored_value(&self) -> &AnalyzerStoredValue {
