@@ -33,6 +33,14 @@ use crate::analysis::common::analysis_impl::core::{
 use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer::UAX29URLEmailTokenizer;
 use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer_factory::UAX29URLEmailTokenizerFactory;
 use crate::analysis::common::analysis_impl::minhash::min_hash_filter_factory::MinHashFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::codepoint_count_filter_factory::CodepointCountFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::fix_broken_offsets_filter_factory::FixBrokenOffsetsFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::length_filter_factory::LengthFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::limit_token_count_filter_factory::LimitTokenCountFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::limit_token_offset_filter_factory::LimitTokenOffsetFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::limit_token_position_filter_factory::LimitTokenPositionFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::trim_filter_factory::TrimFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::truncate_token_filter_factory::TruncateTokenFilterFactory;
 use crate::analysis::common::analysis_impl::ngram::{
   edge_n_gram_filter_factory::EdgeNGramFilterFactory,
   edge_n_gram_tokenizer_factory::EdgeNGramTokenizerFactory,
@@ -106,6 +114,14 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(EdgeNGramFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(ElisionFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
+  do_test_token_filter(initialize(CodepointCountFilterFactory::new)?)?;
+  do_test_token_filter(initialize(FixBrokenOffsetsFilterFactory::new)?)?;
+  do_test_token_filter(initialize(LengthFilterFactory::new)?)?;
+  do_test_token_filter(initialize(LimitTokenCountFilterFactory::new)?)?;
+  do_test_token_filter(initialize(LimitTokenOffsetFilterFactory::new)?)?;
+  do_test_token_filter(initialize(LimitTokenPositionFilterFactory::new)?)?;
+  do_test_token_filter(initialize(TrimFilterFactory::new)?)?;
+  do_test_token_filter(initialize(TruncateTokenFilterFactory::new)?)?;
   do_test_token_filter(initialize(MinHashFilterFactory::new)?)?;
   do_test_token_filter(initialize(NGramFilterFactory::new)?)?;
   do_test_token_filter(initialize(ClassicFilterFactory::new)?)?;

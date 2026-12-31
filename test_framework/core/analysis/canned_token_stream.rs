@@ -16,7 +16,7 @@
  */
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::attribute_impl::AttributeImpl;
-use crate::core::util::attribute_source::{AttributeSource, Attributes};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::token::Token;
 
@@ -55,14 +55,12 @@ impl TokenStream for CannedTokenStream {
 
   fn increment_token(&mut self) -> Result<bool> {
     if self.upto < self.tokens.len() {
-      self.clear_attributes()?;
-
       // The test token supplies all the basic attributes, including offsets,
       // through one packed implementation. Copy the current token directly
       // into that implementation.
       let token_attr = self
         .attr
-        .packed_token_mut()
+        .clear_and_get_packed_for_tokenizer(&[AttributeKey::CharTerm])
         .ok_or_else(|| LuceneError::illegal_state("CannedTokenStream has no packed attributes"))?;
       self.tokens[self.upto].copy_to(token_attr)?;
 

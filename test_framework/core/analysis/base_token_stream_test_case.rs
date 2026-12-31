@@ -44,7 +44,10 @@ use crate::core::search::boost_attribute;
 use crate::core::store::directory::DirEnum;
 use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
-use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes};
+use crate::core::util::attribute_source::{
+  AttributeBinding, AttributeKey, AttributeSource, Attributes,
+};
+use crate::core::util::clone::TryClone;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::io_utils::IOUtils;
@@ -105,6 +108,12 @@ impl CheckClearAttributesAttributeImpl {
 
 impl Attribute for CheckClearAttributesAttributeImpl {}
 
+impl TryClone for CheckClearAttributesAttributeImpl {
+  fn try_clone(&self) -> Result<Self> {
+    Ok(self.clone())
+  }
+}
+
 impl AttributeImpl for CheckClearAttributesAttributeImpl {
   fn clear(&mut self) {
     self.clear_called = true;
@@ -136,12 +145,31 @@ impl CheckClearAttributesAttribute for CheckClearAttributesAttributeImpl {
 
 /// Attribute inspection available to token stream assertions.
 pub trait TestTokenStreamAttributes: Attribute + Display {
+  /// Packed tokens already track clear calls. Empty streams need a separate marker.
+  fn ensure_check_clear_attribute(&mut self) {}
+
   /// Reports and resets the flag that tracks attribute clearing.
   fn get_and_reset_clear_called(&mut self) -> Result<bool>;
 }
 
 impl TestTokenStreamAttributes for Attributes {
+  fn ensure_check_clear_attribute(&mut self) {
+    if !self.has_attributes() {
+      self.add_attribute_impl(
+        CheckClearAttributesAttributeImpl::new(),
+        [AttributeBinding::custom::<CheckClearAttributesAttributeImpl>()],
+      );
+    }
+  }
+
   fn get_and_reset_clear_called(&mut self) -> Result<bool> {
+    if let Some(marker) =
+      self.get_attribute_mut::<CheckClearAttributesAttributeImpl>(AttributeKey::of::<
+        CheckClearAttributesAttributeImpl,
+      >())
+    {
+      return Ok(marker.get_and_reset_clear_called());
+    }
     Attributes::get_and_reset_clear_called(self)
   }
 }
@@ -259,6 +287,8 @@ where
       boost_att,
     )
   };
+
+  ts.get_attribute_source_mut().ensure_check_clear_attribute();
 
   // Map each graph position to the corresponding start or end offset.
   let mut pos_to_start_offset: HashMap<i32, i32> = HashMap::new();

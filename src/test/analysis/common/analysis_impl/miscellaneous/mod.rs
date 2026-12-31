@@ -15,4 +15,21 @@
  * limitations under the License.
  */
 pub(crate) mod test_ascii_folding_filter;
+pub(crate) mod test_codepoint_count_filter;
+pub(crate) mod test_codepoint_count_filter_factory;
+pub(crate) mod test_empty_token_stream;
+pub(crate) mod test_fix_broken_offsets_filter;
+pub(crate) mod test_length_filter;
+pub(crate) mod test_length_filter_factory;
+pub(crate) mod test_limit_token_count_analyzer;
+pub(crate) mod test_limit_token_count_filter;
+pub(crate) mod test_limit_token_count_filter_factory;
+pub(crate) mod test_limit_token_offset_filter;
+pub(crate) mod test_limit_token_offset_filter_factory;
+pub(crate) mod test_limit_token_position_filter;
+pub(crate) mod test_limit_token_position_filter_factory;
 pub(crate) mod test_per_field_analyzer_wrapper;
+pub(crate) mod test_trim_filter;
+pub(crate) mod test_trim_filter_factory;
+pub(crate) mod test_truncate_token_filter;
+pub(crate) mod test_truncate_token_filter_factory;

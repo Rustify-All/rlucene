@@ -16,6 +16,7 @@
  */
 use super::AttributeSource;
 use crate::analysis::token_attributes::flags_attribute_impl::FlagsAttributeImpl;
+use crate::analysis::token_attributes::keyword_attribute_impl::KeywordAttributeImpl;
 use crate::analysis::token_attributes::payload_attribute_impl::PayloadAttributeImpl;
 use crate::core::analysis::token_attributes::bytes_term_attribute_impl::BytesTermAttributeImpl;
 use crate::core::analysis::token_attributes::char_term_attribute::CharTermAttribute;
@@ -1032,6 +1033,15 @@ impl TokenStreamAttributes for Attributes {
   fn ensure_flags_attribute(&mut self) {
     if !self.has_attribute(AttributeKey::Flags) {
       self.add_attribute_impl(FlagsAttributeImpl::default(), [AttributeBinding::flags()]);
+    }
+  }
+
+  fn ensure_keyword_attribute(&mut self) {
+    if !self.has_attribute(AttributeKey::Keyword) {
+      self.add_attribute_impl(
+        KeywordAttributeImpl::default(),
+        [AttributeBinding::keyword()],
+      );
     }
   }
 

@@ -54,6 +54,9 @@ pub trait TokenStreamAttributes: AttributeSource {
   /// Registers a flags attribute when the source permits registration.
   fn ensure_flags_attribute(&mut self) {}
 
+  /// Registers a keyword attribute when the source permits registration.
+  fn ensure_keyword_attribute(&mut self) {}
+
   /// Captures attribute values so a filter can emit several tokens from one input token. Sources
   /// that do not implement snapshots return an unsupported-operation error.
   fn capture_state(&self) -> Result<Option<State>> {

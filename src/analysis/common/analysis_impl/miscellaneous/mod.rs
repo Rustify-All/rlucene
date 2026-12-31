@@ -16,4 +16,49 @@
  */
 //! Analysis components for field-specific analysis and token transformations.
 pub mod ascii_folding_filter;
+pub mod codepoint_count_filter;
+pub mod codepoint_count_filter_factory;
+pub mod empty_token_stream;
+pub mod fix_broken_offsets_filter;
+pub mod fix_broken_offsets_filter_factory;
+pub mod length_filter;
+pub mod length_filter_factory;
+pub mod limit_token_count_analyzer;
+pub mod limit_token_count_filter;
+pub mod limit_token_count_filter_factory;
+pub mod limit_token_offset_filter;
+pub mod limit_token_offset_filter_factory;
+pub mod limit_token_position_filter;
+pub mod limit_token_position_filter_factory;
 pub mod per_field_analyzer_wrapper;
+pub mod trim_filter;
+pub mod trim_filter_factory;
+pub mod truncate_token_filter;
+pub mod truncate_token_filter_factory;
+
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+
+/// Inclusive bounds shared by the UTF-16 length and code point filters.
+#[derive(Clone, Copy, Debug)]
+struct LengthRange {
+  min: usize,
+  max: usize,
+}
+impl LengthRange {
+  fn new(min: i32, max: i32) -> Result<Self> {
+    if min < 0 {
+      return Err(LuceneError::illegal_argument(
+        "minimum length must be greater than or equal to zero",
+      ));
+    }
+    if min > max {
+      return Err(LuceneError::illegal_argument(
+        "maximum length must not be greater than minimum length",
+      ));
+    }
+    Ok(Self {
+      min: min as usize,
+      max: max as usize,
+    })
+  }
+}
