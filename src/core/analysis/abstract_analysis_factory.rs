@@ -139,6 +139,27 @@ impl AbstractAnalysisFactory {
       .map_or(default_value, |s| s.eq_ignore_ascii_case("true"))
   }
 
+  /// Consumes a single Java char. Supplementary code points occupy two UTF-16 units.
+  pub fn get_char(
+    args: &mut HashMap<String, String>,
+    name: &str,
+    default_value: char,
+  ) -> Result<char> {
+    let Some(value) = args.remove(name) else {
+      return Ok(default_value);
+    };
+    let mut chars = value.chars();
+    if let Some(c) = chars.next()
+      && c.len_utf16() == 1
+      && chars.next().is_none()
+    {
+      return Ok(c);
+    }
+    Err(LuceneError::illegal_argument(format!(
+      "{name} should be a char. \"{value}\" is invalid"
+    )))
+  }
+
   /// Merges one or more UTF-8 lists, skipping blank lines and comments.
   pub fn get_word_set<L: ResourceLoader + ?Sized>(
     loader: &L,

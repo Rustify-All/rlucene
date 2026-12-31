@@ -23,6 +23,7 @@ use crate::analysis::common::analysis_impl::core::{
   upper_case_filter_factory::UpperCaseFilterFactory,
   whitespace_tokenizer_factory::WhitespaceTokenizerFactory,
 };
+use crate::analysis::common::analysis_impl::minhash::min_hash_filter_factory::MinHashFilterFactory;
 use crate::analysis::common::analysis_impl::ngram::{
   edge_n_gram_filter_factory::EdgeNGramFilterFactory,
   edge_n_gram_tokenizer_factory::EdgeNGramTokenizerFactory,
@@ -30,6 +31,12 @@ use crate::analysis::common::analysis_impl::ngram::{
   n_gram_tokenizer::{NGramTokenizer, NGramTokenizerBase},
   n_gram_tokenizer_factory::NGramTokenizerFactory,
 };
+use crate::analysis::common::analysis_impl::path::{
+  path_hierarchy_tokenizer::PathHierarchyTokenizer,
+  path_hierarchy_tokenizer_factory::PathHierarchyTokenizerFactory,
+  reverse_path_hierarchy_tokenizer::ReversePathHierarchyTokenizer,
+};
+use crate::analysis::common::analysis_impl::reverse::reverse_string_filter_factory::ReverseStringFilterFactory;
 use crate::analysis::common::analysis_impl::util::elision_filter_factory::ElisionFilterFactory;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
@@ -64,6 +71,8 @@ fn test() -> Result<()> {
   do_test_tokenizer(initialize(KeywordTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(LetterTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(NGramTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new_reverse)?)?;
   do_test_tokenizer(initialize(WhitespaceTokenizerFactory::new)?)?;
 
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
@@ -71,7 +80,9 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(EdgeNGramFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(ElisionFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
+  do_test_token_filter(initialize(MinHashFilterFactory::new)?)?;
   do_test_token_filter(initialize(NGramFilterFactory::new)?)?;
+  do_test_token_filter(initialize(ReverseStringFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(UpperCaseFilterFactory::new)?)?;
@@ -169,6 +180,18 @@ impl<S: NGramTokenizerBase + Send + Sync + 'static> From<NGramTokenizer<S>>
   for AnalyzerTokenStreams
 {
   fn from(tokenizer: NGramTokenizer<S>) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+
+impl From<PathHierarchyTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: PathHierarchyTokenizer) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+
+impl From<ReversePathHierarchyTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: ReversePathHierarchyTokenizer) -> Self {
     Self::Custom(Box::new(tokenizer))
   }
 }

@@ -17,6 +17,9 @@
 pub mod core;
 pub mod en;
 pub mod fr;
+pub mod minhash;
 pub mod miscellaneous;
 pub mod ngram;
+pub mod path;
+pub mod reverse;
 pub mod util;
