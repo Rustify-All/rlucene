@@ -84,6 +84,12 @@ pipeline {
                 rm -rf -- /home/rlucene/cargo-target/rlucene-commit
                 mkdir -p "${BUILD_TMPDIR}" "${CARGO_TARGET_DIR}"
                 export TMPDIR="${BUILD_TMPDIR}"
+                # Retry toolchain setup only. Cargo checks and tests must run once.
+                if ! rustup toolchain install --no-update --no-self-update; then
+                  echo 'Rust toolchain setup failed. Retrying in 5 seconds.' >&2
+                  sleep 5
+                  rustup toolchain install --no-update --no-self-update
+                fi
                 cargo tidy
                 cargo check-uncommitted
                 env 'tests.light=true' cargo nextest run -p rlucene --lib
