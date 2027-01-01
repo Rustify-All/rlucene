@@ -133,7 +133,7 @@ where
     )
   }
 
-  fn with_automaton_and_att(
+  pub(crate) fn with_automaton_and_att(
     random: R,
     mut attr: Attributes,
     run_automaton: CharacterRunAutomaton,

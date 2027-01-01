@@ -62,6 +62,26 @@ impl Character {
     ((cp - starts[end - 1]) % 10) as u8
   }
 
+  /// Value of a single Java char in a radix between 2 and 36.
+  #[inline]
+  pub(crate) fn digit(ch: char, radix: u32) -> Option<u32> {
+    if ch.is_ascii() {
+      return ch.to_digit(radix);
+    }
+    if ch.len_utf16() != 1 {
+      return None;
+    }
+    if Self::is_digit(ch) {
+      let value = u32::from(Self::get_numeric_value(ch));
+      return (value < radix).then_some(value);
+    }
+    // Fullwidth Latin letters are valid in radices above ten.
+    if ('Ａ'..='Ｚ').contains(&ch) || ('ａ'..='ｚ').contains(&ch) {
+      return char::from_u32(ch as u32 - 0xfee0)?.to_digit(radix);
+    }
+    None
+  }
+
   /// Maps one character to its simple lowercase equivalent without expanding the term.
   #[inline]
   pub(crate) fn to_lower_case(ch: char) -> char {
@@ -73,7 +93,7 @@ impl Character {
 
   /// Maps one character to its simple uppercase equivalent without expanding the term.
   #[inline]
-  pub(super) fn to_upper_case(ch: char) -> char {
+  pub(crate) fn to_upper_case(ch: char) -> char {
     if ch.is_ascii() {
       return ch.to_ascii_uppercase();
     }

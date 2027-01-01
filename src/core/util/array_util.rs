@@ -16,6 +16,7 @@
  */
 use std::cmp::Ordering;
 
+use crate::core::analysis::character::Character;
 use crate::core::util::array_tim_sorter::ArrayTimSorter;
 use crate::core::util::bit_util::BitUtil;
 use crate::core::util::bkd::BKDUtil;
@@ -45,13 +46,12 @@ impl ArrayUtil {
   }
 
   /// Parses `len` characters starting at `offset` in radix 2 through 36. Accepts
-  /// an optional leading minus sign and digits recognized by `char::to_digit`.
+  /// an optional leading minus sign and digits recognized by Java
+  /// `Character.digit(char, radix)`.
   /// A plus sign and whitespace are invalid. Supply an in-bounds range.
   ///
   /// Returns a number-format error for an invalid radix, missing or invalid
-  /// digits, or overflow while accumulating the negative value. Negating
-  /// `i32::MIN` for positive input `2147483648` can panic with overflow checks
-  /// enabled. With wrapping arithmetic the sign check rejects that value.
+  /// digits, or a value outside the signed 32-bit range.
   pub fn parse_int(chars: &[char], mut offset: usize, mut len: usize, radix: i32) -> Result<i32> {
     if !(ArrayUtil::MIN_RADIX..=ArrayUtil::MAX_RADIX).contains(&radix) {
       return Err(LuceneError::number_format("Invalid radix"));
@@ -86,8 +86,7 @@ impl ArrayUtil {
     let max = i32::MIN / radix;
     let mut result = 0;
     for i in 0..len {
-      let digit = chars[offset + i]
-        .to_digit(radix as u32)
+      let digit = Character::digit(chars[offset + i], radix as u32)
         .ok_or_else(|| LuceneError::number_format("Unable to parse"))?;
       if max > result {
         return Err(LuceneError::number_format("Unable to parse"));
@@ -108,7 +107,7 @@ impl ArrayUtil {
       }
     }
     if !negative {
-      result = -result;
+      result = result.wrapping_neg();
       if result < 0 {
         return Err(LuceneError::number_format("Unable to parse"));
       }

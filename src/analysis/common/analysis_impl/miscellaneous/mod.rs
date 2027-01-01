@@ -18,6 +18,7 @@
 pub mod ascii_folding_filter;
 pub mod codepoint_count_filter;
 pub mod codepoint_count_filter_factory;
+pub mod concatenating_token_stream;
 pub mod empty_token_stream;
 pub mod fix_broken_offsets_filter;
 pub mod fix_broken_offsets_filter_factory;
@@ -62,13 +63,33 @@ impl LengthRange {
     })
   }
 }
+pub mod ascii_folding_filter_factory;
+pub mod capitalization_filter;
+pub mod capitalization_filter_factory;
+pub mod date_recognizer_filter;
+pub mod date_recognizer_filter_factory;
+pub mod delimited_term_frequency_token_filter;
+pub mod delimited_term_frequency_token_filter_factory;
 pub mod drop_if_flagged_filter;
 pub mod drop_if_flagged_filter_factory;
+pub mod fingerprint_filter;
+pub mod fingerprint_filter_factory;
+pub mod hyphenated_words_filter;
+pub mod hyphenated_words_filter_factory;
 pub mod keep_word_filter;
 pub mod keep_word_filter_factory;
 pub mod keyword_marker_filter;
 pub mod keyword_marker_filter_factory;
 pub mod pattern_keyword_marker_filter;
+pub mod remove_duplicates_token_filter;
+pub mod remove_duplicates_token_filter_factory;
+pub mod scandinavian_folding_filter;
+pub mod scandinavian_folding_filter_factory;
+pub mod scandinavian_normalization_filter;
+pub mod scandinavian_normalization_filter_factory;
+pub mod scandinavian_normalizer;
 pub mod set_keyword_marker_filter;
 pub mod stemmer_override_filter;
 pub mod stemmer_override_filter_factory;
+pub mod type_as_synonym_filter;
+pub mod type_as_synonym_filter_factory;

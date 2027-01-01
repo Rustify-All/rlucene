@@ -250,6 +250,31 @@ impl Attributes {
     })
   }
 
+  /// Add missing bindings from another stream before copying its attribute values.
+  /// An existing key must keep the same concrete implementation across all inputs.
+  pub(crate) fn add_missing_attributes_from(&mut self, source: &Self) -> Result<()> {
+    for &(key, index) in &source.interfaces {
+      let implementation = &source.implementations[index];
+      let type_id = implementation.as_any().type_id();
+      if let Some(current) = self.implementation(key) {
+        if current.as_any().type_id() != type_id {
+          return Err(LuceneError::illegal_argument(
+            "incompatible attribute implementations",
+          ));
+        }
+      } else if let Some(i) = self
+        .implementations
+        .iter()
+        .position(|item| item.as_any().type_id() == type_id)
+      {
+        self.register_interfaces(i, [key]);
+      } else {
+        self.add_implementation(implementation.try_clone()?, [key]);
+      }
+    }
+    Ok(())
+  }
+
   /// Copies values into the corresponding concrete implementations in `target`.
   /// All source implementation types must already be present there. This can
   /// restore a source saved with [`Self::clone_attributes`].

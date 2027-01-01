@@ -16,9 +16,9 @@
  */
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::token_filter::{TokenFilter, TokenFilterBase};
-use crate::core::analysis::token_stream::TokenStream;
+use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
 use crate::core::util::array_util::ArrayUtil;
-use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attributes, State};
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource, State};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
@@ -55,7 +55,7 @@ pub struct ASCIIFoldingFilter<T> {
   state: Option<State>,
 }
 
-impl<T: TokenStream<Attrs = Attributes>> ASCIIFoldingFilter<T> {
+impl<T: TokenStream> ASCIIFoldingFilter<T> {
   /// Emits only the folded token.
   pub fn new(input: T) -> Self {
     Self::with_preserve_original(input, false)
@@ -82,8 +82,8 @@ impl<T: TokenStream<Attrs = Attributes>> ASCIIFoldingFilter<T> {
   }
 }
 
-impl<T: TokenStream<Attrs = Attributes>> TokenStream for ASCIIFoldingFilter<T> {
-  type Attrs = Attributes;
+impl<T: TokenStream> TokenStream for ASCIIFoldingFilter<T> {
+  type Attrs = T::Attrs;
 
   fn increment_token(&mut self) -> Result<bool> {
     if let Some(state) = &self.state {
@@ -130,10 +130,10 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for ASCIIFoldingFilter<T> {
   fn end(&mut self) -> Result<()> {
     self.base.end()
   }
-  fn get_attribute_source(&self) -> &Attributes {
+  fn get_attribute_source(&self) -> &T::Attrs {
     self.base.get_attribute_source()
   }
-  fn get_attribute_source_mut(&mut self) -> &mut Attributes {
+  fn get_attribute_source_mut(&mut self) -> &mut T::Attrs {
     self.base.get_attribute_source_mut()
   }
   fn set_reader(&mut self, input: ReaderEnum) -> Result<()> {
@@ -141,7 +141,7 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for ASCIIFoldingFilter<T> {
   }
 }
 
-impl<T: TokenStream<Attrs = Attributes>> ASCIIFoldingFilter<T> {
+impl<T: TokenStream> ASCIIFoldingFilter<T> {
   /// Folds the first `length` characters into this filter's reusable buffer.
   /// If folding changes the term, optionally save its attributes for the next token.
   pub fn fold_to_ascii(&mut self, input: &[char], length: usize) -> Result<()> {
@@ -158,7 +158,7 @@ impl<T: TokenStream<Attrs = Attributes>> ASCIIFoldingFilter<T> {
   // The input may be borrowed directly from the current token's attributes.
   fn fold_into_buffer(
     input: &[char],
-    att: &Attributes,
+    att: &T::Attrs,
     output: &mut Vec<char>,
     preserve_original: bool,
     state: &mut Option<State>,
@@ -216,7 +216,7 @@ impl<T: TokenStream<Attrs = Attributes>> ASCIIFoldingFilter<T> {
   }
 }
 
-impl<T: TokenStream<Attrs = Attributes>> TokenFilter for ASCIIFoldingFilter<T> {}
+impl<T: TokenStream> TokenFilter for ASCIIFoldingFilter<T> {}
 
 impl<T: TokenStream> Closeable for ASCIIFoldingFilter<T> {
   fn close(&mut self) -> Result<()> {

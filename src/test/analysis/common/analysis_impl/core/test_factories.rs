@@ -44,6 +44,16 @@ use crate::analysis::common::analysis_impl::miscellaneous::limit_token_count_fil
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_offset_filter_factory::LimitTokenOffsetFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_position_filter_factory::LimitTokenPositionFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::stemmer_override_filter_factory::StemmerOverrideFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::ascii_folding_filter_factory::ASCIIFoldingFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::capitalization_filter_factory::CapitalizationFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::date_recognizer_filter_factory::DateRecognizerFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::delimited_term_frequency_token_filter_factory::DelimitedTermFrequencyTokenFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::fingerprint_filter_factory::FingerprintFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::hyphenated_words_filter_factory::HyphenatedWordsFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::remove_duplicates_token_filter_factory::RemoveDuplicatesTokenFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::scandinavian_folding_filter_factory::ScandinavianFoldingFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::scandinavian_normalization_filter_factory::ScandinavianNormalizationFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::type_as_synonym_filter_factory::TypeAsSynonymFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::trim_filter_factory::TrimFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::truncate_token_filter_factory::TruncateTokenFilterFactory;
 use crate::analysis::common::analysis_impl::ngram::{
@@ -147,6 +157,17 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(LimitTokenCountFilterFactory::new)?)?;
   do_test_token_filter(initialize(LimitTokenOffsetFilterFactory::new)?)?;
   do_test_token_filter(initialize(LimitTokenPositionFilterFactory::new)?)?;
+  do_test_token_filter(initialize(ASCIIFoldingFilterFactory::new)?)?;
+  do_test_token_filter(initialize(CapitalizationFilterFactory::new)?)?;
+  do_test_token_filter(initialize(DateRecognizerFilterFactory::new)?)?;
+  // Delimited term frequencies require a well-formed suffix.
+  let _ = initialize(DelimitedTermFrequencyTokenFilterFactory::new)?;
+  do_test_token_filter(initialize(FingerprintFilterFactory::new)?)?;
+  do_test_token_filter(initialize(HyphenatedWordsFilterFactory::new)?)?;
+  do_test_token_filter(initialize(RemoveDuplicatesTokenFilterFactory::new)?)?;
+  do_test_token_filter(initialize(ScandinavianFoldingFilterFactory::new)?)?;
+  do_test_token_filter(initialize(ScandinavianNormalizationFilterFactory::new)?)?;
+  do_test_token_filter(initialize(TypeAsSynonymFilterFactory::new)?)?;
   do_test_token_filter(initialize(TrimFilterFactory::new)?)?;
   do_test_token_filter(initialize(TruncateTokenFilterFactory::new)?)?;
   do_test_token_filter(initialize(MinHashFilterFactory::new)?)?;
