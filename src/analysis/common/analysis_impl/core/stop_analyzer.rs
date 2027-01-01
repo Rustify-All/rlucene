@@ -20,7 +20,6 @@ use super::simple_analyzer::SimpleAnalyzerTS;
 use super::stop_filter::StopFilter;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::char_array_set::CharArraySet;
-use crate::core::analysis::filtering_token_filter::FilteringTokenFilter;
 use crate::core::analysis::reader::Reader;
 use crate::core::analysis::stop_word_analyzer_base::StopWordAnalyzerBase;
 use crate::core::analysis::token_stream::NormalizeTokenStream;
@@ -90,15 +89,15 @@ impl Analyzer for StopAnalyzer {
 crate::impl_analyzer_close!(StopAnalyzer);
 
 /// Concrete stream for a stop analyzer.
-pub type StopAnalyzerTS = FilteringTokenFilter<SimpleAnalyzerTS, StopFilter>;
+pub type StopAnalyzerTS = StopFilter<SimpleAnalyzerTS>;
 
 #[cfg(not(test))]
 impl BuiltinTokenStream for StopAnalyzerTS {
   fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
-    let (input, stop_filter) = self.borrow_input();
-    Some(FilteringTokenFilter::new(
+    let (input, stop_words) = self.borrow_input();
+    Some(StopFilter::with_stop_words(
       input.concrete_stream()?,
-      stop_filter,
+      stop_words,
     ))
   }
 }

@@ -17,7 +17,6 @@
 use super::LengthRange;
 use super::length_filter::LengthFilter;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
-use crate::core::analysis::filtering_token_filter::FilteringTokenFilter;
 use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
@@ -51,7 +50,7 @@ impl LengthFilterFactory {
 }
 
 impl TokenFilterFactory for LengthFilterFactory {
-  type Stream<T: TokenStream> = FilteringTokenFilter<T, LengthFilter>;
+  type Stream<T: TokenStream> = LengthFilter<T>;
   type Normalized<T: TokenStream> = T;
   fn create<T: TokenStream>(&self, input: T) -> Self::Stream<T> {
     LengthFilter::with_range(input, self.range)

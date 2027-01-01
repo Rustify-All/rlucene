@@ -16,7 +16,6 @@
  */
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::char_array_set::CharArraySet;
-use crate::core::analysis::filtering_token_filter::FilteringTokenFilter;
 use crate::core::analysis::lower_case_filter::LowerCaseFilter;
 use crate::core::analysis::standard::standard_tokenizer::{
   MAX_TOKEN_LENGTH_LIMIT, StandardTokenizer,
@@ -88,16 +87,16 @@ impl StandardAnalyzer {
   }
 }
 
-pub type StandardAnalyzerTS = FilteringTokenFilter<LowerCaseFilter<StandardTokenizer>, StopFilter>;
+pub type StandardAnalyzerTS = StopFilter<LowerCaseFilter<StandardTokenizer>>;
 
 #[cfg(not(test))]
 impl BuiltinTokenStream for StandardAnalyzerTS {
   fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
-    let (input, stop_filter) = self.borrow_input();
+    let (input, stop_words) = self.borrow_input();
     let tokenizer = input.token_filter_base.input.packed_stream()?;
-    Some(FilteringTokenFilter::new(
+    Some(StopFilter::with_stop_words(
       LowerCaseFilter::new(tokenizer),
-      stop_filter,
+      stop_words,
     ))
   }
 }

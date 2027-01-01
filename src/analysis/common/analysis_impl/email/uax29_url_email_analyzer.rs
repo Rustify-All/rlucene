@@ -23,7 +23,6 @@ use crate::core::analysis::token_stream::{BuiltinTokenStream, ConcreteTokenStrea
 use crate::core::analysis::{
   analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents},
   char_array_set::CharArraySet,
-  filtering_token_filter::FilteringTokenFilter,
   lower_case_filter::LowerCaseFilter,
   reader::Reader,
   stop_filter::StopFilter,
@@ -94,18 +93,17 @@ impl Default for UAX29URLEmailAnalyzer {
 
 /// The indexing stream, from [`UAX29URLEmailTokenizer`] through [`LowerCaseFilter`] and
 /// [`StopFilter`].
-pub type UAX29URLEmailAnalyzerTS =
-  FilteringTokenFilter<LowerCaseFilter<UAX29URLEmailTokenizer>, StopFilter>;
+pub type UAX29URLEmailAnalyzerTS = StopFilter<LowerCaseFilter<UAX29URLEmailTokenizer>>;
 
 #[cfg(not(test))]
 impl BuiltinTokenStream for UAX29URLEmailAnalyzerTS {
   fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
-    let (input, stop_filter) = self.borrow_input();
+    let (input, stop_words) = self.borrow_input();
     // Borrow the reset tokenizer and rebuild the filters around its packed attributes.
     let source = input.token_filter_base.input.concrete_stream()?;
-    Some(FilteringTokenFilter::new(
+    Some(StopFilter::with_stop_words(
       LowerCaseFilter::new(source),
-      stop_filter,
+      stop_words,
     ))
   }
 }

@@ -1063,7 +1063,7 @@ impl TokenStreamComponents {
     }
     match &mut *sink {
       AnalyzerTokenStreams::Standard(ts) => {
-        let src = &mut ts.base.input.token_filter_base.input;
+        let src = &mut ts.base.input_mut().token_filter_base.input;
         src.set_max_token_length(self.max_token_length()?)?;
         src.set_reader(reader)?;
       },
@@ -1085,12 +1085,12 @@ impl TokenStreamComponents {
       AnalyzerTokenStreams::Classic(ts) => {
         // ClassicFilter sits between the lowercase filter and the tokenizer. Reach through it to
         // apply the limit before any term is shortened.
-        let src = &mut ts.base.input.token_filter_base.input.base.input;
+        let src = &mut ts.base.input_mut().token_filter_base.input.base.input;
         src.set_max_token_length(self.max_token_length()?)?;
         src.set_reader(reader)?;
       },
       AnalyzerTokenStreams::UAX29URLEmail(ts) => {
-        let src = &mut ts.base.input.token_filter_base.input;
+        let src = &mut ts.base.input_mut().token_filter_base.input;
         src.set_max_token_length(self.max_token_length()?)?;
         src.set_reader(reader)?;
       },

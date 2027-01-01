@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 use crate::analysis::common::analysis_impl::core::type_token_filter::TypeTokenFilter;
-use crate::core::analysis::filtering_token_filter::FilteringTokenFilter;
 use crate::core::analysis::reader::StringReader;
 use crate::core::analysis::standard::standard_tokenizer::StandardTokenizer;
 use crate::core::analysis::token_stream::TokenStream;
@@ -66,9 +65,7 @@ fn test_stop_positons() -> Result<()> {
   test_positons(&mut type_token_filter)
 }
 
-fn test_positons(
-  stpf: &mut FilteringTokenFilter<StandardTokenizer, TypeTokenFilter>,
-) -> Result<()> {
+fn test_positons(stpf: &mut TypeTokenFilter<StandardTokenizer>) -> Result<()> {
   stpf.reset()?;
   while stpf.increment_token()? {
     let atts = stpf.get_attribute_source();

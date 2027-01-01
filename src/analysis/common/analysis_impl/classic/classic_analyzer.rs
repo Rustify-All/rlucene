@@ -23,7 +23,6 @@ use crate::core::analysis::token_stream::{BuiltinTokenStream, ConcreteTokenStrea
 use crate::core::analysis::{
   analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents},
   char_array_set::CharArraySet,
-  filtering_token_filter::FilteringTokenFilter,
   lower_case_filter::LowerCaseFilter,
   reader::Reader,
   stop_filter::StopFilter,
@@ -92,18 +91,17 @@ impl Default for ClassicAnalyzer {
 
 /// The indexing stream, from [`ClassicTokenizer`] through [`ClassicFilter`], [`LowerCaseFilter`]
 /// and [`StopFilter`].
-pub type ClassicAnalyzerTS =
-  FilteringTokenFilter<LowerCaseFilter<ClassicFilter<ClassicTokenizer>>, StopFilter>;
+pub type ClassicAnalyzerTS = StopFilter<LowerCaseFilter<ClassicFilter<ClassicTokenizer>>>;
 
 #[cfg(not(test))]
 impl BuiltinTokenStream for ClassicAnalyzerTS {
   fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
-    let (input, stop_filter) = self.borrow_input();
+    let (input, stop_words) = self.borrow_input();
     // Keep ClassicFilter in the packed stream so its type-based edits still precede lowercasing.
     let source = input.token_filter_base.input.concrete_stream()?;
-    Some(FilteringTokenFilter::new(
+    Some(StopFilter::with_stop_words(
       LowerCaseFilter::new(source),
-      stop_filter,
+      stop_words,
     ))
   }
 }

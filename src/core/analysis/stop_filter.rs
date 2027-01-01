@@ -15,20 +15,55 @@
  * limitations under the License.
  */
 use crate::core::analysis::char_array_set::CharArraySet;
+use crate::core::analysis::dummy::dummy_token_stream::DummyTokenStream;
 use crate::core::analysis::filtering_token_filter::{
-  FilteringTokenFilter, FilteringTokenFilterBase,
+  FilteringTokenFilter, delegate_filtering_token_filter,
 };
+use crate::core::analysis::token_filter::TokenFilter;
+#[cfg(not(test))]
+use crate::core::analysis::token_stream::ConcreteTokenStream;
 use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
 use crate::core::util::attribute_source::AttributeKey;
+use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
+use std::ops::Deref;
 use std::sync::Arc;
 
-/// Removes stop words from a token stream.
-pub struct StopFilter {
-  // StandardAnalyzer passes None for an empty stop set. Its predicate
-  // can accept the token without a set lookup.
-  stop_words: Option<Arc<CharArraySet>>,
+/// Removes stop words from a token stream. Cached streams share a stop set,
+/// while a prepared indexing stream borrows that same set.
+pub struct StopFilter<T: TokenStream = DummyTokenStream, W = Arc<CharArraySet>> {
+  pub(crate) base: FilteringTokenFilter<T>,
+  // StandardAnalyzer uses None to avoid an empty set lookup.
+  stop_words: Option<W>,
 }
+
+impl<T: TokenStream> StopFilter<T> {
+  /// Filters out every word in the supplied set.
+  pub fn new<S: Into<Arc<CharArraySet>>>(input: T, stop_words: S) -> Self {
+    Self::with_stop_words(input, Some(stop_words.into()))
+  }
+
+  pub(crate) fn with_empty_stop_words(input: T) -> Self {
+    Self::with_stop_words(input, None)
+  }
+
+  #[cfg(not(test))]
+  pub(crate) fn borrow_input(&mut self) -> (&mut T, Option<&CharArraySet>) {
+    (self.base.input_mut(), self.stop_words.as_deref())
+  }
+}
+
+impl<T: TokenStream, W: Deref<Target = CharArraySet>> StopFilter<T, W> {
+  pub(crate) fn with_stop_words(input: T, stop_words: Option<W>) -> Self {
+    let mut base = FilteringTokenFilter::new(input);
+    base
+      .input_mut()
+      .get_attribute_source_mut()
+      .ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
+    Self { base, stop_words }
+  }
+}
+
 impl StopFilter {
   /// Builds a case-sensitive stop set from an array or collection of strings.
   /// An analyzer can construct the set once and cache it for [`Self::new`].
@@ -52,47 +87,43 @@ impl StopFilter {
     stop_set.add_all(stop_words);
     Arc::new(stop_set)
   }
-
-  /// Filters `input` by removing every word in the supplied `CharArraySet`.
-  /// See [`Self::make_stop_set`] for constructing a reusable stop set.
-  pub fn new<T, S>(input: T, stop_words: S) -> FilteringTokenFilter<T, StopFilter>
-  where
-    T: TokenStream,
-    S: Into<Arc<CharArraySet>>,
-  {
-    Self::with_stop_words(input, Some(stop_words.into()))
-  }
-
-  pub(crate) fn with_empty_stop_words<T>(input: T) -> FilteringTokenFilter<T, StopFilter>
-  where
-    T: TokenStream,
-  {
-    Self::with_stop_words(input, None)
-  }
-
-  fn with_stop_words<T: TokenStream>(
-    input: T,
-    stop_words: Option<Arc<CharArraySet>>,
-  ) -> FilteringTokenFilter<T, Self> {
-    let mut filter = FilteringTokenFilter::new(input, Self { stop_words });
-    filter
-      .get_attribute_source_mut()
-      .ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
-    filter
-  }
 }
 
-impl FilteringTokenFilterBase for StopFilter {
+impl<T: TokenStream, W> StopFilter<T, W> {
   /// Keeps the current input token if its term is absent from the stop set.
-  fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool> {
+  #[inline]
+  fn accept(att: &T::Attrs, stop_words: Option<&CharArraySet>) -> Result<bool> {
     let (length, buffer) = att.char_term_buffer()?;
     debug_assert!(length <= i32::MAX as usize);
     let token = &buffer[..length];
-    Ok(
-      self
-        .stop_words
-        .as_ref()
-        .is_none_or(|stop_words| !stop_words.contains_key(token, 0, length)),
-    )
+    Ok(stop_words.is_none_or(|words| !words.contains_key(token, 0, length)))
+  }
+}
+
+impl<T: TokenStream, W: Deref<Target = CharArraySet>> TokenStream for StopFilter<T, W> {
+  type Attrs = T::Attrs;
+
+  #[inline]
+  fn increment_token(&mut self) -> Result<bool> {
+    let stop_words = self.stop_words.as_deref();
+    self
+      .base
+      .increment_token(|att| Self::accept(att, stop_words))
+  }
+
+  delegate_filtering_token_filter!(base);
+}
+
+impl<T: TokenStream, W: Deref<Target = CharArraySet>> TokenFilter for StopFilter<T, W> {}
+
+#[cfg(not(test))]
+impl<T: ConcreteTokenStream, W: Deref<Target = CharArraySet>> ConcreteTokenStream
+  for StopFilter<T, W>
+{
+}
+
+impl<T: TokenStream, W> Closeable for StopFilter<T, W> {
+  fn close(&mut self) -> Result<()> {
+    self.base.close()
   }
 }

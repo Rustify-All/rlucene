@@ -16,41 +16,38 @@
  */
 use super::LengthRange;
 use crate::core::analysis::filtering_token_filter::{
-  FilteringTokenFilter, FilteringTokenFilterBase,
+  FilteringTokenFilter, delegate_filtering_token_filter,
 };
+use crate::core::analysis::token_filter::TokenFilter;
 use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
-use crate::core::util::attribute_source::AttributeKey;
+use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
+use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
 /// Keeps tokens whose length in UTF-16 code units is within the inclusive range.
-pub struct LengthFilter {
+pub struct LengthFilter<T: TokenStream> {
+  base: FilteringTokenFilter<T>,
   range: LengthRange,
 }
 
-impl LengthFilter {
-  pub fn new<T: TokenStream>(
-    input: T,
-    min: i32,
-    max: i32,
-  ) -> Result<FilteringTokenFilter<T, Self>> {
+impl<T: TokenStream> LengthFilter<T> {
+  /// Creates a filter with inclusive bounds. A negative minimum or reversed range is invalid.
+  pub fn new(input: T, min: i32, max: i32) -> Result<Self> {
     Ok(Self::with_range(input, LengthRange::new(min, max)?))
   }
-  pub(super) fn with_range<T: TokenStream>(
-    input: T,
-    range: LengthRange,
-  ) -> FilteringTokenFilter<T, Self> {
-    let mut filter = FilteringTokenFilter::new(input, Self { range });
-    filter
+
+  pub(super) fn with_range(input: T, range: LengthRange) -> Self {
+    let mut base = FilteringTokenFilter::new(input);
+    base
+      .input_mut()
       .get_attribute_source_mut()
       .ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
-    filter
+    Self { base, range }
   }
-}
 
-impl FilteringTokenFilterBase for LengthFilter {
   #[inline]
-  fn accept<A: TokenStreamAttributes>(&self, att: &A) -> Result<bool> {
-    let LengthRange { min, max } = self.range;
+  fn accept(att: &T::Attrs, range: LengthRange) -> Result<bool> {
+    let LengthRange { min, max } = range;
     // Each scalar occupies one or two UTF-16 code units.
     let count = att.length()?;
     if count >= min && count <= max / 2 {
@@ -61,5 +58,26 @@ impl FilteringTokenFilterBase for LengthFilter {
     }
     let len: usize = att.buffer()?[..count].iter().map(|c| c.len_utf16()).sum();
     Ok(len >= min && len <= max)
+  }
+}
+
+impl<T: TokenStream> TokenStream for LengthFilter<T> {
+  type Attrs = T::Attrs;
+
+  #[inline]
+  fn increment_token(&mut self) -> Result<bool> {
+    self
+      .base
+      .increment_token(|att| Self::accept(att, self.range))
+  }
+
+  delegate_filtering_token_filter!(base);
+}
+
+impl<T: TokenStream> TokenFilter for LengthFilter<T> {}
+
+impl<T: TokenStream> Closeable for LengthFilter<T> {
+  fn close(&mut self) -> Result<()> {
+    self.base.close()
   }
 }

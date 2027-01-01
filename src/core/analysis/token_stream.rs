@@ -22,10 +22,6 @@ use crate::analysis::common::analysis_impl::core::unicode_whitespace_analyzer::U
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzerTS;
 use crate::analysis::common::analysis_impl::email::uax29_url_email_analyzer::UAX29URLEmailAnalyzerTS;
 use crate::core::analysis::dummy::dummy_token_stream::DummyTokenStream;
-#[cfg(not(test))]
-use crate::core::analysis::filtering_token_filter::{
-  FilteringTokenFilter, FilteringTokenFilterBase,
-};
 use crate::core::analysis::lower_case_filter::LowerCaseFilter;
 use crate::core::analysis::reader::ReaderEnum;
 use crate::core::analysis::standard::standard_analyzer::StandardAnalyzerTS;
@@ -220,12 +216,6 @@ pub(crate) trait ConcreteTokenStream:
 
 #[cfg(not(test))]
 impl<T: ConcreteTokenStream> ConcreteTokenStream for LowerCaseFilter<T> {}
-
-#[cfg(not(test))]
-impl<T: ConcreteTokenStream, V: FilteringTokenFilterBase> ConcreteTokenStream
-  for FilteringTokenFilter<T, V>
-{
-}
 
 /// An analyzer's built-in stream can lend a concrete stream after reset.
 #[cfg(not(test))]

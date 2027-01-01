@@ -19,7 +19,6 @@ use crate::analysis::common::analysis_impl::en::abstract_words_file_filter_facto
 use crate::analysis::common::analysis_impl::en::english_analyzer::ENGLISH_STOP_WORDS_SET;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::char_array_set::CharArraySet;
-use crate::core::analysis::filtering_token_filter::FilteringTokenFilter;
 use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
@@ -93,7 +92,7 @@ impl StopFilterFactory<Arc<CharArraySet>> {
 }
 
 impl TokenFilterFactory for StopFilterFactory<Arc<CharArraySet>> {
-  type Stream<T: TokenStream> = FilteringTokenFilter<T, StopFilter>;
+  type Stream<T: TokenStream> = StopFilter<T>;
   type Normalized<T: TokenStream> = T;
 
   fn create<T: TokenStream>(&self, input: T) -> Self::Stream<T> {

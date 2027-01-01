@@ -391,8 +391,7 @@
 //!
 //! ```ignore
 //! let source = WhitespaceTokenizer::new()?;
-//! let limits = LengthFilter { min: 3, max: i32::MAX as usize };
-//! let result = FilteringTokenFilter::new(source, limits);
+//! let result = LengthFilter::new(source, 3, i32::MAX)?;
 //! let sink: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> = Box::new(result);
 //! Ok(TokenStreamComponents::new(sink, None))
 //! ```
@@ -408,56 +407,17 @@
 //! API
 //! ```
 //!
-//! This sketch uses the crate's internal `FilteringTokenFilter`. The length
-//! predicate reads the character term already supplied by the tokenizer. The
-//! filter and consumer both use the same attribute storage, avoiding a lookup
-//! or a second copy of the term each time.
+//! The concrete length filter owns a [`FilteringTokenFilter`](filtering_token_filter::FilteringTokenFilter)
+//! and the inclusive bounds. It checks the length in UTF-16 code units using
+//! the existing term attributes. The input and the consumer share that storage.
 //!
-//! ```ignore
-//! struct LengthFilter {
-//!     min: usize,
-//!     max: usize,
-//! }
-//!
-//! impl FilteringTokenFilterBase for LengthFilter {
-//!     fn accept<A: TokenStreamAttributes>(&self, attrs: &A) -> Result<bool> {
-//!         let len = attrs.length()?;
-//!         Ok((self.min..=self.max).contains(&len))
-//!     }
-//! }
-//! ```
-//!
-//! The filter registers the position increment at construction. Its loop
-//! advances the input and invokes `accept` for every token. It accounts for
-//! rejected tokens exactly as in the stop filter example. The relevant methods
-//! of a filtering stream look like this.
+//! The filter passes its acceptance test to the common loop. The loop carries
+//! the position increments of rejected tokens over to the next accepted token.
+//! A trailing gap is applied in `end`, and `reset` clears it for the next input.
 //!
 //! ```ignore
 //! fn increment_token(&mut self) -> Result<bool> {
-//!     self.skipped_positions = 0;
-//!     while self.base.input.increment_token()? {
-//!         let attrs = self.base.input.get_attribute_source_mut();
-//!         if self.sub.accept(attrs)? {
-//!             if self.skipped_positions != 0 {
-//!                 attrs.add_position_increment(self.skipped_positions)?;
-//!             }
-//!             return Ok(true);
-//!         }
-//!         self.skipped_positions += attrs.get_position_increment()?;
-//!     }
-//!     Ok(false) // The input is exhausted.
-//! }
-//!
-//! fn reset(&mut self) -> Result<()> {
-//!     self.base.reset()?;
-//!     self.skipped_positions = 0;
-//!     Ok(())
-//! }
-//!
-//! fn end(&mut self) -> Result<()> {
-//!     self.base.end()?;
-//!     self.base.input.get_attribute_source_mut()
-//!         .add_position_increment(self.skipped_positions)
+//!     self.base.increment_token(|attrs| Self::accept(attrs, self.range))
 //! }
 //! ```
 //!
@@ -556,8 +516,7 @@
 //!
 //! ```ignore
 //! let source = WhitespaceTokenizer::new()?;
-//! let limits = LengthFilter { min: 3, max: i32::MAX as usize };
-//! let filtered = FilteringTokenFilter::new(source, limits);
+//! let filtered = LengthFilter::new(source, 3, i32::MAX)?;
 //! let tagged = PartOfSpeechTaggingFilter::new(filtered);
 //! let sink: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> = Box::new(tagged);
 //! Ok(TokenStreamComponents::new(sink, None))

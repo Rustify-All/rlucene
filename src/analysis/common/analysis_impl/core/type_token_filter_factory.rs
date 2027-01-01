@@ -16,7 +16,6 @@
  */
 use super::type_token_filter::TypeTokenFilter;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
-use crate::core::analysis::filtering_token_filter::FilteringTokenFilter;
 use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
@@ -91,7 +90,7 @@ impl TypeTokenFilterFactory<Arc<HashSet<String>>> {
 }
 
 impl TokenFilterFactory for TypeTokenFilterFactory<Arc<HashSet<String>>> {
-  type Stream<T: TokenStream> = FilteringTokenFilter<T, TypeTokenFilter>;
+  type Stream<T: TokenStream> = TypeTokenFilter<T>;
   type Normalized<T: TokenStream> = T;
 
   fn create<T: TokenStream>(&self, input: T) -> Self::Stream<T> {
