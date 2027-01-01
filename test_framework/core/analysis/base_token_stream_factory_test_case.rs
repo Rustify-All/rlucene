@@ -86,7 +86,7 @@ pub fn token_filter_factory<
 }
 
 /// Validates the arguments, then loads the token filter factory’s resources through the supplied
-/// test loader. Returns the initialized factory.
+/// test loader. Some factories select a concrete stream type after loading their resources.
 pub fn token_filter_factory_with_loader<
   F: ResourceLoaderAware,
   L: ResourceLoader + ?Sized,
@@ -95,9 +95,6 @@ pub fn token_filter_factory_with_loader<
   constructor: C,
   loader: &L,
   keys_and_values: &[&str],
-) -> Result<F::Loaded>
-where
-  F::Loaded: TokenFilterFactory,
-{
+) -> Result<F::Loaded> {
   analysis_factory(constructor, Some(&LATEST), keys_and_values)?.inform(loader)
 }

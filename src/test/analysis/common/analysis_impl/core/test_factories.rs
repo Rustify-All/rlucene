@@ -34,7 +34,9 @@ use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer::UA
 use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer_factory::UAX29URLEmailTokenizerFactory;
 use crate::analysis::common::analysis_impl::minhash::min_hash_filter_factory::MinHashFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::codepoint_count_filter_factory::CodepointCountFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::drop_if_flagged_filter_factory::DropIfFlaggedFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::fix_broken_offsets_filter_factory::FixBrokenOffsetsFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::keep_word_filter_factory::KeepWordFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::length_filter_factory::LengthFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_count_filter_factory::LimitTokenCountFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_offset_filter_factory::LimitTokenOffsetFilterFactory;
@@ -116,6 +118,13 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
   do_test_token_filter(initialize(CodepointCountFilterFactory::new)?)?;
   do_test_token_filter(initialize(FixBrokenOffsetsFilterFactory::new)?)?;
+  do_test_token_filter(initialize(DropIfFlaggedFilterFactory::new)?)?;
+  if let Some(factory) = inform(initialize(KeepWordFilterFactory::new)?)? {
+    factory.with_factory(
+      |f| do_test_token_filter(Some(f)),
+      |f| do_test_token_filter(Some(f)),
+    )?;
+  }
   do_test_token_filter(initialize(LengthFilterFactory::new)?)?;
   do_test_token_filter(initialize(LimitTokenCountFilterFactory::new)?)?;
   do_test_token_filter(initialize(LimitTokenOffsetFilterFactory::new)?)?;

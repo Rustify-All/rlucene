@@ -31,7 +31,7 @@ use std::sync::Arc;
 pub struct AbstractWordsFileFilterFactory<W = ()> {
   /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
-  words: W,
+  pub(in crate::analysis::common::analysis_impl) words: W,
   word_files: Option<String>,
   format: Option<String>,
   ignore_case: bool,
@@ -69,33 +69,52 @@ impl AbstractWordsFileFilterFactory {
     loader: &L,
     create_default_words: F,
   ) -> Result<AbstractWordsFileFilterFactory<Arc<CharArraySet>>> {
-    let words = if let Some(files) = &self.word_files {
+    let words = self
+      .load_words(loader, |ignore_case| {
+        Some(create_default_words(ignore_case))
+      })?
+      .ok_or_else(|| LuceneError::illegal_argument("No word files specified"))?;
+    Ok(self.with_words(Arc::new(words)))
+  }
+
+  // A list with no file names yields None. Reading an empty file yields an empty set.
+  pub(crate) fn load_words<L: ResourceLoader + ?Sized, F: FnOnce(bool) -> Option<CharArraySet>>(
+    &self,
+    loader: &L,
+    create_default_words: F,
+  ) -> Result<Option<CharArraySet>> {
+    if let Some(files) = &self.word_files {
       let format = self.format.as_deref().unwrap_or(Self::FORMAT_WORDSET);
       if format.eq_ignore_ascii_case(Self::FORMAT_WORDSET) {
-        AbstractAnalysisFactory::get_word_set(loader, files, self.ignore_case)?
+        AbstractAnalysisFactory::get_word_set(loader, files, self.ignore_case)
       } else if format.eq_ignore_ascii_case(Self::FORMAT_SNOWBALL) {
-        AbstractAnalysisFactory::get_snowball_word_set(loader, files, self.ignore_case)?
+        AbstractAnalysisFactory::get_snowball_word_set(loader, files, self.ignore_case)
       } else {
-        return Err(LuceneError::illegal_argument(format!(
+        Err(LuceneError::illegal_argument(format!(
           "Unknown 'format' specified for 'words' file: {format}"
-        )));
+        )))
       }
-      .ok_or_else(|| LuceneError::illegal_argument("No word files specified"))?
     } else {
       if let Some(format) = &self.format {
         return Err(LuceneError::illegal_argument(format!(
           "'format' can not be specified w/o an explicit 'words' file: {format}"
         )));
       }
-      create_default_words(self.ignore_case)
-    };
-    Ok(AbstractWordsFileFilterFactory {
-      words: Arc::new(words),
+      Ok(create_default_words(self.ignore_case))
+    }
+  }
+}
+
+impl<W> AbstractWordsFileFilterFactory<W> {
+  // Move the parsed configuration when the word set type becomes known.
+  pub(crate) fn with_words<U>(self, words: U) -> AbstractWordsFileFilterFactory<U> {
+    AbstractWordsFileFilterFactory {
+      words,
       base: self.base,
       word_files: self.word_files,
       format: self.format,
       ignore_case: self.ignore_case,
-    })
+    }
   }
 }
 

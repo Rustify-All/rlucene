@@ -17,8 +17,12 @@
 pub(crate) mod test_ascii_folding_filter;
 pub(crate) mod test_codepoint_count_filter;
 pub(crate) mod test_codepoint_count_filter_factory;
+pub(crate) mod test_drop_if_flagged_filter;
+pub(crate) mod test_drop_if_flagged_filter_factory;
 pub(crate) mod test_empty_token_stream;
 pub(crate) mod test_fix_broken_offsets_filter;
+pub(crate) mod test_keep_filter_factory;
+pub(crate) mod test_keep_word_filter;
 pub(crate) mod test_length_filter;
 pub(crate) mod test_length_filter_factory;
 pub(crate) mod test_limit_token_count_analyzer;
