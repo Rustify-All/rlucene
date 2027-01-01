@@ -44,3 +44,4 @@ pub mod mock_variable_length_payload_filter;
 pub mod simple_payload_filter;
 pub mod standard;
 pub mod token;
+pub mod vocabulary_assert;

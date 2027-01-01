@@ -71,6 +71,7 @@ num-integer = "0.1.47"
 rand_xoshiro = "0.8.2"
 roxmltree = "0.21.3"
 tempfile = "3.27.0"
+zip = { default-features = false, features = ["deflate-flate2-zlib-rs"], version = "6.0.0" }
 
 [features]
 default = []

@@ -18,6 +18,7 @@ pub(crate) mod charfilter;
 pub(crate) mod classic;
 pub(crate) mod core;
 pub(crate) mod email;
+pub(crate) mod en;
 pub(crate) mod minhash;
 pub(crate) mod miscellaneous;
 pub(crate) mod ngram;

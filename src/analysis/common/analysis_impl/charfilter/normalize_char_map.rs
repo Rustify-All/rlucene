@@ -14,19 +14,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::core::store::DataOutput;
+use super::super::SharedBytes;
 use crate::core::store::dummy::dummy_index_output::DummyIndexOutput;
-use crate::core::util::accountable::Accountable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::fst_impl::fst::{Arc as FstArc, FST, InputType, target_has_arcs};
-use crate::core::util::fst_impl::fst_compiler::{Builder as FSTCompilerBuilder, DataOutputEnum};
-use crate::core::util::fst_impl::fst_reader::FstReader;
+use crate::core::util::fst_impl::fst_compiler::Builder as FSTCompilerBuilder;
 use crate::core::util::fst_impl::positive_int_outputs::PositiveIntOutputs;
-use crate::core::util::fst_impl::reverse_bytes_reader::ReverseBytesReader;
 use crate::core::util::ints_ref_builder::IntsRefBuilder;
 use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 use std::fmt;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// A compiled character map shared by filters. FST outputs are one-based
@@ -141,36 +137,11 @@ impl Builder {
     let Some(metadata) = compiler.compile()? else {
       return Ok(NormalizeCharMap::default());
     };
-    let DataOutputEnum::ReadWriter(output) = compiler.get_fst_reader()? else {
-      return Err(LuceneError::illegal_state("expected an in-memory FST"));
-    };
-    let bytes = output
-      .byte_buffer
-      .ok_or_else(|| LuceneError::illegal_state("expected a contiguous FST"))?;
-    // Transfer the frozen allocation from the local compiler to all analyzer threads.
-    let store = SharedBytes(Arc::new(Rc::unwrap_or_clone(bytes)));
+    let store = SharedBytes::from_output(compiler.get_fst_reader()?)?;
     let fst = FST::new(metadata, store);
     let replacements = std::mem::take(&mut self.pending_pairs)
       .into_values()
       .collect();
     NormalizeCharMap::new(fst, replacements)
-  }
-}
-
-pub(super) struct SharedBytes(pub(super) Arc<Vec<u8>>);
-
-impl Accountable for SharedBytes {
-  fn ram_bytes_used(&self) -> Result<i64> {
-    Ok(self.0.capacity() as i64)
-  }
-}
-
-impl FstReader for SharedBytes {
-  type FstBytesReader = ReverseBytesReader<Arc<Vec<u8>>>;
-  fn get_reverse_bytes_reader(&self) -> Result<Self::FstBytesReader> {
-    Ok(ReverseBytesReader::new(Arc::clone(&self.0)))
-  }
-  fn write_to<D: DataOutput>(&self, out: &mut D) -> Result<()> {
-    out.write_bytes_with_len(&self.0, self.0.len())
   }
 }

@@ -64,7 +64,7 @@ impl Character {
 
   /// Maps one character to its simple lowercase equivalent without expanding the term.
   #[inline]
-  pub(super) fn to_lower_case(ch: char) -> char {
+  pub(crate) fn to_lower_case(ch: char) -> char {
     if ch < '\u{C0}' {
       return ch.to_ascii_lowercase();
     }

@@ -32,15 +32,18 @@ use crate::analysis::common::analysis_impl::core::{
 };
 use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer::UAX29URLEmailTokenizer;
 use crate::analysis::common::analysis_impl::email::uax29_url_email_tokenizer_factory::UAX29URLEmailTokenizerFactory;
+use crate::analysis::common::analysis_impl::en::porter_stem_filter_factory::PorterStemFilterFactory;
 use crate::analysis::common::analysis_impl::minhash::min_hash_filter_factory::MinHashFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::codepoint_count_filter_factory::CodepointCountFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::drop_if_flagged_filter_factory::DropIfFlaggedFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::fix_broken_offsets_filter_factory::FixBrokenOffsetsFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::keep_word_filter_factory::KeepWordFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::keyword_marker_filter_factory::KeywordMarkerFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::length_filter_factory::LengthFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_count_filter_factory::LimitTokenCountFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_offset_filter_factory::LimitTokenOffsetFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_position_filter_factory::LimitTokenPositionFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::stemmer_override_filter_factory::StemmerOverrideFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::trim_filter_factory::TrimFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::truncate_token_filter_factory::TruncateTokenFilterFactory;
 use crate::analysis::common::analysis_impl::ngram::{
@@ -113,6 +116,7 @@ fn test() -> Result<()> {
 
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
+  do_test_token_filter(initialize(PorterStemFilterFactory::new)?)?;
   do_test_token_filter(initialize(EdgeNGramFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(ElisionFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
@@ -120,6 +124,20 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(FixBrokenOffsetsFilterFactory::new)?)?;
   do_test_token_filter(initialize(DropIfFlaggedFilterFactory::new)?)?;
   if let Some(factory) = inform(initialize(KeepWordFilterFactory::new)?)? {
+    factory.with_factory(
+      |f| do_test_token_filter(Some(f)),
+      |f| do_test_token_filter(Some(f)),
+    )?;
+  }
+  if let Some(factory) = inform(initialize(KeywordMarkerFilterFactory::new)?)? {
+    factory.with_factory(
+      |f| do_test_token_filter(Some(f)),
+      |f| do_test_token_filter(Some(f)),
+      |f| do_test_token_filter(Some(f)),
+      |f| do_test_token_filter(Some(f)),
+    )?;
+  }
+  if let Some(factory) = inform(initialize(StemmerOverrideFilterFactory::new)?)? {
     factory.with_factory(
       |f| do_test_token_filter(Some(f)),
       |f| do_test_token_filter(Some(f)),

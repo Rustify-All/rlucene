@@ -27,3 +27,45 @@ pub mod path;
 pub mod pattern;
 pub mod reverse;
 pub mod util;
+
+use crate::core::store::DataOutput;
+use crate::core::store::dummy::dummy_index_output::DummyIndexOutput;
+use crate::core::util::accountable::Accountable;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::fst_impl::fst_compiler::DataOutputEnum;
+use crate::core::util::fst_impl::fst_reader::FstReader;
+use crate::core::util::fst_impl::reverse_bytes_reader::ReverseBytesReader;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Immutable in-memory FST shared by analysis streams with independent read cursors.
+struct SharedBytes(Arc<Vec<u8>>);
+
+impl SharedBytes {
+  fn from_output(output: DataOutputEnum<DummyIndexOutput>) -> Result<Self> {
+    let DataOutputEnum::ReadWriter(output) = output else {
+      return Err(LuceneError::illegal_state("expected an in-memory FST"));
+    };
+    let bytes = output
+      .byte_buffer
+      .ok_or_else(|| LuceneError::illegal_state("expected a contiguous FST"))?;
+    // Transfer the frozen allocation from the local compiler to all analyzer threads.
+    Ok(Self(Arc::new(Rc::unwrap_or_clone(bytes))))
+  }
+}
+
+impl Accountable for SharedBytes {
+  fn ram_bytes_used(&self) -> Result<i64> {
+    Ok(self.0.capacity() as i64)
+  }
+}
+
+impl FstReader for SharedBytes {
+  type FstBytesReader = ReverseBytesReader<Arc<Vec<u8>>>;
+  fn get_reverse_bytes_reader(&self) -> Result<Self::FstBytesReader> {
+    Ok(ReverseBytesReader::new(Arc::clone(&self.0)))
+  }
+  fn write_to<D: DataOutput>(&self, out: &mut D) -> Result<()> {
+    out.write_bytes_with_len(&self.0, self.0.len())
+  }
+}

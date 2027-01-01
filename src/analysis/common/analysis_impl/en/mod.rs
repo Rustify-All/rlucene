@@ -17,3 +17,6 @@
 //! English analysis and factories backed by word lists.
 pub mod abstract_words_file_filter_factory;
 pub mod english_analyzer;
+pub mod porter_stem_filter;
+pub mod porter_stem_filter_factory;
+pub mod porter_stemmer;
