@@ -14,6 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Tests for Unicode word, URL and email analysis. The tokenizer tests inspect the original text
+//! and types. The analyzer tests also exercise lowercasing and stop word removal.
 pub(crate) mod test_uax29_url_email_analyzer;
 pub(crate) mod test_uax29_url_email_tokenizer;
 pub(crate) mod test_uax29_url_email_tokenizer_factory;

@@ -28,6 +28,7 @@ use crate::test_framework::core::analysis::base_token_stream_test_case::{
 #[allow(dead_code)] // for quick search
 struct TestClassicFactories;
 
+// The bare tokenizer preserves the case and suffix of `What's`.
 #[test]
 fn test_classic_tokenizer() -> Result<()> {
   let reader = "What's this thing do?".into();
@@ -41,6 +42,7 @@ fn test_classic_tokenizer() -> Result<()> {
 
 #[test]
 fn test_classic_tokenizer_max_token_length() -> Result<()> {
+  // The 700-character word exceeds the default limit but fits the configured limit of 1,000.
   let long_word = "abcdefg".repeat(100);
   let content = format!("one two three {long_word} four five six");
   let reader = content.into();
@@ -55,6 +57,7 @@ fn test_classic_tokenizer_max_token_length() -> Result<()> {
   Ok(())
 }
 
+// Adding the classic filter removes `'s` without lowercasing the term.
 #[test]
 fn test_classic_filter() -> Result<()> {
   let reader = "What's this thing do?".into();
@@ -67,6 +70,7 @@ fn test_classic_filter() -> Result<()> {
   Ok(())
 }
 
+// Both factories reject unknown parameters while parsing the argument map.
 #[test]
 fn test_bogus_arguments() -> Result<()> {
   let err = tokenizer_factory(ClassicTokenizerFactory::new, &["bogusArg", "bogusValue"])

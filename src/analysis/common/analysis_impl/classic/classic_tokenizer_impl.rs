@@ -23,9 +23,12 @@ use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::LazyLock;
 
+/// Returned when no token remains in the input.
 pub(super) const YYEOF: i32 = -1;
 const ZZ_BUFFERSIZE: usize = 4096;
 
+// Map the high bits of a code point to a block of 256 character classes. Code points with the
+// same class pattern share a block.
 #[rustfmt::skip]
 static ZZ_CMAP_TOP: [u16; 4352] = [
   0, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840,
@@ -302,6 +305,7 @@ static ZZ_CMAP_TOP: [u16; 4352] = [
   2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048,
 ];
 
+// The low byte selects a class within the block chosen by ZZ_CMAP_TOP.
 #[rustfmt::skip]
 static ZZ_CMAP_BLOCKS: &[u8; 10496] = b"\
   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
@@ -634,12 +638,14 @@ static ZZ_CMAP_BLOCKS: &[u8; 10496] = b"\
   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
 ";
 
+// Map the last accepting state to its grammar action. Zero means no rule matched.
 #[rustfmt::skip]
 static ZZ_ACTION: &[u8; 50] = b"\
   \x00\x01\x02\x02\x02\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x04\x04\x04\x04\x04\x04\x05\x05\x05\x00\x06\x07\x04\x04\
   \x00\x00\x05\x05\x05\x06\x05\x08\x08\x00\x00\x00\x00\x08\x09\x08\x0a\x05\
 ";
 
+// Start of each state's transition row. States with identical transitions share a row.
 #[rustfmt::skip]
 static ZZ_ROWMAP: [u32; 50] = [
   0, 12, 24, 36, 48, 12, 60, 72, 84, 96, 108, 120, 132, 144, 156, 168,
@@ -648,6 +654,7 @@ static ZZ_ROWMAP: [u32; 50] = [
   528, 540,
 ];
 
+// Expand the transition table once and share it across scanners.
 static ZZ_TRANS: LazyLock<Box<[i16]>> = LazyLock::new(zz_unpack_trans);
 
 #[rustfmt::skip]
@@ -674,6 +681,8 @@ const ZZ_TRANS_PACKED: &str = concat!(
   "\x01\x2d\x01\x2f\x01\x25\x01\x0a\x01\x25\x01\x2d\x01\x25\x01\x00",
 );
 
+/// Decodes pairs of run length and destination state. Destinations are stored one higher so that
+/// zero encodes the missing transition `-1`.
 fn zz_unpack_trans() -> Box<[i16]> {
   let mut result = Vec::with_capacity(552);
   let mut packed = ZZ_TRANS_PACKED.chars();
@@ -684,13 +693,14 @@ fn zz_unpack_trans() -> Box<[i16]> {
   result.into_boxed_slice()
 }
 
+// Bit 0 marks accepting states. Bit 3 means no longer match is possible.
 #[rustfmt::skip]
 static ZZ_ATTRIBUTE: &[u8; 50] = b"\
   \x00\x09\x01\x01\x01\x09\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01\x01\x01\x01\x01\x01\x01\x01\x01\x00\x01\x01\x01\x01\
   \x00\x00\x01\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x01\x01\x01\x01\x01\
 ";
 
-// JFlex action numbers index the corresponding token types. Action 1 ignores input.
+// Token type for each JFlex action. Actions 0 and 1 are handled before this lookup.
 const TOKEN_TYPE: [i32; 11] = [
   YYEOF,
   YYEOF,
@@ -705,10 +715,16 @@ const TOKEN_TYPE: [i32; 11] = [
   EMAIL,
 ];
 
+/// Scanner for the classic grammar, generated with the Unicode 3.0 character properties. Buffer
+/// indices count Rust `char` values. The tokenizer uses UTF-16 units for offsets and for its
+/// length limit.
 pub(super) struct ClassicTokenizerImpl {
   zz_buffer: Vec<char>,
+  // End of the last accepted match. The scan cursor can advance past this point.
   zz_marked_pos: usize,
+  // Start of the current match in the buffer.
   zz_start_read: usize,
+  // Exclusive end of the input available to the scanner.
   zz_end_read: usize,
 
   yychar: i32,
@@ -717,9 +733,11 @@ pub(super) struct ClassicTokenizerImpl {
 }
 
 impl ClassicTokenizerImpl {
+  /// Returns the starting offset of the current match in UTF-16 code units.
   pub(super) fn yychar(&self) -> i32 {
     self.yychar
   }
+  /// Copies the accepted range into the term attribute, leaving any lookahead in the buffer.
   pub(super) fn get_text<A: AttributeSource>(&self, term: &mut A) -> Result<()> {
     term.copy_buffer(
       &self.zz_buffer,
@@ -728,6 +746,7 @@ impl ClassicTokenizerImpl {
     )
   }
 
+  /// Starts at offset zero with the initial buffer capacity.
   pub(super) fn new() -> Self {
     Self {
       zz_buffer: vec!['\0'; ZZ_BUFFERSIZE],
@@ -741,6 +760,8 @@ impl ClassicTokenizerImpl {
     }
   }
 
+  /// Looks up the character class used to select a transition. The first 256 code points use the
+  /// first block directly.
   fn zz_cmap(input: char) -> usize {
     let input = input as usize;
     let offset = input & 255;
@@ -751,8 +772,11 @@ impl ClassicTokenizerImpl {
     }
   }
 
+  /// Makes room for more input, growing the buffer if a match fills it. Returns `true` at end of
+  /// input.
   fn zz_refill<R: Reader>(&mut self, reader: &mut R) -> Result<bool> {
-    // First make room by moving the unread part of the current token.
+    // Discard only the prefix before the match. Move the whole candidate and any lookahead
+    // together, then translate the saved positions.
     if self.zz_start_read > 0 {
       self
         .zz_buffer
@@ -761,11 +785,14 @@ impl ClassicTokenizerImpl {
       self.zz_marked_pos -= self.zz_start_read;
       self.zz_start_read = 0;
     }
+    // Scan the whole token before the tokenizer applies its length limit. An overlong token must
+    // occupy exactly one position.
     if self.zz_end_read == self.zz_buffer.len() {
       self.zz_buffer.resize(self.zz_buffer.len() * 2, '\0');
     }
     let requested = self.zz_buffer.len() - self.zz_end_read;
     let num_read = reader.read_range(&mut self.zz_buffer, self.zz_end_read, requested)?;
+    // A nonempty read must make progress or signal end of input with a negative count.
     if num_read == 0 {
       return Err(LuceneError::io(std::io::Error::other(
         "Reader returned 0 characters",
@@ -778,6 +805,8 @@ impl ClassicTokenizerImpl {
     Ok(false)
   }
 
+  /// Discards buffered input and restarts offsets for the next reader. Release any extra space
+  /// allocated for a long match.
   pub(super) fn yyreset(&mut self) {
     self.zz_at_eof = false;
     self.yychar = 0;
@@ -790,13 +819,18 @@ impl ClassicTokenizerImpl {
     }
   }
 
+  /// Returns the accepted length in UTF-16 code units. A supplementary character counts as two.
   pub(super) fn yylength(&self) -> usize {
     self.match_length
   }
 
+  /// Runs the DFA to find the longest match. Returns its token type or `YYEOF` when no input
+  /// remains. The fallback rule consumes unmatched characters without emitting tokens.
   pub(super) fn get_next_token<R: Reader>(&mut self, reader: &mut R) -> Result<i32> {
     let zz_trans = &**ZZ_TRANS;
     loop {
+      // Advance past the previous match, including ignored text. Keep Lucene's signed 32-bit
+      // offset semantics.
       self.yychar = self.yychar.wrapping_add(self.match_length as i32);
       self.zz_start_read = self.zz_marked_pos;
       let mut current = self.zz_start_read;
@@ -830,6 +864,8 @@ impl ClassicTokenizerImpl {
         state = next as usize;
         length += input.len_utf16();
         let attributes = ZZ_ATTRIBUTE[state];
+        // Save both the scalar position and the UTF-16 length. A later transition may fail after
+        // reading past this match.
         if attributes & 1 != 0 {
           action_state = state;
           self.zz_marked_pos = current;

@@ -23,12 +23,18 @@ use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::sync::LazyLock;
 
+/// Returned when no token remains in the input.
 pub(super) const YYEOF: i32 = -1;
 const ZZ_BUFFERSIZE: usize = 255;
 const YYINITIAL: usize = 0;
+// Retry a possible domain with the ambiguous bare-host rules disabled (LUCENE-5391).
 const AVOID_BAD_URL: usize = 2;
+// DFA entry states for each lexical mode. JFlex reserves a pair of entries per mode for line
+// starts and other positions.
 const ZZ_LEXSTATE: [usize; 4] = [0, 0, 1, 1];
 
+// Map the high bits of a code point to a block of 256 character classes. Code points with the
+// same class pattern share a block.
 #[rustfmt::skip]
 static ZZ_CMAP_TOP: [u16; 4352] = [
   0, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840,
@@ -305,6 +311,7 @@ static ZZ_CMAP_TOP: [u16; 4352] = [
   8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192,
 ];
 
+// The low byte selects a class within the block chosen by ZZ_CMAP_TOP.
 #[rustfmt::skip]
 static ZZ_CMAP_BLOCKS: &[u8; 36352] = b"\
   \x00\x01\x01\x01\x01\x01\x01\x01\x01\x00\x00\x01\x01\x00\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\
@@ -1445,6 +1452,7 @@ static ZZ_CMAP_BLOCKS: &[u8; 36352] = b"\
   \x43\x43\x43\x43\x43\x43\x43\x43\x43\x43\x43\x43\x43\x43\x43\x43\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\
 ";
 
+// Map the last accepting state to its grammar action. Zero means no rule matched.
 #[rustfmt::skip]
 static ZZ_ACTION: &[u8; 11793] = b"\
   \x00\x00\x01\x01\x01\x01\x02\x02\x02\x03\x03\x03\x03\x01\x01\x04\x03\x03\x02\x05\x06\x01\x01\x04\x07\x08\x09\x01\x04\x02\x02\x02\
@@ -1818,6 +1826,7 @@ static ZZ_ACTION: &[u8; 11793] = b"\
   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
 ";
 
+// Start of each state's transition row. States with identical transitions share a row.
 #[rustfmt::skip]
 static ZZ_ROWMAP: [u32; 11793] = [
   0, 95, 190, 285, 380, 475, 570, 665, 760, 855, 950, 1045, 1140, 1235, 1330, 1425,
@@ -2560,6 +2569,7 @@ static ZZ_ROWMAP: [u32; 11793] = [
   1095825,
 ];
 
+// Expand the transition table once and share it across scanners.
 static ZZ_TRANS: LazyLock<Box<[i16]>> = LazyLock::new(zz_unpack_trans);
 
 #[rustfmt::skip]
@@ -17893,6 +17903,8 @@ const ZZ_TRANS_PACKED: &str = concat!(
   "\x01\x00\x0a\u{1f32}\x05\x00\x16\u{1f32}\x01\u{2405}\x03\u{1f32}\x28\x00",
 );
 
+/// Decodes pairs of run length and destination state. Destinations are stored one higher so that
+/// zero encodes the missing transition `-1`.
 fn zz_unpack_trans() -> Box<[i16]> {
   let mut result = Vec::with_capacity(1095920);
   let mut packed = ZZ_TRANS_PACKED.chars();
@@ -17903,6 +17915,7 @@ fn zz_unpack_trans() -> Box<[i16]> {
   result.into_boxed_slice()
 }
 
+// Bit 0 marks accepting states. Bit 3 means no longer match is possible.
 #[rustfmt::skip]
 static ZZ_ATTRIBUTE: &[u8; 11793] = b"\
   \x00\x00\x09\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\
@@ -18276,7 +18289,8 @@ static ZZ_ATTRIBUTE: &[u8; 11793] = b"\
   \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
 ";
 
-// JFlex action numbers index the corresponding token types. Action 1 ignores input.
+// Token type for each JFlex action. Actions 0, 1 and 14 signal an error, skip input or restart
+// the match, respectively. Actions 11 through 13 all return URLs.
 const TOKEN_TYPE: [i32; 16] = [
   YYEOF,
   YYEOF,
@@ -18296,12 +18310,23 @@ const TOKEN_TYPE: [i32; 16] = [
   ALPHANUM,
 ];
 
+/// Scanner for the Unicode 12.1 word, emoji, URL and email rules. The buffer stores Rust `char`
+/// values. The scan window, offsets and match lengths count UTF-16 code units.
+///
+/// The URL and email rules draw on RFCs 1738, 3986, 5321 and 5322. A URL without a scheme cannot
+/// include login information, so the scanner can recognize `user@example.org` as an email
+/// address.
 pub(super) struct UAX29URLEmailTokenizerImpl {
   zz_buffer: Vec<char>,
+  // End of the last accepted match. The scan cursor can advance past this point.
   zz_marked_pos: usize,
+  // Start of the current match in the buffer.
   zz_start_read: usize,
+  // Exclusive end of the input available to the scanner.
   zz_end_read: usize,
+  // UTF-16 width of the buffer prefix ending at `zz_end_read`.
   zz_end_read_units: usize,
+  // End of all input read from the reader, including scalars beyond the scan window.
   zz_buffered_end: usize,
   zz_lexical_state: usize,
   yychar: i32,
@@ -18310,9 +18335,11 @@ pub(super) struct UAX29URLEmailTokenizerImpl {
 }
 
 impl UAX29URLEmailTokenizerImpl {
+  /// Returns the starting offset of the current match in UTF-16 code units.
   pub(super) fn yychar(&self) -> i32 {
     self.yychar
   }
+  /// Copies the accepted range into the term attribute, leaving any lookahead in the buffer.
   pub(super) fn get_text<A: AttributeSource>(&self, term: &mut A) -> Result<()> {
     term.copy_buffer(
       &self.zz_buffer,
@@ -18320,6 +18347,7 @@ impl UAX29URLEmailTokenizerImpl {
       self.zz_marked_pos - self.zz_start_read,
     )
   }
+  /// Resizes the scan window while preserving the active input and any read-ahead.
   pub(super) fn set_buffer_size(&mut self, size: usize) -> Result<()> {
     // A mid-stream shrink must not invalidate the scanner's read-ahead cursors.
     if size < self.zz_buffered_end || size < self.zz_end_read_units {
@@ -18331,6 +18359,7 @@ impl UAX29URLEmailTokenizerImpl {
     Ok(())
   }
 
+  /// Starts in the default lexical mode with a 255-unit scan window.
   pub(super) fn new() -> Self {
     Self {
       zz_buffer: vec!['\0'; ZZ_BUFFERSIZE],
@@ -18346,6 +18375,8 @@ impl UAX29URLEmailTokenizerImpl {
     }
   }
 
+  /// Looks up the character class used to select a transition. The first 256 code points use the
+  /// first block directly.
   fn zz_cmap(input: char) -> usize {
     let input = input as usize;
     let offset = input & 255;
@@ -18356,9 +18387,14 @@ impl UAX29URLEmailTokenizerImpl {
     }
   }
 
+  /// Extends the visible input by whole scalars. Returns `true` when the current window cannot
+  /// advance, either because input ended or because no more scalars fit.
   fn zz_refill<R: Reader>(&mut self, reader: &mut R) -> Result<bool> {
-    // First make room by moving the unread part of the current token.
+    // Discard only the prefix before the match. Move the whole candidate and any lookahead
+    // together, then translate the saved positions.
     if self.zz_start_read > 0 {
+      // If every visible scalar occupies one UTF-16 unit, its index is also its offset. Otherwise
+      // measure the prefix before moving it.
       let consumed = if self.zz_end_read == self.zz_end_read_units {
         self.zz_start_read
       } else {
@@ -18382,8 +18418,10 @@ impl UAX29URLEmailTokenizerImpl {
     if requested == 0 {
       return Ok(true);
     }
+    // Expose previously buffered scalars before asking the reader for more.
     if self.zz_end_read == self.zz_buffered_end {
       let num_read = reader.read_range(&mut self.zz_buffer, self.zz_end_read, requested)?;
+      // A nonempty read must make progress or signal end of input with a negative count.
       if num_read == 0 {
         return Err(LuceneError::io(std::io::Error::other(
           "Reader returned 0 characters",
@@ -18406,6 +18444,8 @@ impl UAX29URLEmailTokenizerImpl {
     Ok(self.zz_end_read == start)
   }
 
+  /// Clears the match, read-ahead and URL retry state for the next reader. Retains the configured
+  /// window size.
   pub(super) fn yyreset(&mut self) {
     self.zz_at_eof = false;
     self.yychar = 0;
@@ -18418,13 +18458,19 @@ impl UAX29URLEmailTokenizerImpl {
     self.zz_lexical_state = YYINITIAL;
   }
 
+  /// Returns the accepted length in UTF-16 code units. A supplementary character counts as two.
   pub(super) fn yylength(&self) -> usize {
     self.match_length
   }
 
+  /// Runs the DFA to find the longest match in the current window. Returns its token type or
+  /// `YYEOF` if no input is available at the start of a match. The fallback rule skips unmatched
+  /// characters.
   pub(super) fn get_next_token<R: Reader>(&mut self, reader: &mut R) -> Result<i32> {
     let zz_trans = &**ZZ_TRANS;
     loop {
+      // Advance past the previous match, including ignored text. Keep Lucene's signed 32-bit
+      // offset semantics.
       self.yychar = self.yychar.wrapping_add(self.match_length as i32);
       self.zz_start_read = self.zz_marked_pos;
       let mut current = self.zz_start_read;
@@ -18458,6 +18504,8 @@ impl UAX29URLEmailTokenizerImpl {
         state = next as usize;
         length += input.len_utf16();
         let attributes = ZZ_ATTRIBUTE[state];
+        // Save both the scalar position and the UTF-16 length. A later transition may fail after
+        // reading past this match.
         if attributes & 1 != 0 {
           action_state = state;
           self.zz_marked_pos = current;
@@ -18475,22 +18523,27 @@ impl UAX29URLEmailTokenizerImpl {
       if action == 1 {
         continue;
       }
-      // The URL lookahead consumes one extra code point.
+      // The two lookahead rules inspect one more code point to decide whether the domain ends
+      // here. Back up one scalar and subtract its UTF-16 width from the match.
       if action == 12 || action == 14 {
         self.zz_marked_pos -= 1;
         self.match_length -= self.zz_buffer[self.zz_marked_pos].len_utf16();
         if action == 14 {
-          // Retry the entire match without accepting the bad URL prefix.
+          // A word character or hyphen follows the apparent domain. Rescan from the same offset
+          // without matching that prefix as a bare host (LUCENE-5391).
           self.zz_lexical_state = AVOID_BAD_URL;
           self.zz_marked_pos = self.zz_start_read;
           self.match_length = 0;
           continue;
         }
       } else if action == 15 {
-        // Fixed base length of the mailto scheme, excluding the colon.
+        // The rule looks ahead through `:` and the email address. Emit only `mailto` so the
+        // address can be matched separately on the next scan (LUCENE-3880).
         self.zz_marked_pos = self.zz_start_read + 6;
         self.match_length = 6;
       }
+      // Action 11 matches a bare host only in the initial mode. The other token actions
+      // explicitly restore that mode after a retry.
       if action != 11 {
         self.zz_lexical_state = YYINITIAL;
       }

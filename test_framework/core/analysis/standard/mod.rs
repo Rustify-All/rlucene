@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Support for testing components of `StandardAnalyzer`.
+//! Helpers for testing standard analysis and the Unicode word and emoji rules used by the URL and
+//! email tokenizer.
 
 pub mod emoji_tokenization_test_unicode_12_1;
 pub mod test_standard_analyzer;

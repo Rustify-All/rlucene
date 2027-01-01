@@ -20,9 +20,17 @@ use crate::core::util::error::lucene_error::Result;
 use crate::test_framework::core::analysis::base_token_stream_test_case::assert_analyzes_to7;
 use crate::test_framework::core::util::lucene_test_case::random;
 
+/// Emoji sequences from the Unicode 12.1 [emoji test
+/// data](https://www.unicode.org/Public/emoji/12.1/emoji-test.txt), as selected by Lucene's
+/// `generateEmojiTokenizationTest.pl`.
+///
+/// The table stores each sequence as a single Rust string, including any variation selectors,
+/// skin tone modifiers, joiners or tag characters.
 #[allow(non_camel_case_types)]
 pub struct EmojiTokenizationTestUnicode_12_1;
 impl EmojiTokenizationTestUnicode_12_1 {
+  /// Checks that each input produces exactly one `<EMOJI>` token with the original sequence
+  /// intact.
   pub fn test<A: Analyzer>(analyzer: &A) -> Result<()> {
     let mut random = random();
     for &test in TESTS {

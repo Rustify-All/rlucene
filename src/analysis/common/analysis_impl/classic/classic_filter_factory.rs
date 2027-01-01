@@ -22,17 +22,23 @@ use crate::core::analysis::{
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
+/// Creates a [`ClassicFilter`] to normalize possessives and acronyms after classic tokenization.
+/// Single-term normalization passes the input through unchanged.
 #[derive(Debug)]
 pub struct ClassicFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
 }
 impl ClassicFilterFactory {
+  /// Service name used in analysis configurations.
   pub const NAME: &'static str = "classic";
+  /// Consumes the common analysis settings and rejects any remaining parameters.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     AbstractAnalysisFactory::reject_unknown(args)?;
     Ok(Self { base })
   }
+  /// Returns an error. Use [`Self::new`] with an empty map for the defaults.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

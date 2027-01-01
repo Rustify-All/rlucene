@@ -28,11 +28,17 @@ use crate::core::util::{
   error::lucene_error::Result,
 };
 
-/// Removes the possessive suffix from apostrophe tokens and dots from acronyms.
+/// Normalizes the term text using the token types assigned by
+/// [`ClassicTokenizer`](super::classic_tokenizer::ClassicTokenizer).
+///
+/// An `<APOSTROPHE>` token loses a final `'s` or `'S`, so `O'Reilly's` becomes `O'Reilly`. An
+/// `<ACRONYM>` token loses all its dots, so `U.S.A.` becomes `USA`. Other token types pass
+/// through unchanged. The filter preserves the original offsets, position and type.
 pub struct ClassicFilter<T> {
   pub(crate) base: TokenFilterBase<T>,
 }
 impl<T: TokenStream> ClassicFilter<T> {
+  /// Wraps the input and requests the type and term attributes used for normalization.
   pub fn new(mut input: T) -> Self {
     input
       .get_attribute_source_mut()
@@ -58,9 +64,11 @@ impl<T: TokenStream> TokenStream for ClassicFilter<T> {
       && buffer[len - 2] == '\''
       && (buffer[len - 1] == 's' || buffer[len - 1] == 'S')
     {
+      // Shorten the term in place, keeping any internal apostrophes.
       att.set_length(len - 2)?;
     } else if token_type == Self::ACRONYM_TYPE {
       let buffer = att.buffer_mut()?;
+      // Compact the acronym in the same buffer. The write cursor never passes the read cursor.
       let mut upto = 0;
       for i in 0..len {
         let c = buffer[i];

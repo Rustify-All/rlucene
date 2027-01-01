@@ -14,6 +14,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Unicode word segmentation with URL and email recognition.
+//!
+//! [`UAX29URLEmailTokenizer`](uax29_url_email_tokenizer::UAX29URLEmailTokenizer) extends the word
+//! break rules of [Unicode Standard Annex #29](https://www.unicode.org/reports/tr29/) to keep
+//! URLs and email addresses together.
+//! [`UAX29URLEmailAnalyzer`](uax29_url_email_analyzer::UAX29URLEmailAnalyzer) lowercases the
+//! resulting tokens and removes stop words.
 pub mod uax29_url_email_analyzer;
 pub mod uax29_url_email_tokenizer;
 pub mod uax29_url_email_tokenizer_factory;

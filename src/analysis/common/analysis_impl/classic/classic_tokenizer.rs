@@ -28,26 +28,52 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attribu
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// The grammar-based tokenizer used by StandardAnalyzer before Lucene 3.1.
+/// Tokenizes text with the JFlex grammar used by Lucene's `StandardTokenizer` before version 3.1.
+///
+/// The grammar splits most European-language text at punctuation. It keeps dots in host names and
+/// recognizes email addresses as single tokens. A hyphen usually separates words, but a product
+/// number such as `978-0-94045043-1` stays intact.
+///
+/// Use [`ClassicFilter`](super::classic_filter::ClassicFilter) to remove possessive suffixes and
+/// dots in acronyms. For Unicode word boundaries, see
+/// [`StandardTokenizer`](crate::core::analysis::standard::standard_tokenizer::StandardTokenizer).
+///
+/// The scanner tables encode fixed rules. Applications that need other token boundaries can use
+/// this tokenizer as a starting point for a custom grammar.
 pub struct ClassicTokenizer {
   base: TokenizerBase,
   state: ClassicTokenizerState,
 }
 
+/// Scanner state shared by the general attribute path and the borrowed packed stream.
 struct ClassicTokenizerState {
   scanner: ClassicTokenizerImpl,
+  // Positions to carry to the next emitted token or to the end of the stream.
   skipped_positions: i32,
   max_token_length: usize,
 }
+/// A run of letters or digits. The classic grammar also includes Thai characters here.
 pub const ALPHANUM: i32 = 0;
+/// A word with internal apostrophes, such as `O'Reilly's`. The tokenizer retains the suffix.
 pub const APOSTROPHE: i32 = 1;
+/// A sequence of single letters followed by dots, such as `U.S.A.`.
 pub const ACRONYM: i32 = 2;
+/// Two groups of letters joined by `&` or `@`, as in `AT&T` or `Excite@Home`.
 pub const COMPANY: i32 = 3;
+/// An email address with a dotted domain.
 pub const EMAIL: i32 = 4;
+/// A dotted name such as `www.example.org`. A dotted IP address can also match this rule.
 pub const HOST: i32 = 5;
+/// A punctuated number or product code. Every other segment must contain a digit.
 pub const NUM: i32 = 6;
+/// One character from the Chinese and Japanese ranges in the classic grammar. Korean letters
+/// participate in [`ALPHANUM`] runs.
 pub const CJ: i32 = 7;
+/// Legacy scanner match for a dotted name ending in a period. The tokenizer emits it as [`HOST`]
+/// and drops the last period from the term.
 pub const ACRONYM_DEP: i32 = 8;
+/// Type attribute names indexed by the numeric token constants. [`ACRONYM_DEP`] is used only
+/// inside the tokenizer.
 pub const TOKEN_TYPES: [&str; 9] = [
   "<ALPHANUM>",
   "<APOSTROPHE>",
@@ -61,7 +87,10 @@ pub const TOKEN_TYPES: [&str; 9] = [
 ];
 
 impl ClassicTokenizer {
-  /// Tokens longer than this limit are skipped but still occupy positions.
+  /// Sets the maximum match length in UTF-16 code units. Zero is invalid.
+  ///
+  /// The tokenizer skips each longer match and counts it as one position. The check precedes any
+  /// shortening of the term, including removal of a host name's trailing period.
   pub fn set_max_token_length(&mut self, length: usize) -> Result<()> {
     if length < 1 {
       return Err(LuceneError::illegal_argument(
@@ -71,12 +100,17 @@ impl ClassicTokenizer {
     self.state.max_token_length = length;
     Ok(())
   }
+  /// Returns the current limit in UTF-16 code units.
   pub fn get_max_token_length(&self) -> usize {
     self.state.max_token_length
   }
+  /// Uses the default token attributes and a limit of 255 UTF-16 code units. Set the reader
+  /// before resetting the stream.
   pub fn new() -> Result<Self> {
     Ok(Self::with_att(default_attribute()?))
   }
+  /// Uses the supplied attributes, adding term text, offsets, position increment and token type
+  /// as needed.
   pub fn with_att(mut att: Attributes) -> Self {
     att.ensure_packed_token_attributes(&[
       AttributeKey::CharTerm,
@@ -112,10 +146,14 @@ impl ClassicTokenizerState {
       if self.scanner.yylength() <= self.max_token_length {
         att.set_position_increment(self.skipped_positions + 1)?;
         self.scanner.get_text(att)?;
+        // Correct both ends of the match in UTF-16 units. The term buffer counts Rust `char`
+        // values.
         let start = self.scanner.yychar();
         let left = input.correct_offset(start);
         let right = input.correct_offset(start.wrapping_add(self.scanner.yylength() as i32));
         att.set_offset(left, right)?;
+        // A trailing dot makes a host such as `www.example.org.` look like an acronym. Preserve
+        // its internal dots by reporting it as a host (LUCENE-1068).
         if token_type == ACRONYM_DEP {
           set_type(att, TOKEN_TYPES[HOST as usize])?;
           att.set_length(att.length()? - 1)?; // Remove the extra '.' after setting the offsets.
@@ -124,13 +162,14 @@ impl ClassicTokenizerState {
         }
         return Ok(true);
       }
-      // A skipped long term still increments the position.
+      // Count one position for the whole match, regardless of its length.
       self.skipped_positions += 1;
     }
   }
 
   fn end<A: AttributeSource>(&self, input: &ReaderEnum, att: &mut A) -> Result<()> {
     att.end_attributes();
+    // The final offset includes trailing separators and any skipped input.
     let offset = input.correct_offset(
       self
         .scanner
@@ -138,6 +177,7 @@ impl ClassicTokenizerState {
         .wrapping_add(self.scanner.yylength() as i32),
     );
     att.set_offset(offset, offset)?;
+    // At end of input there is no following token to carry the remaining positions.
     att.set_position_increment(att.get_position_increment()? + self.skipped_positions)
   }
 }
@@ -202,7 +242,8 @@ impl BuiltinTokenStream for ClassicTokenizer {
   }
 }
 
-// The owning tokenizer manages the reader and the scanner across resets.
+// Borrow the scanner, reader and packed attributes after reset. The owning tokenizer still
+// handles reader changes, resets and closing.
 #[cfg(not(test))]
 struct ClassicPackedStream<'a> {
   state: &'a mut ClassicTokenizerState,

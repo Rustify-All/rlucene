@@ -39,6 +39,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestUAX29URLEmailTokenizer;
 
+/// Exposes the tokenizer directly so the assertions see its original case, offsets and types.
 #[derive(Default)]
 struct TokenizerAnalyzer {
   stored_value: AnalyzerStoredValue,
@@ -54,6 +55,7 @@ impl Analyzer for TokenizerAnalyzer {
 }
 crate::impl_analyzer_close!(TokenizerAnalyzer);
 
+/// Extracts only URLs for comparison with the expected URL lists.
 #[derive(Default)]
 struct URLAnalyzer {
   stored_value: AnalyzerStoredValue,
@@ -61,6 +63,7 @@ struct URLAnalyzer {
 impl Analyzer for URLAnalyzer {
   fn create_components(&self, _field: &str) -> Result<TokenStreamComponents> {
     let mut tokenizer = UAX29URLEmailTokenizer::with_att(new_attribute_factory()?);
+    // Use the largest supported window to keep long fixture URLs intact.
     tokenizer.set_max_token_length(MAX_TOKEN_LENGTH_LIMIT)?;
     let filter = URLFilter {
       base: TokenFilterBase::new(tokenizer),
@@ -75,6 +78,7 @@ impl Analyzer for URLAnalyzer {
   }
 }
 crate::impl_analyzer_close!(URLAnalyzer);
+/// Passes through only tokens whose type is `<URL>`.
 struct URLFilter {
   base: TokenFilterBase<UAX29URLEmailTokenizer>,
 }
@@ -111,6 +115,7 @@ impl Closeable for URLFilter {
   }
 }
 
+/// Extracts email addresses from the mixed-text fixture at the default token length.
 #[derive(Default)]
 struct EmailAnalyzer {
   stored_value: AnalyzerStoredValue,
@@ -132,6 +137,7 @@ impl Analyzer for EmailAnalyzer {
   }
 }
 crate::impl_analyzer_close!(EmailAnalyzer);
+/// Passes through only tokens whose type is `<EMAIL>`.
 struct EmailFilter {
   base: TokenFilterBase<UAX29URLEmailTokenizer>,
 }
@@ -168,9 +174,11 @@ impl Closeable for EmailFilter {
   }
 }
 
+// LUCENE-5440 covers slow scans of long potential email local parts with no `@`.
 #[cfg_attr(not(feature = "nightly"), ignore)]
 #[test]
 fn test_long_email_atom_text() -> Result<()> {
+  // Draw from the characters matched by the email grammar before `@`.
   let email_atom_chars =
     b"!#$%&'*+,-./0123456789=?ABCDEFGHIJKLMNOPQRSTUVWXYZ^_`abcdefghijklmnopqrstuvwxyz{|}~";
   let mut rng = random();
@@ -179,6 +187,7 @@ fn test_long_email_atom_text() -> Result<()> {
     .map(|_| email_atom_chars[rng.random_range(0..email_atom_chars.len())] as char)
     .collect();
   let mut ts = UAX29URLEmailTokenizer::new()?;
+  // Scan the same input twice, first at the default limit and then with a random window size.
   for i in 0..2 {
     let mut count = 0;
     if i == 1 {
@@ -196,6 +205,7 @@ fn test_long_email_atom_text() -> Result<()> {
   Ok(())
 }
 
+// The first word follows enough whitespace to force several refills.
 #[test]
 fn test_huge_doc() -> Result<()> {
   let input = format!("{}testing 1234", " ".repeat(4094));
@@ -442,6 +452,8 @@ fn test_greek() -> Result<()> {
   a.close()
 }
 
+// The complex-context rule keeps each Thai run together. Punctuation and spaces separate the runs
+// from the final number.
 #[test]
 fn test_thai() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -502,6 +514,8 @@ fn test_tibetan() -> Result<()> {
   a.close()
 }
 
+// Emit Han ideographs individually so later filters can form bigrams. Fullwidth digits and Latin
+// letters form runs.
 #[test]
 fn test_chinese() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -525,6 +539,8 @@ fn test_empty() -> Result<()> {
   a.close()
 }
 
+// U+0364 COMBINING LATIN SMALL LETTER E must stay attached to the preceding `o`. Dropping it used
+// to split the word in two.
 #[test]
 fn test_lucene1545() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -533,6 +549,8 @@ fn test_lucene1545() -> Result<()> {
   a.close()
 }
 
+// These standard analyzer examples check the same word boundaries while retaining the original
+// case.
 #[test]
 fn test_alphanumeric_sa() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -542,6 +560,7 @@ fn test_alphanumeric_sa() -> Result<()> {
   a.close()
 }
 
+// Hyphens, commas and slashes separate the words in these examples.
 #[test]
 fn test_delimiters_sa() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -562,6 +581,7 @@ fn test_delimiters_sa() -> Result<()> {
   a.close()
 }
 
+// Internal apostrophes and possessive suffixes stay in the original word.
 #[test]
 fn test_apostrophes_sa() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -575,6 +595,7 @@ fn test_apostrophes_sa() -> Result<()> {
   a.close()
 }
 
+// Decimals, alphanumeric model numbers and dotted IP addresses remain intact.
 #[test]
 fn test_numeric_sa() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -585,6 +606,7 @@ fn test_numeric_sa() -> Result<()> {
   a.close()
 }
 
+// A number between spaces forms its own token.
 #[test]
 fn test_text_with_numbers_sa() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -598,6 +620,7 @@ fn test_text_with_numbers_sa() -> Result<()> {
   a.close()
 }
 
+// Quotes and punctuation fall away while differently cased words remain distinct.
 #[test]
 fn test_various_text_sa() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -624,6 +647,7 @@ fn test_various_text_sa() -> Result<()> {
   a.close()
 }
 
+// A space separates the two Hangul runs.
 #[test]
 fn test_korean_sa() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -666,6 +690,7 @@ fn test_types() -> Result<()> {
   a.close()
 }
 
+// Compare just the URLs in the wiki page, in the order in which they occur.
 #[test]
 fn test_wiki_urls() -> Result<()> {
   let mut a = URLAnalyzer::default();
@@ -680,6 +705,7 @@ fn test_wiki_urls() -> Result<()> {
   Ok(())
 }
 
+// Compare the email tokens in the random text with the reference list, preserving case.
 #[test]
 fn test_emails() -> Result<()> {
   let mut a = EmailAnalyzer::default();
@@ -694,6 +720,7 @@ fn test_emails() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-3880 prevents the word rule from consuming `mailto:test` as a single token.
 #[test]
 fn test_mailto_scheme_emails() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -704,6 +731,8 @@ fn test_mailto_scheme_emails() -> Result<()> {
     &["mailto", "test@example.org"],
     Some(&["<ALPHANUM>", "<EMAIL>"]),
   )?;
+  // This example records the limits of `mailto` handling. Full RFC 6068 parsing would split
+  // recipients and header fields, then decode percent escapes before tokenization.
   assert_analyzes_to7(
     &mut random(),
     &a,
@@ -711,12 +740,14 @@ fn test_mailto_scheme_emails() -> Result<()> {
     &[
       "mailto",
       "personA@example.com",
+      // The comma stays with the next recipient, and `?cc=` becomes part of the next email token.
       ",personB@example.com",
       "?cc=personC@example.com",
       "subject",
       "Subjectivity",
       "body",
       "Corpusivity",
+      // Each literal `%20` leaves `20` attached to the next word.
       "20or",
       "20something",
       "20like",
@@ -741,6 +772,7 @@ fn test_mailto_scheme_emails() -> Result<()> {
   a.close()
 }
 
+// Filter out surrounding words so the reference list needs only URLs.
 #[test]
 fn test_urls() -> Result<()> {
   let mut a = URLAnalyzer::default();
@@ -762,6 +794,7 @@ fn test_unicode_word_breaks() -> Result<()> {
   a.close()
 }
 
+// The first Han character occupies two UTF-16 units and produces one ideographic token.
 #[test]
 fn test_supplementary() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -797,6 +830,7 @@ fn test_korean() -> Result<()> {
   a.close()
 }
 
+// The scanner emits Han and Hiragana characters individually and groups the Katakana run.
 #[test]
 fn test_japanese() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -817,6 +851,7 @@ fn test_japanese() -> Result<()> {
   a.close()
 }
 
+// U+3099 stays attached to the preceding Hiragana, Katakana, Han or Hangul character.
 #[test]
 fn test_combining_marks() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -828,21 +863,29 @@ fn test_combining_marks() -> Result<()> {
   a.close()
 }
 
+// Consecutive mid-word punctuation marks force a break, even when a single mark would join the
+// surrounding characters.
 #[test]
 fn test_mid() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
+  // A colon (MidLetter) can join two letters.
   assert_analyzes_to6(&mut random(), &a, "A:B", &["A:B"])?;
   assert_analyzes_to6(&mut random(), &a, "A::B", &["A", "B"])?;
+  // A period (MidNumLet) can join two digits or two letters.
   assert_analyzes_to6(&mut random(), &a, "1.2", &["1.2"])?;
   assert_analyzes_to6(&mut random(), &a, "A.B", &["A.B"])?;
   assert_analyzes_to6(&mut random(), &a, "1..2", &["1", "2"])?;
   assert_analyzes_to6(&mut random(), &a, "A..B", &["A", "B"])?;
+  // A comma (MidNum) can join two digits.
   assert_analyzes_to6(&mut random(), &a, "1,2", &["1,2"])?;
   assert_analyzes_to6(&mut random(), &a, "1,,2", &["1", "2"])?;
+  // Mixing MidLetter or MidNum with MidNumLet still breaks a word or number in either order.
   assert_analyzes_to6(&mut random(), &a, "A.:B", &["A", "B"])?;
   assert_analyzes_to6(&mut random(), &a, "A:.B", &["A", "B"])?;
   assert_analyzes_to6(&mut random(), &a, "1,.2", &["1", "2"])?;
   assert_analyzes_to6(&mut random(), &a, "1.,2", &["1", "2"])?;
+  // An underscore (ExtendNumLet) joins adjacent runs. The same punctuation rules still apply
+  // within each run.
   assert_analyzes_to6(&mut random(), &a, "A:B_A:B", &["A:B_A:B"])?;
   assert_analyzes_to6(&mut random(), &a, "A:B_A::B", &["A:B_A", "B"])?;
   assert_analyzes_to6(&mut random(), &a, "1.2_1.2", &["1.2_1.2"])?;
@@ -859,6 +902,7 @@ fn test_mid() -> Result<()> {
   a.close()
 }
 
+// Adjacent emoji without a joiner produce separate tokens.
 #[test]
 fn test_emoji() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -873,6 +917,7 @@ fn test_emoji() -> Result<()> {
   a.close()
 }
 
+// Zero width joiners bind the pictographs into a single emoji sequence.
 #[test]
 fn test_emoji_sequence() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -881,6 +926,7 @@ fn test_emoji_sequence() -> Result<()> {
   a.close()
 }
 
+// The skin tone modifier stays with its base inside the joined sequence.
 #[test]
 fn test_emoji_sequence_with_modifier() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -889,6 +935,7 @@ fn test_emoji_sequence_with_modifier() -> Result<()> {
   a.close()
 }
 
+// Pair regional indicators from the left, producing one token per flag.
 #[test]
 fn test_emoji_regional_indicator() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -906,10 +953,15 @@ fn test_emoji_regional_indicator() -> Result<()> {
 #[test]
 fn test_emoji_variation_sequence() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
+  // The emoji presentation selector U+FE0F and the combining keycap form part of each emoji.
   assert_analyzes_to7(&mut random(), &a, "#️⃣", &["#️⃣"], Some(&["<EMOJI>"]))?;
   assert_analyzes_to7(&mut random(), &a, "3️⃣", &["3️⃣"], Some(&["<EMOJI>"]))?;
+  // With U+FE0E the hash sign yields no token. The digit keeps this text presentation selector
+  // because the selector has the Extend word break property.
   assert_analyzes_to7(&mut random(), &a, "#︎", &[], Some(&[]))?;
   assert_analyzes_to7(&mut random(), &a, "3︎", &["3︎"], Some(&["<NUM>"]))?;
+  // U+2B55 HEAVY LARGE CIRCLE is an emoji on its own. The text selector is excluded and
+  // interrupts the joined sequence below.
   assert_analyzes_to7(&mut random(), &a, "⭕︎", &["⭕"], Some(&["<EMOJI>"]))?;
   assert_analyzes_to7(
     &mut random(),
@@ -922,6 +974,8 @@ fn test_emoji_variation_sequence() -> Result<()> {
   a.close()
 }
 
+// The black flag, the invisible tag letters spelling `gbeng` and the cancel tag form the England
+// flag.
 #[test]
 fn test_emoji_tag_sequence() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
@@ -933,6 +987,7 @@ fn test_emoji_tag_sequence() -> Result<()> {
 #[test]
 fn test_emoji_tokenization() -> Result<()> {
   let mut a = TokenizerAnalyzer::default();
+  // The emoji breaks a run of Latin letters on both sides.
   assert_analyzes_to7(
     &mut random(),
     &a,
@@ -940,6 +995,7 @@ fn test_emoji_tokenization() -> Result<()> {
     &["poo", "💩", "poo"],
     Some(&["<ALPHANUM>", "<EMOJI>", "<ALPHANUM>"]),
   )?;
+  // Each Han character and each surrounding emoji has its own token and type.
   assert_analyzes_to7(
     &mut random(),
     &a,
@@ -958,6 +1014,7 @@ fn test_unicode_emoji_tests() -> Result<()> {
   a.close()
 }
 
+// Check the bare tokenizer on randomized text.
 #[test]
 fn test_random_strings() -> Result<()> {
   let a = Arc::new(TokenizerAnalyzer::default());
@@ -966,6 +1023,7 @@ fn test_random_strings() -> Result<()> {
   Ok(())
 }
 
+// Longer random inputs exercise the scanner across repeated window boundaries.
 #[test]
 fn test_random_huge_strings() -> Result<()> {
   let a = Arc::new(TokenizerAnalyzer::default());
@@ -974,6 +1032,7 @@ fn test_random_huge_strings() -> Result<()> {
   Ok(())
 }
 
+// Check that each listed top-level domain completes a bare URL at end of input.
 #[test]
 fn test_example_urls() -> Result<()> {
   let analyzer = TokenizerAnalyzer::default();

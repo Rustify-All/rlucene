@@ -205,7 +205,7 @@ impl TokenizerFactory for AssertingTokenizer {
   }
 }
 
-// Only bare tokenizers without a built-in stream variant need a custom sink.
+// Use a custom sink for bare tokenizers without a dedicated stream variant.
 impl From<CharTokenizer<LetterTokenizer>> for AnalyzerTokenStreams {
   fn from(tokenizer: CharTokenizer<LetterTokenizer>) -> Self {
     Self::Custom(Box::new(tokenizer))
@@ -220,6 +220,8 @@ impl<S: NGramTokenizerBase + Send + Sync + 'static> From<NGramTokenizer<S>>
   }
 }
 
+// The built-in Classic and URL/email variants include the analyzer filters. Box the bare
+// tokenizers here so these checks exercise only the output of the tokenizer factories.
 impl From<ClassicTokenizer> for AnalyzerTokenStreams {
   fn from(tokenizer: ClassicTokenizer) -> Self {
     Self::Custom(Box::new(tokenizer))

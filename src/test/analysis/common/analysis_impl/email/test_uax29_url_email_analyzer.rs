@@ -25,6 +25,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestUAX29URLEmailAnalyzer;
 
+// The first word follows enough whitespace to force several refills.
 #[test]
 fn test_huge_doc() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -268,6 +269,8 @@ fn test_greek() -> Result<()> {
   a.close()
 }
 
+// The complex-context rule keeps each Thai run together. Punctuation and spaces separate the runs
+// from the final number.
 #[test]
 fn test_thai() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -328,6 +331,8 @@ fn test_tibetan() -> Result<()> {
   a.close()
 }
 
+// Emit Han ideographs individually so later filters can form bigrams. Fullwidth digits and Latin
+// letters form runs.
 #[test]
 fn test_chinese() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -351,6 +356,8 @@ fn test_empty() -> Result<()> {
   a.close()
 }
 
+// U+0364 COMBINING LATIN SMALL LETTER E must stay attached to the preceding `o`. Dropping it used
+// to split the word in two.
 #[test]
 fn test_lucene1545() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -359,6 +366,7 @@ fn test_lucene1545() -> Result<()> {
   a.close()
 }
 
+// These examples from the standard analyzer check that letters and digits stay together.
 #[test]
 fn test_alphanumeric_sa() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -368,6 +376,7 @@ fn test_alphanumeric_sa() -> Result<()> {
   a.close()
 }
 
+// Hyphens, commas and slashes separate the words in these examples.
 #[test]
 fn test_delimiters_sa() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -388,6 +397,7 @@ fn test_delimiters_sa() -> Result<()> {
   a.close()
 }
 
+// Internal apostrophes and final possessive suffixes survive lowercasing.
 #[test]
 fn test_apostrophes_sa() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -401,6 +411,7 @@ fn test_apostrophes_sa() -> Result<()> {
   a.close()
 }
 
+// Decimals, alphanumeric model numbers and dotted IP addresses remain intact.
 #[test]
 fn test_numeric_sa() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -412,6 +423,7 @@ fn test_numeric_sa() -> Result<()> {
   a.close()
 }
 
+// A number between spaces forms its own token.
 #[test]
 fn test_text_with_numbers_sa() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -425,6 +437,7 @@ fn test_text_with_numbers_sa() -> Result<()> {
   a.close()
 }
 
+// Quotes and punctuation fall away before the analyzer lowercases the words.
 #[test]
 fn test_various_text_sa() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -451,6 +464,7 @@ fn test_various_text_sa() -> Result<()> {
   a.close()
 }
 
+// A space separates the two Hangul runs.
 #[test]
 fn test_korean_sa() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -464,6 +478,7 @@ fn test_korean_sa() -> Result<()> {
   a.close()
 }
 
+// Lowercasing changes `David` but preserves the offsets into the original input.
 #[test]
 fn test_offsets() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -493,6 +508,7 @@ fn test_types() -> Result<()> {
   a.close()
 }
 
+// The first Han character occupies two UTF-16 units and produces one ideographic token.
 #[test]
 fn test_supplementary() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -528,6 +544,7 @@ fn test_korean() -> Result<()> {
   a.close()
 }
 
+// The scanner emits Han and Hiragana characters individually and groups the Katakana run.
 #[test]
 fn test_japanese() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -548,6 +565,7 @@ fn test_japanese() -> Result<()> {
   a.close()
 }
 
+// U+3099 stays attached to the preceding Hiragana, Katakana, Han or Hangul character.
 #[test]
 fn test_combining_marks() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -559,6 +577,7 @@ fn test_combining_marks() -> Result<()> {
   a.close()
 }
 
+// The entire address is lowercased, including the local part, while its type remains EMAIL.
 #[test]
 fn test_basic_emails() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -589,6 +608,7 @@ fn test_basic_emails() -> Result<()> {
   a.close()
 }
 
+// LUCENE-3880 keeps the scheme separate from the address. The analyzer lowercases both tokens.
 #[test]
 fn test_mailto_scheme_emails() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -599,6 +619,8 @@ fn test_mailto_scheme_emails() -> Result<()> {
     &["mailto", "test@example.org"],
     Some(&["<ALPHANUM>", "<EMAIL>"]),
   )?;
+  // This example records the limits of `mailto` handling. Full RFC 6068 parsing would split
+  // recipients and header fields, then decode percent escapes before tokenization.
   assert_analyzes_to7(
     &mut random(),
     &a,
@@ -606,12 +628,14 @@ fn test_mailto_scheme_emails() -> Result<()> {
     &[
       "mailto",
       "persona@example.com",
+      // The comma stays with the next recipient, and `?cc=` becomes part of the next email token.
       ",personb@example.com",
       "?cc=personc@example.com",
       "subject",
       "subjectivity",
       "body",
       "corpusivity",
+      // Each literal `%20` leaves `20` attached to the next word.
       "20or",
       "20something",
       "20like",
@@ -636,6 +660,7 @@ fn test_mailto_scheme_emails() -> Result<()> {
   a.close()
 }
 
+// Case folding applies to the path, query and fragment as well as the scheme and host.
 #[test]
 fn test_basic_urls() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
@@ -667,6 +692,7 @@ fn test_basic_urls() -> Result<()> {
 #[test]
 fn test_no_scheme_urls() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
+  // The top-level domain `.ph` makes `index.ph` a URL without a scheme.
   assert_analyzes_to7(
     &mut random(),
     &a,
@@ -681,6 +707,8 @@ fn test_no_scheme_urls() -> Result<()> {
     &["index.ph"],
     Some(&["<URL>"]),
   )?;
+  // A letter or digit immediately following `.ph` rules out a bare host. Retry from the same
+  // position using the ordinary word rules (LUCENE-5391).
   assert_analyzes_to7(
     &mut random(),
     &a,
@@ -737,6 +765,7 @@ fn test_no_scheme_urls() -> Result<()> {
       "<URL>",
     ]),
   )?;
+  // A port, path, query or fragment can extend a host without an explicit scheme.
   assert_analyzes_to7(
     &mut random(),
     &a,
@@ -830,6 +859,7 @@ fn test_no_scheme_urls() -> Result<()> {
   a.close()
 }
 
+// Exercise the full filter chain on randomized text.
 #[test]
 fn test_random_strings() -> Result<()> {
   let a = Arc::new(UAX29URLEmailAnalyzer::new());
@@ -841,6 +871,8 @@ fn test_random_strings() -> Result<()> {
 #[test]
 fn test_max_token_length_default() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();
+  // The first word of repeated letters exactly fills the default window. The extra letter in the
+  // second word starts another token.
   let b_string = "b".repeat(UAX29URLEmailAnalyzer::DEFAULT_MAX_TOKEN_LENGTH);
   let input = format!("x {b_string} {b_string}b");
   assert_analyzes_to6(&mut random(), &a, &input, &["x", &b_string, &b_string, "b"])?;
@@ -848,6 +880,7 @@ fn test_max_token_length_default() -> Result<()> {
   a.close()
 }
 
+// A five-unit window splits `toolong` into two tokens without losing the suffix.
 #[test]
 fn test_max_token_length_non_default() -> Result<()> {
   let mut a = UAX29URLEmailAnalyzer::new();

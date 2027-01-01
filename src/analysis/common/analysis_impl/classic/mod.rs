@@ -14,6 +14,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Grammar-based analysis for indexes that use Lucene's pre-3.1 standard analysis rules.
+//!
+//! [`ClassicTokenizer`](classic_tokenizer::ClassicTokenizer) recognizes host names, email
+//! addresses and product numbers. [`ClassicAnalyzer`](classic_analyzer::ClassicAnalyzer) also
+//! strips possessive suffixes and acronym dots, lowercases terms and removes stop words.
+//!
+//! For Unicode word boundaries, see
+//! [`StandardTokenizer`](crate::core::analysis::standard::standard_tokenizer::StandardTokenizer).
 pub mod classic_analyzer;
 pub mod classic_filter;
 pub mod classic_filter_factory;

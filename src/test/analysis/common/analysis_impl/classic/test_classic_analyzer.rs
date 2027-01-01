@@ -25,6 +25,7 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestClassicAnalyzer;
 
+// Skip a whole overlong match, even if its prefix would fit.
 #[test]
 fn test_max_term_length() -> Result<()> {
   let mut sa = ClassicAnalyzer::new();
@@ -39,6 +40,7 @@ fn test_max_term_length() -> Result<()> {
   Ok(())
 }
 
+// Changing the limit also affects a reused stream. The skipped word leaves a gap before `xy`.
 #[test]
 fn test_max_term_length2() -> Result<()> {
   let mut sa = ClassicAnalyzer::new();
@@ -60,6 +62,8 @@ fn test_max_term_length2() -> Result<()> {
   Ok(())
 }
 
+// The default limit accepts 255 letters. Adding one letter causes the tokenizer to skip the whole
+// word.
 #[test]
 fn test_max_term_length3() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -80,6 +84,7 @@ fn test_max_term_length3() -> Result<()> {
   a.close()
 }
 
+// Letters and digits can share a token in either order.
 #[test]
 fn test_alphanumeric() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -89,6 +94,7 @@ fn test_alphanumeric() -> Result<()> {
   a.close()
 }
 
+// Underscores separate ordinary words but can occur inside an email address.
 #[test]
 fn test_underscores() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -108,6 +114,7 @@ fn test_underscores() -> Result<()> {
   a.close()
 }
 
+// Hyphens, commas and slashes separate words here. Numeric patterns can retain them.
 #[test]
 fn test_delimiters() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -128,6 +135,8 @@ fn test_delimiters() -> Result<()> {
   a.close()
 }
 
+// The tokenizer keeps internal apostrophes. ClassicFilter removes only a final `'s` or `'S`,
+// including the suffix of `O'Reilly's`.
 #[test]
 fn test_apostrophes() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -144,13 +153,16 @@ fn test_apostrophes() -> Result<()> {
 #[test]
 fn test_tsa_dash() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
+  // Lucene through 2.0 treated `s` and `t` as stop words, making these prefixes unsearchable.
   assert_analyzes_to6(&mut random(), &a, "s-class", &["s", "class"])?;
   assert_analyzes_to6(&mut random(), &a, "t-com", &["t", "com"])?;
+  // The default English set still removes `a`.
   assert_analyzes_to6(&mut random(), &a, "a-class", &["class"])?;
 
   a.close()
 }
 
+// An ampersand or at sign can join the two parts of a company name.
 #[test]
 fn test_company_names() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -160,6 +172,7 @@ fn test_company_names() -> Result<()> {
   a.close()
 }
 
+// LUCENE-1140 covers recognizing a host with a trailing period on the first call.
 #[test]
 fn test_lucene1140() -> Result<()> {
   let mut analyzer = ClassicAnalyzer::new();
@@ -178,6 +191,8 @@ fn test_lucene1140() -> Result<()> {
 fn test_domain_names() -> Result<()> {
   let mut a2 = ClassicAnalyzer::new();
   assert_analyzes_to6(&mut random(), &a2, "www.nutch.org", &["www.nutch.org"])?;
+  // LUCENE-1068 covers a host followed by a period. Treating it as an acronym used to strip the
+  // internal dots as well.
   assert_analyzes_to7(
     &mut random(),
     &a2,
@@ -186,6 +201,7 @@ fn test_domain_names() -> Result<()> {
     Some(&["<HOST>"]),
   )?;
   a2.close()?;
+  // Check the same host on a fresh analyzer as well as on the reused stream above.
   let mut a2 = ClassicAnalyzer::new();
   assert_analyzes_to7(
     &mut random(),
@@ -198,6 +214,7 @@ fn test_domain_names() -> Result<()> {
   Ok(())
 }
 
+// Dots and underscores in the local part stay inside the address.
 #[test]
 fn test_e_mail_addresses() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -218,6 +235,8 @@ fn test_e_mail_addresses() -> Result<()> {
   a.close()
 }
 
+// Decimals, model numbers and IP addresses stay intact. In a hyphenated number, every other
+// segment must contain a digit.
 #[test]
 fn test_numeric() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -231,6 +250,7 @@ fn test_numeric() -> Result<()> {
   a.close()
 }
 
+// A number surrounded by words forms a separate token.
 #[test]
 fn test_text_with_numbers() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -244,6 +264,7 @@ fn test_text_with_numbers() -> Result<()> {
   a.close()
 }
 
+// The analyzer lowercases words even when quotes, punctuation or extra spaces surround them.
 #[test]
 fn test_various_text() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -270,6 +291,7 @@ fn test_various_text() -> Result<()> {
   a.close()
 }
 
+// ClassicFilter removes the dots from the acronym before lowercasing.
 #[test]
 fn test_acronyms() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -278,6 +300,7 @@ fn test_acronyms() -> Result<()> {
   a.close()
 }
 
+// The classic grammar drops the punctuation in both programming language names.
 #[test]
 fn test_c_plus_plus_hash() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -287,6 +310,8 @@ fn test_c_plus_plus_hash() -> Result<()> {
   a.close()
 }
 
+// Korean letters stay together within each word. The single-character rule applies to Chinese and
+// Japanese ranges.
 #[test]
 fn test_korean() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -300,6 +325,8 @@ fn test_korean() -> Result<()> {
   a.close()
 }
 
+// The following cases preserve the token boundaries and types of the original JavaCC grammar
+// (LUCENE-966). In a tie between HOST and NUM, the host rule wins.
 #[test]
 fn test_compliance_file_name() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -314,6 +341,7 @@ fn test_compliance_file_name() -> Result<()> {
   a.close()
 }
 
+// Even a decimal can match the dotted host rule.
 #[test]
 fn test_compliance_numeric_incorrect() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -378,6 +406,8 @@ fn test_compliance_numeric_with_dash() -> Result<()> {
   a.close()
 }
 
+// A longer numeric match can span path separators. Once the digit requirement fails, ordinary
+// word and host rules take over again.
 #[test]
 fn test_compliance_many_tokens() -> Result<()> {
   let mut a = ClassicAnalyzer::new();
@@ -414,6 +444,7 @@ fn test_compliance_many_tokens() -> Result<()> {
   a.close()
 }
 
+// Preserve the historical word break at U+02C6 MODIFIER LETTER CIRCUMFLEX ACCENT.
 #[test]
 fn test_java14_bw_compatibility() -> Result<()> {
   let mut sa = ClassicAnalyzer::new();
@@ -422,6 +453,8 @@ fn test_java14_bw_compatibility() -> Result<()> {
   Ok(())
 }
 
+// An overlong term must leave a position gap while the other terms and the document remain
+// searchable.
 #[test]
 fn test_wicked_long_term() -> Result<()> {
   use crate::core::document::{document::Document, field::Store, text_field::TextField};
@@ -442,7 +475,8 @@ fn test_wicked_long_term() -> Result<()> {
   let analyzer = ClassicAnalyzer::new();
   let writer = IndexWriter::new(dir.clone(), IndexWriterConfig::with_analyzer(analyzer)?)?;
   let big_term = "x".repeat(MAX_TERM_LENGTH as usize);
-  // This produces a too-long term.
+  // The extra `x` puts the ASCII term one byte over the indexing limit. The default analyzer
+  // skips it before indexing.
   let mut doc = Document::new();
   doc.add(TextField::from_string(
     "content",
@@ -450,24 +484,27 @@ fn test_wicked_long_term() -> Result<()> {
     Store::No,
   )?);
   writer.add_document(&mut doc)?;
-  // Make sure we can add another normal document.
+  // Index a second document to check that the skipped term did not disrupt the writer.
   let mut doc = Document::new();
   doc.add(TextField::from_string("content", "abc bbb ccc", Store::No)?);
   writer.add_document(&mut doc)?;
   writer.close()?;
   let reader = directory_reader::open(dir.clone())?;
+  // The ordinary terms from both documents must still be indexed.
   for (term, count) in [("abc", 2), ("bbb", 1), ("term", 1), ("another", 1)] {
     assert_eq!(count, reader.doc_freq(&Term::from_text("content", term))?);
   }
-  // The massive term still occupies a position.
+  // The skipped term takes position 2, so `another` must appear at position 3.
   let mut tps = get_term_postings_enum(&reader, "content", &BytesRef::from_string("another"))?
     .expect("postings");
   assert_ne!(NO_MORE_DOCS, tps.next_doc()?);
   assert_eq!(1, tps.freq()?);
   assert_eq!(3, tps.next_position()?);
+  // The document containing the skipped term still counts.
   assert_eq!(2, reader.num_docs()?);
   reader.close()?;
-  // Add a term at the exact maximum length and search for it.
+  // Raise the analysis limit so the term of exactly MAX_TERM_LENGTH bytes reaches the index.
+  // Verify it by looking up its document frequency.
   let mut doc = Document::new();
   doc.add(TextField::from_string(
     "content",
@@ -486,6 +523,7 @@ fn test_wicked_long_term() -> Result<()> {
   Ok(())
 }
 
+// Exercise the analyzer with randomized short inputs.
 #[test]
 fn test_random_strings() -> Result<()> {
   let a = Arc::new(ClassicAnalyzer::new());
@@ -494,6 +532,7 @@ fn test_random_strings() -> Result<()> {
   Ok(())
 }
 
+// Larger random inputs also exercise scanner refills.
 #[test]
 fn test_random_huge_strings() -> Result<()> {
   let a = Arc::new(ClassicAnalyzer::new());

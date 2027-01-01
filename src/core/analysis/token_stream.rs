@@ -332,7 +332,8 @@ macro_rules! analyzer_token_streams {
   ) => {
     either_token_stream!(pub $name { $( $variant: $slot, )+ Dummy: $dummy, Custom: $custom });
 
-    /// The concrete variants for built-in analyzers and the dynamic variant for caller streams.
+    /// The complete streams returned by built-in analyzers, plus a boxed `Custom` variant for
+    /// caller-supplied streams.
     pub type AnalyzerTokenStreams = $name<$( $stream, )+ DummyTokenStream, CustomAnalyzerTokenStream>;
 
     impl_from_for_enum!(
@@ -371,7 +372,8 @@ analyzer_token_streams!(TokenStreamEnum10 {
   Custom: J,
 });
 
-/// Retains the eight-parameter spelling with the built-in Classic and URL/email streams.
+/// Uses the built-in Classic and URL/email analysis chains in [`TokenStreamEnum10`]. The last two
+/// parameters of this compatibility alias still select the `Dummy` and `Custom` streams.
 pub type TokenStreamEnum8<A, B, C, D, E, F, G, H> =
   TokenStreamEnum10<A, B, C, D, E, F, ClassicAnalyzerTS, UAX29URLEmailAnalyzerTS, G, H>;
 

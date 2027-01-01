@@ -14,5 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Classic analysis tests. The factory cases check the tokenizer on its own and then with the
+//! possessive filter applied.
 pub(crate) mod test_classic_analyzer;
 pub(crate) mod test_classic_factories;

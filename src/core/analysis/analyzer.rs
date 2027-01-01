@@ -569,6 +569,8 @@ impl From<Box<dyn Analyzer>> for AnalyzerEnum {
   }
 }
 
+/// Dispatches analysis and normalization to a built-in analyzer or a caller-supplied
+/// [`Analyzer`]. The default is [`StandardAnalyzer`].
 pub enum AnalyzerEnum {
   Whitespace(WhitespaceAnalyzer),
   Keyword(KeywordAnalyzer),
@@ -576,7 +578,9 @@ pub enum AnalyzerEnum {
   Stop(StopAnalyzer),
   UnicodeWhitespace(UnicodeWhitespaceAnalyzer),
   Standard(StandardAnalyzer),
+  /// Uses the pre-3.1 grammar and normalizes possessives and acronyms before lowercasing.
   Classic(ClassicAnalyzer),
+  /// Keeps recognized URLs and email addresses together during Unicode word segmentation.
   UAX29URLEmail(UAX29URLEmailAnalyzer),
   Custom(Box<dyn Analyzer>),
 }
@@ -992,7 +996,8 @@ impl TokenStreamComponents {
     )
   }
 
-  // Keep the live token length setting with the sink across reader changes.
+  // Share the analyzer's live limit with cached components. Each new reader uses the current
+  // value, even if the filter chain was built with an earlier limit.
   pub(crate) fn with_max_token_length(
     sink: AnalyzerTokenStreams,
     max_token_length: Option<Arc<AtomicUsize>>,
@@ -1078,6 +1083,8 @@ impl TokenStreamComponents {
         ts.set_reader(reader)?;
       },
       AnalyzerTokenStreams::Classic(ts) => {
+        // ClassicFilter sits between the lowercase filter and the tokenizer. Reach through it to
+        // apply the limit before any term is shortened.
         let src = &mut ts.base.input.token_filter_base.input.base.input;
         src.set_max_token_length(self.max_token_length()?)?;
         src.set_reader(reader)?;

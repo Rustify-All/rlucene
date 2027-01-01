@@ -22,13 +22,20 @@ use crate::core::analysis::{
 use crate::core::util::{attribute_source::Attributes, error::lucene_error::Result};
 use std::collections::HashMap;
 
+/// Creates a [`ClassicTokenizer`]. The optional `maxTokenLength` parameter defaults to 255 UTF-16
+/// code units. For example, `maxTokenLength=120` skips longer tokens but preserves their
+/// positions.
 #[derive(Debug)]
 pub struct ClassicTokenizerFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   max_token_length: i32,
 }
 impl ClassicTokenizerFactory {
+  /// Service name used in analysis configurations.
   pub const NAME: &'static str = "classic";
+  /// Parses `maxTokenLength` as a signed integer and rejects unknown parameters. The tokenizer
+  /// checks the permitted range when the factory creates it.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let max_token_length =
@@ -39,6 +46,7 @@ impl ClassicTokenizerFactory {
       max_token_length,
     })
   }
+  /// Returns an error. Use [`Self::new`] with an empty map for the defaults.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -47,6 +55,7 @@ impl TokenizerFactory for ClassicTokenizerFactory {
   type Stream = ClassicTokenizer;
   fn create_with_att(&self, att: Attributes) -> Result<Self::Stream> {
     let mut tokenizer = ClassicTokenizer::with_att(att);
+    // Convert negative lengths to zero so the tokenizer rejects them as nonpositive.
     tokenizer.set_max_token_length(self.max_token_length.max(0) as usize)?;
     Ok(tokenizer)
   }

@@ -28,27 +28,49 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource, Attribu
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Unicode 12.1 word segmentation with URL and email recognition.
+/// Segments Unicode 12.1 text using the word break rules of [Unicode Standard Annex
+/// #29](https://www.unicode.org/reports/tr29/) and additional rules for URLs and email addresses.
+///
+/// The grammar recognizes HTTP, HTTPS, FTP and file URLs. A domain name without a scheme needs a
+/// recognized top-level domain. The scanner also accepts IP addresses as hosts.
+///
+/// For example, `mailto:Test@example.org` yields the word `mailto` followed by the email address
+/// `Test@example.org`. The tokenizer preserves case.
 pub struct UAX29URLEmailTokenizer {
   base: TokenizerBase,
   state: UAX29URLEmailTokenizerState,
 }
 
+/// Scanner state shared by the general attribute path and the borrowed packed stream.
 struct UAX29URLEmailTokenizerState {
   scanner: UAX29URLEmailTokenizerImpl,
+  // Positions to carry to the next emitted token or to the end of the stream.
   skipped_positions: i32,
   max_token_length: usize,
 }
+/// A word containing letters, possibly mixed with digits.
 pub const ALPHANUM: i32 = 0;
+/// A numeric sequence, which may include separators between digits.
 pub const NUM: i32 = 1;
+/// A run of characters with the Unicode `Complex_Context` line break property, as in Thai, Lao,
+/// Myanmar or Khmer text.
 pub const SOUTHEAST_ASIAN: i32 = 2;
+/// A single Han ideograph with any attached marks.
 pub const IDEOGRAPHIC: i32 = 3;
+/// A single Hiragana character with any attached marks.
 pub const HIRAGANA: i32 = 4;
+/// A run of Katakana characters.
 pub const KATAKANA: i32 = 5;
+/// A run of Hangul letters.
 pub const HANGUL: i32 = 6;
+/// A URL, including a recognized host name without a scheme.
 pub const URL: i32 = 7;
+/// An email address.
 pub const EMAIL: i32 = 8;
+/// An emoji character or sequence, including flags and sequences joined by zero width joiners.
 pub const EMOJI: i32 = 9;
+/// Type attribute names indexed by this tokenizer's constants. Word and emoji types use the same
+/// names as the standard tokenizer.
 pub const TOKEN_TYPES: [&str; 10] = [
   standard::TOKEN_TYPES[standard::ALPHANUM as usize],
   standard::TOKEN_TYPES[standard::NUM as usize],
@@ -61,10 +83,16 @@ pub const TOKEN_TYPES: [&str; 10] = [
   "<EMAIL>",
   standard::TOKEN_TYPES[standard::EMOJI as usize],
 ];
+/// Largest supported scan window, in UTF-16 code units.
 pub const MAX_TOKEN_LENGTH_LIMIT: usize = 1024 * 1024;
 
 impl UAX29URLEmailTokenizer {
-  /// Tokens longer than this limit are emitted in chunks.
+  /// Sets the scan window in UTF-16 code units. A word longer than the window can produce several
+  /// tokens. To skip long words, allow them to fit in the window and apply a length filter
+  /// afterwards.
+  ///
+  /// Returns an error if `length` is outside `1..=MAX_TOKEN_LENGTH_LIMIT` or if shrinking the
+  /// window would discard buffered input. Close the current stream before reducing the limit.
   pub fn set_max_token_length(&mut self, length: usize) -> Result<()> {
     if length < 1 {
       return Err(LuceneError::illegal_argument(
@@ -82,12 +110,17 @@ impl UAX29URLEmailTokenizer {
     }
     Ok(())
   }
+  /// Returns the current limit in UTF-16 code units.
   pub fn get_max_token_length(&self) -> usize {
     self.state.max_token_length
   }
+  /// Uses the default token attributes and a limit of 255 UTF-16 code units. Set the reader
+  /// before resetting the stream.
   pub fn new() -> Result<Self> {
     Ok(Self::with_att(default_attribute()?))
   }
+  /// Uses the supplied attributes, adding term text, offsets, position increment and token type
+  /// as needed.
   pub fn with_att(mut att: Attributes) -> Self {
     att.ensure_packed_token_attributes(&[
       AttributeKey::CharTerm,
@@ -123,6 +156,8 @@ impl UAX29URLEmailTokenizerState {
       if self.scanner.yylength() <= self.max_token_length {
         att.set_position_increment(self.skipped_positions + 1)?;
         self.scanner.get_text(att)?;
+        // Correct both ends of the match in UTF-16 units. The term buffer counts Rust `char`
+        // values.
         let start = self.scanner.yychar();
         let left = input.correct_offset(start);
         let right = input.correct_offset(start.wrapping_add(self.scanner.yylength() as i32));
@@ -130,13 +165,14 @@ impl UAX29URLEmailTokenizerState {
         set_type(att, TOKEN_TYPES[token_type as usize])?;
         return Ok(true);
       }
-      // A skipped long term still increments the position.
+      // If a match exceeds the limit, carry its position to the next token or to `end`.
       self.skipped_positions += 1;
     }
   }
 
   fn end<A: AttributeSource>(&self, input: &ReaderEnum, att: &mut A) -> Result<()> {
     att.end_attributes();
+    // The final offset includes trailing separators and any skipped input.
     let offset = input.correct_offset(
       self
         .scanner
@@ -144,6 +180,7 @@ impl UAX29URLEmailTokenizerState {
         .wrapping_add(self.scanner.yylength() as i32),
     );
     att.set_offset(offset, offset)?;
+    // At end of input there is no following token to carry the remaining positions.
     att.set_position_increment(att.get_position_increment()? + self.skipped_positions)
   }
 }
@@ -208,7 +245,8 @@ impl BuiltinTokenStream for UAX29URLEmailTokenizer {
   }
 }
 
-// The owning tokenizer manages the reader and the scanner across resets.
+// Borrow the scanner, reader and packed attributes after reset. The owning tokenizer still
+// handles reader changes, resets and closing.
 #[cfg(not(test))]
 struct UAX29URLEmailPackedStream<'a> {
   state: &'a mut UAX29URLEmailTokenizerState,
