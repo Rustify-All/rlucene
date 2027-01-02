@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 pub(crate) mod charfilter;
+pub(crate) mod cjk;
 pub(crate) mod classic;
 pub(crate) mod commongrams;
 pub(crate) mod core;

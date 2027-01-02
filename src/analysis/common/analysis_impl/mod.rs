@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 pub mod charfilter;
+pub mod cjk;
 pub mod classic;
 pub mod commongrams;
 pub mod core;

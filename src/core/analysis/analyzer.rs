@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::cjk::cjk_analyzer::CJKAnalyzer;
 use crate::analysis::common::analysis_impl::classic::classic_analyzer::ClassicAnalyzer;
 use crate::analysis::common::analysis_impl::core::keyword_analyzer::KeywordAnalyzer;
 use crate::analysis::common::analysis_impl::core::simple_analyzer::SimpleAnalyzer;
@@ -558,6 +559,7 @@ impl_from_for_enum!(
     ClassicAnalyzer => Classic,
     UAX29URLEmailAnalyzer => UAX29URLEmail,
     EnglishAnalyzer => English,
+    CJKAnalyzer => CJK,
 );
 #[cfg(test)]
 impl From<MockAnalyzer> for AnalyzerEnum {
@@ -585,6 +587,7 @@ pub enum AnalyzerEnum {
   /// Keeps recognized URLs and email addresses together during Unicode word segmentation.
   UAX29URLEmail(UAX29URLEmailAnalyzer),
   English(EnglishAnalyzer),
+  CJK(CJKAnalyzer),
   Custom(Box<dyn Analyzer>),
 }
 impl Default for AnalyzerEnum {
@@ -605,6 +608,7 @@ impl Closeable for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.close(),
       AnalyzerEnum::UAX29URLEmail(v) => v.close(),
       AnalyzerEnum::English(v) => v.close(),
+      AnalyzerEnum::CJK(v) => v.close(),
       AnalyzerEnum::Custom(v) => v.as_mut().close(),
     }
   }
@@ -628,6 +632,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.create_components(field),
       AnalyzerEnum::UAX29URLEmail(v) => v.create_components(field),
       AnalyzerEnum::English(v) => v.create_components(field),
+      AnalyzerEnum::CJK(v) => v.create_components(field),
       AnalyzerEnum::Custom(v) => v.create_components(field),
     }
   }
@@ -650,6 +655,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.stored_value(),
       AnalyzerEnum::UAX29URLEmail(v) => v.stored_value(),
       AnalyzerEnum::English(v) => v.stored_value(),
+      AnalyzerEnum::CJK(v) => v.stored_value(),
       AnalyzerEnum::Custom(v) => v.stored_value(),
     }
   }
@@ -669,6 +675,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::UAX29URLEmail(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::English(v) => v.normalize_from_ts(field_name, in_),
+      AnalyzerEnum::CJK(v) => v.normalize_from_ts(field_name, in_),
       AnalyzerEnum::Custom(v) => v.normalize_from_ts(field_name, in_),
     }
   }
@@ -688,6 +695,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.token_stream(field_name, input),
       AnalyzerEnum::UAX29URLEmail(v) => v.token_stream(field_name, input),
       AnalyzerEnum::English(v) => v.token_stream(field_name, input),
+      AnalyzerEnum::CJK(v) => v.token_stream(field_name, input),
       AnalyzerEnum::Custom(v) => v.token_stream(field_name, input),
     }
   }
@@ -707,6 +715,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::UAX29URLEmail(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::English(v) => v.token_stream_from_text(field_name, text),
+      AnalyzerEnum::CJK(v) => v.token_stream_from_text(field_name, text),
       AnalyzerEnum::Custom(v) => v.token_stream_from_text(field_name, text),
     }
   }
@@ -722,6 +731,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.normalize(field_name, text),
       AnalyzerEnum::UAX29URLEmail(v) => v.normalize(field_name, text),
       AnalyzerEnum::English(v) => v.normalize(field_name, text),
+      AnalyzerEnum::CJK(v) => v.normalize(field_name, text),
       AnalyzerEnum::Custom(v) => v.normalize(field_name, text),
     }
   }
@@ -737,6 +747,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::UAX29URLEmail(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::English(v) => v.init_reader(_filed_name, reader),
+      AnalyzerEnum::CJK(v) => v.init_reader(_filed_name, reader),
       AnalyzerEnum::Custom(v) => v.init_reader(_filed_name, reader),
     }
   }
@@ -752,6 +763,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::UAX29URLEmail(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::English(v) => v.init_reader_for_normalization(_filed_name, reader),
+      AnalyzerEnum::CJK(v) => v.init_reader_for_normalization(_filed_name, reader),
       AnalyzerEnum::Custom(v) => v.init_reader_for_normalization(_filed_name, reader),
     }
   }
@@ -767,6 +779,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.attribute_factory(field_name),
       AnalyzerEnum::UAX29URLEmail(v) => v.attribute_factory(field_name),
       AnalyzerEnum::English(v) => v.attribute_factory(field_name),
+      AnalyzerEnum::CJK(v) => v.attribute_factory(field_name),
       AnalyzerEnum::Custom(v) => v.attribute_factory(field_name),
     }
   }
@@ -782,6 +795,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::UAX29URLEmail(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::English(v) => v.get_position_increment_gap(field_name),
+      AnalyzerEnum::CJK(v) => v.get_position_increment_gap(field_name),
       AnalyzerEnum::Custom(v) => v.get_position_increment_gap(field_name),
     }
   }
@@ -797,6 +811,7 @@ impl Analyzer for AnalyzerEnum {
       AnalyzerEnum::Classic(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::UAX29URLEmail(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::English(v) => v.get_offset_gap(field_name),
+      AnalyzerEnum::CJK(v) => v.get_offset_gap(field_name),
       AnalyzerEnum::Custom(v) => v.get_offset_gap(field_name),
     }
   }
@@ -812,6 +827,7 @@ impl Analyzer for AnalyzerEnum {
       Self::Classic(v) => v.fmt_analyzer(f),
       Self::UAX29URLEmail(v) => v.fmt_analyzer(f),
       Self::English(v) => v.fmt_analyzer(f),
+      Self::CJK(v) => v.fmt_analyzer(f),
       Self::Custom(v) => v.fmt_analyzer(f),
     }
   }
@@ -1107,6 +1123,7 @@ impl TokenStreamComponents {
       },
       AnalyzerTokenStreams::English(ts) => ts.set_reader(reader)?,
       AnalyzerTokenStreams::EnglishWithExclusions(ts) => ts.set_reader(reader)?,
+      AnalyzerTokenStreams::CJK(ts) => ts.set_reader(reader)?,
       AnalyzerTokenStreams::UAX29URLEmail(ts) => {
         let src = &mut ts.base.input_mut().token_filter_base.input;
         src.set_max_token_length(self.max_token_length()?)?;

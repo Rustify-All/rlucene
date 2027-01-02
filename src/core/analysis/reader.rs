@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use crate::analysis::common::analysis_impl::charfilter::html_strip_char_filter::HTMLStripCharFilter;
 use crate::analysis::common::analysis_impl::charfilter::mapping_char_filter::MappingCharFilter;
+use crate::analysis::common::analysis_impl::cjk::cjk_width_char_filter::CJKWidthCharFilter;
 use crate::analysis::common::analysis_impl::pattern::pattern_replace_char_filter::PatternReplaceCharFilter;
 use crate::core::analysis::char_filter::CharFilter;
 #[cfg(test)]
@@ -167,6 +168,7 @@ pub enum ReaderEnum {
   Mapping(Box<MappingCharFilter>),
   HtmlStrip(Box<HTMLStripCharFilter>),
   PatternReplace(Box<PatternReplaceCharFilter>),
+  CJKWidth(Box<CJKWidthCharFilter>),
   #[cfg(test)]
   DummyCharFilter(DummyCharFilter),
   #[cfg(test)]
@@ -212,6 +214,7 @@ impl ReaderEnum {
       ReaderEnum::Mapping(r) => r.correct_offset(corrected),
       ReaderEnum::HtmlStrip(r) => r.correct_offset(corrected),
       ReaderEnum::PatternReplace(r) => r.correct_offset(corrected),
+      ReaderEnum::CJKWidth(r) => r.correct_offset(corrected),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => r.correct_offset(corrected),
       #[cfg(test)]
@@ -248,6 +251,7 @@ impl Reader for ReaderEnum {
       ReaderEnum::Mapping(r) => r.read(),
       ReaderEnum::HtmlStrip(r) => r.read(),
       ReaderEnum::PatternReplace(r) => r.read(),
+      ReaderEnum::CJKWidth(r) => r.read(),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => r.read(),
       #[cfg(test)]
@@ -280,6 +284,7 @@ impl Reader for ReaderEnum {
       ReaderEnum::Mapping(r) => Reader::close(r.as_mut()),
       ReaderEnum::HtmlStrip(r) => Reader::close(r.as_mut()),
       ReaderEnum::PatternReplace(r) => Reader::close(r.as_mut()),
+      ReaderEnum::CJKWidth(r) => Reader::close(r.as_mut()),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => CharFilter::close(r),
       #[cfg(test)]
@@ -307,6 +312,7 @@ impl ReaderEnum {
       ReaderEnum::Mapping(r) => buf.read_from(r.as_mut()),
       ReaderEnum::HtmlStrip(r) => buf.read_from(r.as_mut()),
       ReaderEnum::PatternReplace(r) => buf.read_from(r.as_mut()),
+      ReaderEnum::CJKWidth(r) => buf.read_from(r.as_mut()),
       #[cfg(test)]
       ReaderEnum::DummyCharFilter(r) => buf.read_from(r),
       #[cfg(test)]

@@ -21,6 +21,11 @@ use crate::analysis::common::analysis_impl::charfilter::{
   html_strip_char_filter_factory::HTMLStripCharFilterFactory,
   mapping_char_filter_factory::MappingCharFilterFactory,
 };
+use crate::analysis::common::analysis_impl::cjk::{
+  cjk_bigram_filter_factory::CJKBigramFilterFactory,
+  cjk_width_char_filter_factory::CJKWidthCharFilterFactory,
+  cjk_width_filter_factory::CJKWidthFilterFactory,
+};
 use crate::analysis::common::analysis_impl::classic::classic_filter_factory::ClassicFilterFactory;
 use crate::analysis::common::analysis_impl::commongrams::common_grams_filter_factory::CommonGramsFilterFactory;
 use crate::analysis::common::analysis_impl::commongrams::common_grams_query_filter_factory::CommonGramsQueryFilterFactory;
@@ -95,6 +100,9 @@ use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::char_filter_factory::CharFilterFactory;
 use crate::core::analysis::reader::{Reader, ReaderEnum};
+use crate::core::analysis::standard::{
+  standard_tokenizer::StandardTokenizer, standard_tokenizer_factory::StandardTokenizerFactory,
+};
 use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::token_stream::{AnalyzerTokenStreams, TokenStream};
 use crate::core::analysis::tokenizer_factory::TokenizerFactory;
@@ -129,12 +137,15 @@ fn test() -> Result<()> {
   do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(PathHierarchyTokenizerFactory::new_reverse)?)?;
   do_test_tokenizer(initialize(ClassicTokenizerFactory::new)?)?;
+  do_test_tokenizer(initialize(StandardTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(UAX29URLEmailTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(PatternTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(SimplePatternSplitTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(SimplePatternTokenizerFactory::new)?)?;
   do_test_tokenizer(initialize(WhitespaceTokenizerFactory::new)?)?;
 
+  do_test_token_filter(initialize(CJKBigramFilterFactory::new)?)?;
+  do_test_token_filter(initialize(CJKWidthFilterFactory::new)?)?;
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
   do_test_token_filter(initialize(FlattenGraphFilterFactory::new)?)?;
@@ -206,6 +217,7 @@ fn test() -> Result<()> {
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(UpperCaseFilterFactory::new)?)?;
+  do_test_char_filter(initialize(CJKWidthCharFilterFactory::new)?)?;
   do_test_char_filter(initialize(HTMLStripCharFilterFactory::new)?)?;
   do_test_char_filter(initialize(PatternReplaceCharFilterFactory::new)?)?;
   do_test_char_filter(inform(initialize(MappingCharFilterFactory::new)?)?)?;
@@ -314,6 +326,11 @@ impl<S: NGramTokenizerBase + Send + Sync + 'static> From<NGramTokenizer<S>>
 // tokenizers here so these checks exercise only the output of the tokenizer factories.
 impl From<ClassicTokenizer> for AnalyzerTokenStreams {
   fn from(tokenizer: ClassicTokenizer) -> Self {
+    Self::Custom(Box::new(tokenizer))
+  }
+}
+impl From<StandardTokenizer> for AnalyzerTokenStreams {
+  fn from(tokenizer: StandardTokenizer) -> Self {
     Self::Custom(Box::new(tokenizer))
   }
 }

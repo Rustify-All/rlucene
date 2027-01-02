@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::cjk::{
+  cjk_analyzer::CJKAnalyzerTS, cjk_width_filter::CJKWidthFilter,
+};
 use crate::analysis::common::analysis_impl::classic::classic_analyzer::ClassicAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::keyword_tokenizer::KeywordTokenizer;
 use crate::analysis::common::analysis_impl::core::simple_analyzer::SimpleAnalyzerTS;
@@ -373,7 +376,7 @@ macro_rules! analyzer_token_streams {
   };
 }
 
-analyzer_token_streams!(TokenStreamEnum12 {
+analyzer_token_streams!(TokenStreamEnum13 {
   builtins {
     Whitespace: A => WhitespaceAnalyzerTS,
     Standard: B => StandardAnalyzerTS,
@@ -384,15 +387,19 @@ analyzer_token_streams!(TokenStreamEnum12 {
     Classic: G => ClassicAnalyzerTS,
     UAX29URLEmail: H => UAX29URLEmailAnalyzerTS,
   }
-  // English stemming reads the keyword attribute outside the packed token layout.
+  // English stemming uses the keyword attribute. CJK needs snapshots for lookahead.
   direct {
     English: I => EnglishAnalyzerTS,
     EnglishWithExclusions: J => EnglishAnalyzerWithExclusionsTS,
+    CJK: K => CJKAnalyzerTS,
   }
   Dummy: DummyStream,
   Custom: CustomStream,
 });
 
+/// Retains the twelve-parameter spelling with the additional built-in language streams.
+pub type TokenStreamEnum12<A, B, C, D, E, F, G, H, I, J, K, L> =
+  TokenStreamEnum13<A, B, C, D, E, F, G, H, I, J, CJKAnalyzerTS, K, L>;
 /// Keeps the ten-parameter spelling with both built-in English chains.
 pub type TokenStreamEnum10<A, B, C, D, E, F, G, H, I, J> = TokenStreamEnum12<
   A,
@@ -440,9 +447,16 @@ fn visit_builtin_stream<S: BuiltinTokenStream, V: TokenStreamVisitor>(
   visitor.visit(stream)
 }
 
-type NormalizeTokenStreamEnum = TokenStreamEnum3<
+either_token_stream!(NormalizationStreams {
+  String: A,
+  LowerCase: B,
+  Cjk: C,
+  Custom: D
+});
+type NormalizeTokenStreamEnum = NormalizationStreams<
   crate::core::analysis::analyzer::StringTokenStream,
   LowerCaseFilter<Box<NormalizeTokenStream>>,
+  LowerCaseFilter<CJKWidthFilter<Box<NormalizeTokenStream>>>,
   CustomAnalyzerTokenStream,
 >;
 
@@ -457,6 +471,12 @@ impl From<crate::core::analysis::analyzer::StringTokenStream> for NormalizeToken
 impl From<LowerCaseFilter<Box<NormalizeTokenStream>>> for NormalizeTokenStream {
   fn from(v: LowerCaseFilter<Box<NormalizeTokenStream>>) -> Self {
     Self(NormalizeTokenStreamEnum::LowerCase(v))
+  }
+}
+
+impl From<LowerCaseFilter<CJKWidthFilter<Box<NormalizeTokenStream>>>> for NormalizeTokenStream {
+  fn from(v: LowerCaseFilter<CJKWidthFilter<Box<NormalizeTokenStream>>>) -> Self {
+    Self(NormalizeTokenStreamEnum::Cjk(v))
   }
 }
 
