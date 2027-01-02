@@ -28,4 +28,5 @@ pub(crate) mod pattern;
 pub(crate) mod reverse;
 pub(crate) mod shingle;
 pub(crate) mod sinks;
+pub(crate) mod synonym;
 pub(crate) mod util;

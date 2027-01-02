@@ -29,6 +29,7 @@ pub mod pattern;
 pub mod reverse;
 pub mod shingle;
 pub mod sinks;
+pub mod synonym;
 pub mod util;
 
 use crate::core::store::DataOutput;
@@ -43,7 +44,7 @@ use std::sync::Arc;
 
 /// Frozen bytes of an in-memory FST. Filters share the allocation and get independent reverse
 /// readers so one stream can seek without disturbing another.
-struct SharedBytes(Arc<Vec<u8>>);
+pub struct SharedBytes(Arc<Vec<u8>>);
 
 impl SharedBytes {
   /// Takes the contiguous buffer of a finished in-memory compiler. Other output modes cannot

@@ -15,6 +15,9 @@
  * limitations under the License.
  */
 use crate::analysis::common::analysis_impl::miscellaneous::limit_token_position_filter::LimitTokenPositionFilter;
+use crate::analysis::common::analysis_impl::synonym::{
+  synonym_filter::SynonymFilter, synonym_map::Builder,
+};
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::reader::StringReader;
 use crate::core::analysis::token_stream::TokenStream;
@@ -24,7 +27,6 @@ use crate::core::util::error::lucene_error::{LuceneErrorKind, Result};
 use crate::test_framework::core::analysis::base_token_stream_test_case::assert_token_stream_contents14;
 use crate::test_framework::core::analysis::base_token_stream_test_case::assert_token_stream_contents16;
 use crate::test_framework::core::analysis::mock_tokenizer::{MockTokenizer, WHITESPACE};
-use crate::test_framework::core::analysis::{canned_token_stream::CannedTokenStream, token};
 use crate::test_framework::core::util::lucene_test_case::random;
 
 #[allow(dead_code)] // for quick search
@@ -99,27 +101,24 @@ fn test_max_position2() -> Result<()> {
 #[test]
 fn test_max_position3_with_synomyms() -> Result<()> {
   for consume_all in [true, false] {
-    // SynonymFilter output for "one two three four five". "only" is at position 4.
-    let stream = CannedTokenStream::with_offset_pos_inc(
-      23,
-      0,
-      vec![
-        token::with_pos_inc("one", 1, 0, 3)?,
-        token::with_pos_inc("first", 0, 0, 3)?,
-        token::with_pos_inc("alpha", 0, 0, 3)?,
-        token::with_pos_inc("beguine", 0, 0, 3)?,
-        token::with_pos_inc("and", 0, 0, 3)?,
-        token::with_pos_inc("two", 1, 4, 7)?,
-        token::with_pos_inc("indubitably", 0, 4, 7)?,
-        token::with_pos_inc("dopple", 0, 4, 7)?,
-        token::with_pos_inc("three", 1, 8, 13)?,
-        token::with_pos_inc("single", 0, 8, 13)?,
-        token::with_pos_inc("ganger", 0, 8, 13)?,
-        token::with_pos_inc("four", 1, 14, 18)?,
-        token::with_pos_inc("only", 0, 14, 18)?,
-        token::with_pos_inc("five", 1, 19, 23)?,
-      ],
+    let mut tokenizer =
+      MockTokenizer::with_default_max_token_length(random(), WHITESPACE.clone(), false);
+    tokenizer.set_reader("one two three four five".into())?;
+    tokenizer.set_enable_checks(consume_all);
+    let mut builder = Builder::with_dedup(true)?;
+    builder.add("one", "first", true)?;
+    builder.add("one", "alpha", true)?;
+    builder.add("one", "beguine", true)?;
+    let mut multi_word_chars_ref = String::new();
+    Builder::join(
+      &["and", "indubitably", "single", "only"],
+      &mut multi_word_chars_ref,
     );
+    builder.add("one", &multi_word_chars_ref, true)?;
+    Builder::join(&["dopple", "ganger"], &mut multi_word_chars_ref);
+    builder.add("two", &multi_word_chars_ref, true)?;
+    let synonym_map = builder.build()?;
+    let stream = SynonymFilter::new(tokenizer, synonym_map, true)?;
     let mut stream = LimitTokenPositionFilter::with_consume_all_tokens(stream, 3, consume_all)?;
     assert_token_stream_contents14(
       &mut stream,
