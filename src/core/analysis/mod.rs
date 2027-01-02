@@ -609,6 +609,7 @@ pub mod character_utils;
 pub mod delegating_analyzer_wrapper;
 pub mod dummy;
 pub mod filtering_token_filter;
+pub mod graph_token_filter;
 pub(crate) mod lower_case_filter;
 pub mod pattern;
 pub mod reader;

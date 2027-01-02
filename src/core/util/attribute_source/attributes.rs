@@ -1060,6 +1060,14 @@ impl AttributeSource for Attributes {
 }
 
 impl TokenStreamAttributes for Attributes {
+  fn clone_attributes(&self) -> Result<Self> {
+    Attributes::clone_attributes(self)
+  }
+
+  fn copy_attributes_to(&self, target: &mut Self) -> Result<()> {
+    self.copy_to(target)
+  }
+
   fn capture_state(&self) -> Result<Option<State>> {
     Attributes::capture_state(self)
   }
@@ -1145,6 +1153,14 @@ impl TokenStreamAttributes for Attributes {
 }
 
 impl TokenStreamAttributes for PackedTokenAttribute {
+  fn clone_attributes(&self) -> Result<Self> {
+    Ok(self.clone())
+  }
+
+  fn copy_attributes_to(&self, target: &mut Self) -> Result<()> {
+    AttributeImpl::copy_to(self, target)
+  }
+
   fn capture_state(&self) -> Result<Option<State>> {
     // One packed implementation holds all the attributes of this source. Snapshot it once for all
     // its interfaces.

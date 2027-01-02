@@ -19,6 +19,8 @@ use crate::analysis::common::analysis_impl::charfilter::{
   mapping_char_filter_factory::MappingCharFilterFactory,
 };
 use crate::analysis::common::analysis_impl::classic::classic_filter_factory::ClassicFilterFactory;
+use crate::analysis::common::analysis_impl::commongrams::common_grams_filter_factory::CommonGramsFilterFactory;
+use crate::analysis::common::analysis_impl::commongrams::common_grams_query_filter_factory::CommonGramsQueryFilterFactory;
 use crate::analysis::common::analysis_impl::classic::classic_tokenizer::ClassicTokenizer;
 use crate::analysis::common::analysis_impl::classic::classic_tokenizer_factory::ClassicTokenizerFactory;
 use crate::analysis::common::analysis_impl::core::{
@@ -80,6 +82,8 @@ use crate::analysis::common::analysis_impl::pattern::simple_pattern_split_tokeni
 use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer::SimplePatternTokenizer;
 use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer_factory::SimplePatternTokenizerFactory;
 use crate::analysis::common::analysis_impl::reverse::reverse_string_filter_factory::ReverseStringFilterFactory;
+use crate::analysis::common::analysis_impl::shingle::fixed_shingle_filter_factory::FixedShingleFilterFactory;
+use crate::analysis::common::analysis_impl::shingle::shingle_filter_factory::ShingleFilterFactory;
 use crate::analysis::common::analysis_impl::util::elision_filter_factory::ElisionFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::concatenate_graph_filter_factory::ConcatenateGraphFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::word_delimiter_filter_factory::WordDelimiterFilterFactory;
@@ -132,6 +136,8 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
   do_test_token_filter(initialize(FlattenGraphFilterFactory::new)?)?;
   do_test_token_filter(initialize(PorterStemFilterFactory::new)?)?;
+  do_test_token_filter(initialize(FixedShingleFilterFactory::new)?)?;
+  do_test_token_filter(initialize(ShingleFilterFactory::new)?)?;
   do_test_token_filter(initialize(EdgeNGramFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(ElisionFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(LowerCaseFilterFactory::new)?)?;
@@ -182,6 +188,8 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(MinHashFilterFactory::new)?)?;
   do_test_token_filter(initialize(NGramFilterFactory::new)?)?;
   do_test_token_filter(initialize(ClassicFilterFactory::new)?)?;
+  do_test_token_filter(inform(initialize(CommonGramsFilterFactory::new)?)?)?;
+  do_test_token_filter(inform(initialize(CommonGramsQueryFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(PatternCaptureGroupFilterFactory::new)?)?;
   do_test_token_filter(initialize(PatternReplaceFilterFactory::new)?)?;
   do_test_token_filter(initialize(ConcatenateGraphFilterFactory::new)?)?;

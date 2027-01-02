@@ -18,6 +18,8 @@ pub(crate) mod standard;
 mod test_analyzer_wrapper;
 mod test_character_utils;
 pub(crate) mod test_delegating_analyzer_wrapper;
+mod test_graph_token_filter;
+mod test_graph_tokenizers;
 mod test_token;
 mod test_whitespace_analyzer;
 pub(crate) mod token_attributes;

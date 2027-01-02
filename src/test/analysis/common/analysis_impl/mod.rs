@@ -16,6 +16,7 @@
  */
 pub(crate) mod charfilter;
 pub(crate) mod classic;
+pub(crate) mod commongrams;
 pub(crate) mod core;
 pub(crate) mod email;
 pub(crate) mod en;
@@ -25,4 +26,6 @@ pub(crate) mod ngram;
 pub(crate) mod path;
 pub(crate) mod pattern;
 pub(crate) mod reverse;
+pub(crate) mod shingle;
+pub(crate) mod sinks;
 pub(crate) mod util;

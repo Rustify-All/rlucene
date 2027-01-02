@@ -16,6 +16,7 @@
  */
 pub mod charfilter;
 pub mod classic;
+pub mod commongrams;
 pub mod core;
 pub mod email;
 pub mod en;
@@ -26,6 +27,8 @@ pub mod ngram;
 pub mod path;
 pub mod pattern;
 pub mod reverse;
+pub mod shingle;
+pub mod sinks;
 pub mod util;
 
 use crate::core::store::DataOutput;

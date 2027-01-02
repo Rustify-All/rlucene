@@ -59,6 +59,23 @@ pub trait TokenStreamAttributes: AttributeSource {
     Err(LuceneError::unsupported_operation("capture_state"))
   }
 
+  /// Clone the attributes, including their bindings, for filters that need
+  /// to inspect or edit tokens in a lookahead window.
+  fn clone_attributes(&self) -> Result<Self>
+  where
+    Self: Sized,
+  {
+    Err(LuceneError::unsupported_operation("clone_attributes"))
+  }
+
+  /// Refresh an existing window slot without replacing its term buffer.
+  fn copy_attributes_to(&self, target: &mut Self) -> Result<()>
+  where
+    Self: Sized,
+  {
+    target.restore_state(self.capture_state()?.as_ref())
+  }
+
   /// Restores previously captured values into compatible attributes. Sources that do not
   /// implement snapshots return an unsupported-operation error.
   fn restore_state(&mut self, _state: Option<&State>) -> Result<()> {
