@@ -110,6 +110,7 @@ pub mod ref_count;
 pub mod resource_loader;
 pub mod resource_loader_aware;
 pub mod roaring_doc_id_set;
+pub mod rolling_buffer;
 pub mod selector;
 pub mod sloppy_math;
 pub mod small_float;

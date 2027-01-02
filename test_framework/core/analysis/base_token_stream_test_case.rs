@@ -32,12 +32,14 @@ use crate::core::analysis::token_attributes::{
 };
 use crate::core::analysis::token_stream::AnalyzerTokenStreams;
 use crate::core::analysis::token_stream::TokenStream;
+use crate::core::analysis::token_stream_to_automaton::{POS_SEP, TokenStreamToAutomaton};
 use crate::core::document::document::Document;
 use crate::core::document::field::Field;
 use crate::core::document::field_type::FieldType;
 use crate::core::document::fields::Fields;
 use crate::core::document::text_field::TYPE_NOT_STORED;
 use crate::core::index::BytesRef;
+use crate::core::index::bytes_ref_builder::BytesRefBuilder;
 use crate::core::index::index_options::IndexOptions;
 use crate::core::index::indexable_field_type::IndexableFieldType;
 use crate::core::search::boost_attribute;
@@ -50,16 +52,18 @@ use crate::core::util::attribute_source::{
 use crate::core::util::clone::TryClone;
 use crate::core::util::close::{Closeable, CloseableRef};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
+use crate::core::util::fst_impl::util::Util;
 use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::analysis::mock_char_filter::MockCharFilter;
 use crate::test_framework::core::analysis::mock_reader_wrapper::MockReaderWrapper;
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
+use crate::test_framework::core::util::automaton::automaton_test_util::AutomatonTestUtil;
 use crate::test_framework::core::util::lucene_test_case::{
   create_temp_dir_with_prefix, new_fs_directory, random_from_seed, rarely,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
 use rand::{Rng, RngExt};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Barrier};
@@ -1813,4 +1817,62 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
     field.set_reader_value(maybe_filter(replay_reader())?)?;
   }
   Ok(())
+}
+
+/// Check the complete set of strings accepted by the analyzer's token graph.
+pub fn assert_graph_strings<A: Analyzer>(
+  analyzer: &A,
+  text: &str,
+  expected: &[&str],
+) -> Result<()> {
+  check_analysis_consistency2(
+    &mut crate::test_framework::core::util::lucene_test_case::random(),
+    analyzer,
+    true,
+    text,
+    true,
+  )?;
+  let mut stream = analyzer.token_stream("dummy", text.into())?;
+  let result = assert_graph_strings_stream(&mut *stream, expected);
+  IOUtils::use_or_suppress_result(result, stream.close())
+}
+
+/// Enumerate every path in an already initialized token stream.
+pub fn assert_graph_strings_stream<T: TokenStream>(
+  stream: &mut T,
+  expected: &[&str],
+) -> Result<()> {
+  let actual = get_graph_strings_stream(stream)?;
+  let expected_set: HashSet<_> = expected.iter().copied().collect();
+  for path in &actual {
+    assert!(
+      expected_set.contains(path.as_str()),
+      "Analyzer created unexpected string path: {path}\nexpected: {expected_set:?}\nactual: {actual:?}"
+    );
+  }
+  for &path in expected {
+    assert!(
+      actual.contains(path),
+      "Missing string path: {path}\nexpected: {expected_set:?}\nactual: {actual:?}"
+    );
+  }
+  Ok(())
+}
+
+pub fn get_graph_strings<A: Analyzer>(analyzer: &A, text: &str) -> Result<HashSet<String>> {
+  let mut stream = analyzer.token_stream("dummy", text.into())?;
+  let result = get_graph_strings_stream(&mut *stream);
+  IOUtils::use_or_suppress_result(result, stream.close())
+}
+
+pub fn get_graph_strings_stream<T: TokenStream>(stream: &mut T) -> Result<HashSet<String>> {
+  let automaton = TokenStreamToAutomaton::new().to_automaton(stream)?;
+  let paths = AutomatonTestUtil::get_finite_strings_recursive(&automaton, -1)?;
+  let mut scratch = BytesRefBuilder::<Vec<u8>>::new();
+  let mut strings = HashSet::with_capacity(paths.len());
+  for path in paths {
+    let bytes = Util::to_bytes_ref(&path, &mut scratch)?;
+    strings.insert(bytes.utf8_to_string()?.replace(POS_SEP as u8 as char, " "));
+  }
+  Ok(strings)
 }

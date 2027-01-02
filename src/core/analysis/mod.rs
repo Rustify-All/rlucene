@@ -598,6 +598,7 @@
 pub mod abstract_analysis_factory;
 pub mod analyzer;
 pub mod analyzer_wrapper;
+pub mod automaton_to_token_stream;
 pub mod caching_token_filter;
 pub(crate) mod char_array_map;
 pub mod char_array_set;
@@ -619,6 +620,7 @@ pub mod token_attributes;
 pub mod token_filter;
 pub mod token_filter_factory;
 pub mod token_stream;
+pub mod token_stream_to_automaton;
 pub mod tokenizer;
 pub mod tokenizer_factory;
 pub mod util;

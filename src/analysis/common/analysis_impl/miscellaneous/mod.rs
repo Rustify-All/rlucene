@@ -18,6 +18,8 @@
 pub mod ascii_folding_filter;
 pub mod codepoint_count_filter;
 pub mod codepoint_count_filter_factory;
+pub mod concatenate_graph_filter;
+pub mod concatenate_graph_filter_factory;
 pub mod concatenating_token_stream;
 pub mod empty_token_stream;
 pub mod fix_broken_offsets_filter;
@@ -93,3 +95,8 @@ pub mod stemmer_override_filter;
 pub mod stemmer_override_filter_factory;
 pub mod type_as_synonym_filter;
 pub mod type_as_synonym_filter_factory;
+pub mod word_delimiter_filter;
+pub mod word_delimiter_filter_factory;
+pub mod word_delimiter_graph_filter;
+pub mod word_delimiter_graph_filter_factory;
+pub mod word_delimiter_iterator;

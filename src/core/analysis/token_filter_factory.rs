@@ -19,7 +19,9 @@ use crate::core::analysis::token_stream::TokenStream;
 /// Creates filters for analysis and normalization.
 pub trait TokenFilterFactory {
   /// Token stream produced during analysis.
-  type Stream<T: TokenStream>: TokenStream<Attrs = T::Attrs>;
+  /// Most filters share the input attributes. Graph concatenation builds a
+  /// new stream and exposes its own term bytes and position attributes.
+  type Stream<T: TokenStream>: TokenStream;
   /// Token stream produced during normalization.
   type Normalized<T: TokenStream>: TokenStream<Attrs = T::Attrs>;
 

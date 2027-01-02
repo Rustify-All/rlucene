@@ -14,7 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 
 use bit_set::BitSet;
 
@@ -26,15 +26,18 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ints_ref::IntsRef;
 use crate::core::util::ints_ref_builder::IntsRefBuilder;
 
+/// Path iterator that borrows its automaton.
+pub type FiniteStringsIterator<'a> = FiniteStringsIteratorImpl<&'a Automaton>;
+
 /// Enumerates paths accepted by an automaton. Cycles may produce an error,
 /// but detection is not guaranteed. The iteration order can change across
 /// releases. Different paths through an NFA can yield the same string.
 /// An accepting start state with outgoing transitions can also yield the
 /// empty string twice, on entry and when its last path has been explored.
 #[derive(Debug)]
-pub struct FiniteStringsIterator<'a> {
+pub struct FiniteStringsIteratorImpl<A> {
   /// Automaton to create finite string from.
-  a: &'a Automaton,
+  a: A,
   /// Stop on reaching this destination even if it has outgoing transitions.
   /// Use `-1` to rely on acceptance alone.
   end_state: i32,
@@ -48,17 +51,18 @@ pub struct FiniteStringsIterator<'a> {
   emit_empty_string: bool,
 }
 
-impl<'a> FiniteStringsIterator<'a> {
+impl<A: Borrow<Automaton>> FiniteStringsIteratorImpl<A> {
   /// Constructs an iterator for all finite strings of the automaton starting
   /// from 0
-  pub fn new(a: &'a Automaton) -> Result<Self> {
+  pub fn new(a: A) -> Result<Self> {
     Self::with_start_end(a, 0, -1)
   }
 
   /// Starts at `start_state`. Reaching `end_state` after a transition yields
   /// the current string and stops that path, even if the state does not accept.
   /// Other accepting states still contribute strings. Use `-1` for no such stop.
-  pub fn with_start_end(a: &'a Automaton, start_state: i32, end_state: i32) -> Result<Self> {
+  pub fn with_start_end(automaton: A, start_state: i32, end_state: i32) -> Result<Self> {
+    let a = automaton.borrow();
     let num_states = a.get_num_states();
     let mut nodes = Vec::new();
     let mut path_states = BitSet::new();
@@ -78,7 +82,7 @@ impl<'a> FiniteStringsIterator<'a> {
     }
 
     Ok(Self {
-      a,
+      a: automaton,
       end_state,
       path_states,
       string,
@@ -115,12 +119,12 @@ impl<'a> FiniteStringsIterator<'a> {
       let node = &mut self.nodes[depth - 1];
 
       // Get next label leaving current node
-      let label = node.next_label(self.a);
+      let label = node.next_label(self.a.borrow());
       if label != -1 {
         self.string.set_int_at(depth - 1, label);
 
         let to = node.to;
-        if self.a.get_num_transitions_with_state(to) != 0 && to != self.end_state {
+        if self.a.borrow().get_num_transitions_with_state(to) != 0 && to != self.end_state {
           // The destination has outgoing transitions. Check for a cycle before descending.
           if self.path_states.contains(to as usize) {
             return Err(LuceneError::illegal_argument("automaton has cycles"));
@@ -128,11 +132,11 @@ impl<'a> FiniteStringsIterator<'a> {
           self.path_states.insert(to as usize);
           // Push node onto stack:
           self.grow_stack(depth)?;
-          self.nodes[depth].reset_state(self.a, to);
+          self.nodes[depth].reset_state(self.a.borrow(), to);
           depth += 1;
           self.string.set_length(depth);
           self.string.grow(depth)?;
-        } else if self.end_state == to || self.a.is_accept(to) {
+        } else if self.end_state == to || self.a.borrow().is_accept(to) {
           // Yield the current string at the requested end state or an accepting leaf.
           return Ok(Some(Cow::Borrowed(self.string.get())));
         }
@@ -145,7 +149,7 @@ impl<'a> FiniteStringsIterator<'a> {
         depth -= 1;
         self.string.set_length(depth);
 
-        if self.a.is_accept(state) {
+        if self.a.borrow().is_accept(state) {
           // After exploring all extensions, yield this state's prefix if it is accepted.
           return Ok(Some(Cow::Borrowed(self.string.get())));
         }

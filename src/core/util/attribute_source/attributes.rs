@@ -195,6 +195,28 @@ impl Attributes {
       .downcast_mut()
   }
 
+  /// Borrows two distinct implementations. Several keys can share one implementation,
+  /// in which case a pair of mutable references cannot be returned.
+  pub(crate) fn get_attributes_mut<A: 'static, B: 'static>(
+    &mut self,
+    first: AttributeKey,
+    second: AttributeKey,
+  ) -> Option<(&mut A, &mut B)> {
+    let indices = [
+      self.implementation_index(first)?,
+      self.implementation_index(second)?,
+    ];
+    let [a, b] = self
+      .implementations
+      .as_mut_slice()
+      .get_disjoint_mut(indices)
+      .ok()?;
+    Some((
+      a.as_any_mut().downcast_mut()?,
+      b.as_any_mut().downcast_mut()?,
+    ))
+  }
+
   /// Removes all attribute keys and their implementations.
   pub fn remove_all_attributes(&mut self) {
     self.interfaces.clear();
@@ -628,18 +650,21 @@ impl Attributes {
 
   #[cfg(test)]
   pub fn get_and_reset_clear_called(&mut self) -> Result<bool> {
-    match self.implementations.first_mut() {
-      Some(Implementation::PackedToken { attribute, .. }) => {
-        Ok(attribute.get_and_reset_clear_called())
-      },
-      Some(Implementation::BytesTerm(attribute)) => Ok(attribute.get_and_reset_clear_called()),
-      Some(Implementation::RandomTokenStream(attribute)) => {
-        Ok(attribute.get_and_reset_clear_called())
-      },
-      _ => Err(LuceneError::unsupported_operation(
-        "no check-clear attribute",
-      )),
-    }
+    // A custom term attribute can be registered before the token carrying the clear marker.
+    self
+      .implementations
+      .iter_mut()
+      .find_map(|implementation| match implementation {
+        Implementation::PackedToken { attribute, .. } => {
+          Some(attribute.get_and_reset_clear_called())
+        },
+        Implementation::BytesTerm(attribute) => Some(attribute.get_and_reset_clear_called()),
+        Implementation::RandomTokenStream(attribute) => {
+          Some(attribute.get_and_reset_clear_called())
+        },
+        Implementation::Custom(_) => None,
+      })
+      .ok_or_else(|| LuceneError::unsupported_operation("no check-clear attribute"))
   }
 }
 

@@ -18,6 +18,8 @@
 
 pub mod decimal_digit_filter;
 pub mod decimal_digit_filter_factory;
+pub mod flatten_graph_filter;
+pub mod flatten_graph_filter_factory;
 pub mod keyword_analyzer;
 pub mod keyword_tokenizer;
 pub mod keyword_tokenizer_factory;

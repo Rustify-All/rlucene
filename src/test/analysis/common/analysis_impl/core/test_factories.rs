@@ -23,6 +23,7 @@ use crate::analysis::common::analysis_impl::classic::classic_tokenizer::ClassicT
 use crate::analysis::common::analysis_impl::classic::classic_tokenizer_factory::ClassicTokenizerFactory;
 use crate::analysis::common::analysis_impl::core::{
   decimal_digit_filter_factory::DecimalDigitFilterFactory,
+  flatten_graph_filter_factory::FlattenGraphFilterFactory,
   keyword_tokenizer_factory::KeywordTokenizerFactory, letter_tokenizer::LetterTokenizer,
   letter_tokenizer_factory::LetterTokenizerFactory,
   lower_case_filter_factory::LowerCaseFilterFactory, stop_filter_factory::StopFilterFactory,
@@ -80,12 +81,15 @@ use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer::S
 use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer_factory::SimplePatternTokenizerFactory;
 use crate::analysis::common::analysis_impl::reverse::reverse_string_filter_factory::ReverseStringFilterFactory;
 use crate::analysis::common::analysis_impl::util::elision_filter_factory::ElisionFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::concatenate_graph_filter_factory::ConcatenateGraphFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::word_delimiter_filter_factory::WordDelimiterFilterFactory;
+use crate::analysis::common::analysis_impl::miscellaneous::word_delimiter_graph_filter_factory::WordDelimiterGraphFilterFactory;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::char_filter_factory::CharFilterFactory;
 use crate::core::analysis::reader::{Reader, ReaderEnum};
 use crate::core::analysis::token_filter_factory::TokenFilterFactory;
-use crate::core::analysis::token_stream::AnalyzerTokenStreams;
+use crate::core::analysis::token_stream::{AnalyzerTokenStreams, TokenStream};
 use crate::core::analysis::tokenizer_factory::TokenizerFactory;
 use crate::core::analysis::util::char_tokenizer::CharTokenizer;
 use crate::core::util::attribute_source::Attributes;
@@ -126,6 +130,7 @@ fn test() -> Result<()> {
 
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
+  do_test_token_filter(initialize(FlattenGraphFilterFactory::new)?)?;
   do_test_token_filter(initialize(PorterStemFilterFactory::new)?)?;
   do_test_token_filter(initialize(EdgeNGramFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(ElisionFilterFactory::new)?)?)?;
@@ -175,6 +180,9 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(ClassicFilterFactory::new)?)?;
   do_test_token_filter(initialize(PatternCaptureGroupFilterFactory::new)?)?;
   do_test_token_filter(initialize(PatternReplaceFilterFactory::new)?)?;
+  do_test_token_filter(initialize(ConcatenateGraphFilterFactory::new)?)?;
+  do_test_token_filter(inform(initialize(WordDelimiterFilterFactory::new)?)?)?;
+  do_test_token_filter(inform(initialize(WordDelimiterGraphFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(PatternTypingFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(ReverseStringFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
@@ -201,7 +209,7 @@ where
 fn do_test_token_filter<F>(factory: Option<F>) -> Result<()>
 where
   F: TokenFilterFactory + Send + Sync + 'static,
-  F::Stream<MockTokenizer<StdRng>>: Send + Sync + 'static,
+  F::Stream<MockTokenizer<StdRng>>: TokenStream<Attrs = Attributes> + Send + Sync + 'static,
 {
   if let Some(factory) = factory {
     // Exercise the token filter after the test tokenizer.
@@ -395,7 +403,7 @@ where
 impl<F> Analyzer for FactoryAnalyzer<AssertingTokenizer, F, ()>
 where
   F: TokenFilterFactory + Send + Sync,
-  F::Stream<MockTokenizer<StdRng>>: Send + Sync + 'static,
+  F::Stream<MockTokenizer<StdRng>>: TokenStream<Attrs = Attributes> + Send + Sync + 'static,
 {
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
     let tf = self.tokenizer.create_with_att(new_attribute_factory()?)?;

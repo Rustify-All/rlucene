@@ -466,6 +466,19 @@ impl Util {
     AV1: SharedAccessVec<i32>,
     AV2: SharedAccessVec<u8> + WritableVec<u8>,
   {
+    Self::write_bytes_ref(input, scratch)?;
+    Ok(scratch.get_bytes_owner())
+  }
+
+  /// Writes byte labels into a builder that retains its buffer for the next term.
+  pub(crate) fn write_bytes_ref<AV1, AV2>(
+    input: &IntsRef<AV1>,
+    scratch: &mut BytesRefBuilder<AV2>,
+  ) -> Result<()>
+  where
+    AV1: SharedAccessVec<i32>,
+    AV2: SharedAccessVec<u8> + WritableVec<u8>,
+  {
     scratch.grow(input.length)?;
     for i in 0..input.length {
       input.ints.access(|v| {
@@ -476,7 +489,7 @@ impl Util {
       })
     }
     scratch.set_length(input.length);
-    Ok(scratch.get_bytes_owner())
+    Ok(())
   }
 
   /// Writes the first arc with a label greater than or equal to `label` into `arc`.

@@ -14,16 +14,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 
 use crate::core::util::automation::automaton::Automaton;
-use crate::core::util::automation::finite_strings_iterator::FiniteStringsIterator;
 #[cfg(test)]
 use crate::core::util::automation::finite_strings_iterator::FiniteStringsIteratorBase;
+use crate::core::util::automation::finite_strings_iterator::FiniteStringsIteratorImpl;
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::ints_ref::IntsRef;
-/// [`FiniteStringsIterator`] that limits the number of iterated accepted
+/// Limited iterator that borrows its automaton.
+pub type LimitedFiniteStringsIterator<'a> = LimitedFiniteStringsIteratorImpl<&'a Automaton>;
+
+/// [`FiniteStringsIteratorImpl`] that limits the number of iterated accepted
 /// strings. If more than `limit` strings are accepted, only the first `limit`
 /// strings found are returned.
 ///
@@ -33,18 +36,18 @@ use crate::core::util::ints_ref::IntsRef;
 /// Be aware that the iteration order is implementation dependent and may change
 /// across releases.
 #[derive(Debug)]
-pub struct LimitedFiniteStringsIterator<'a> {
+pub struct LimitedFiniteStringsIteratorImpl<A> {
   /// Maximum number of finite strings to create.
   limit: i32,
   /// Number of generated finite strings.
   count: i32,
-  base: FiniteStringsIterator<'a>,
+  base: FiniteStringsIteratorImpl<A>,
 }
-impl<'a> LimitedFiniteStringsIterator<'a> {
+impl<A: Borrow<Automaton>> LimitedFiniteStringsIteratorImpl<A> {
   /// Enumerates at most `limit` strings accepted by `automaton`. A limit of
   /// `-1` uses the largest representable count, `i32::MAX`. Other nonpositive
   /// limits return an error.
-  pub fn new(automaton: &'a Automaton, limit: i32) -> Result<Self> {
+  pub fn new(automaton: A, limit: i32) -> Result<Self> {
     if limit != -1 && limit <= 0 {
       return Err(LuceneError::illegal_argument(format!(
         "limit must be -1 (which means no limit), or > 0; got: {limit}"
@@ -54,7 +57,7 @@ impl<'a> LimitedFiniteStringsIterator<'a> {
     Ok(Self {
       limit: if limit > 0 { limit } else { i32::MAX },
       count: 0,
-      base: FiniteStringsIterator::new(automaton)?,
+      base: FiniteStringsIteratorImpl::new(automaton)?,
     })
   }
 
