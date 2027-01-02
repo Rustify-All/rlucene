@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub mod boost;
 pub mod charfilter;
 pub mod cjk;
 pub mod classic;
@@ -27,6 +28,8 @@ pub mod miscellaneous;
 pub mod ngram;
 pub mod path;
 pub mod pattern;
+pub mod payloads;
+pub mod query;
 pub mod reverse;
 pub mod shingle;
 pub mod sinks;

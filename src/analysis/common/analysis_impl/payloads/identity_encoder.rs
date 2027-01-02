@@ -1,0 +1,61 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+use super::payload_encoder::{PayloadEncoder, range};
+use crate::core::index::BytesRef;
+use crate::core::util::error::lucene_error::Result;
+
+/// Encodes a term suffix with UTF-8 or a caller-provided character encoding.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IdentityEncoder<C = Utf8> {
+  charset: C,
+}
+
+pub trait Charset {
+  fn encode_chars(&self, chars: &[char]) -> Result<Vec<u8>>;
+}
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Utf8;
+impl Charset for Utf8 {
+  fn encode_chars(&self, chars: &[char]) -> Result<Vec<u8>> {
+    Ok(chars.iter().collect::<String>().into_bytes())
+  }
+}
+impl<F: Fn(&[char]) -> Result<Vec<u8>>> Charset for F {
+  fn encode_chars(&self, chars: &[char]) -> Result<Vec<u8>> {
+    self(chars)
+  }
+}
+
+impl IdentityEncoder {
+  pub fn new() -> Self {
+    Self::default()
+  }
+  pub fn with_charset<C: Charset>(charset: C) -> IdentityEncoder<C> {
+    IdentityEncoder { charset }
+  }
+}
+impl<C: Charset> PayloadEncoder for IdentityEncoder<C> {
+  fn encode_range(
+    &self,
+    buffer: &[char],
+    offset: usize,
+    length: usize,
+  ) -> Result<BytesRef<Vec<u8>>> {
+    let bytes = self.charset.encode_chars(range(buffer, offset, length)?)?;
+    Ok(BytesRef::from_bytes(bytes))
+  }
+}

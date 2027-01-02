@@ -23,6 +23,7 @@ use crate::core::analysis::token_stream::{NormalizeTokenStream, TokenStream};
 use crate::core::util::attribute_source::Attributes;
 use crate::core::util::automation::character_run_automaton::CharacterRunAutomaton;
 use crate::core::util::error::lucene_error::Result;
+use crate::test_framework::core::analysis::base_token_stream_test_case::new_attribute_factory;
 use crate::test_framework::core::analysis::mock_fixed_length_payload_filter::MockFixedLengthPayloadFilter;
 use crate::test_framework::core::analysis::mock_lower_case_filter::MockLowerCaseFilter;
 pub(crate) use crate::test_framework::core::analysis::mock_token_filter::MockTokenFilter;
@@ -201,8 +202,9 @@ impl MockAnalyzer {
 }
 impl Analyzer for MockAnalyzer {
   fn create_components(&self, field: &str) -> Result<TokenStreamComponents> {
-    let mut tokenizer = MockTokenizer::with_automaton(
+    let mut tokenizer = MockTokenizer::with_automaton_and_att(
       self.next_tokenizer_random(),
+      new_attribute_factory()?,
       self.run_automaton.clone(),
       self.lower_case,
       self.max_token_length,

@@ -17,6 +17,7 @@
 use crate::analysis::common::analysis_impl::en::english_minimal_stem_filter_factory::EnglishMinimalStemFilterFactory;
 use crate::analysis::common::analysis_impl::en::english_possessive_filter_factory::EnglishPossessiveFilterFactory;
 use crate::analysis::common::analysis_impl::en::k_stem_filter_factory::KStemFilterFactory;
+use crate::analysis::common::analysis_impl::boost::delimited_boost_token_filter_factory::DelimitedBoostTokenFilterFactory;
 use crate::analysis::common::analysis_impl::charfilter::{
   html_strip_char_filter_factory::HTMLStripCharFilterFactory,
   mapping_char_filter_factory::MappingCharFilterFactory,
@@ -89,6 +90,10 @@ use crate::analysis::common::analysis_impl::pattern::simple_pattern_split_tokeni
 use crate::analysis::common::analysis_impl::pattern::simple_pattern_split_tokenizer_factory::SimplePatternSplitTokenizerFactory;
 use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer::SimplePatternTokenizer;
 use crate::analysis::common::analysis_impl::pattern::simple_pattern_tokenizer_factory::SimplePatternTokenizerFactory;
+use crate::analysis::common::analysis_impl::payloads::delimited_payload_token_filter_factory::DelimitedPayloadTokenFilterFactory;
+use crate::analysis::common::analysis_impl::payloads::numeric_payload_token_filter_factory::NumericPayloadTokenFilterFactory;
+use crate::analysis::common::analysis_impl::payloads::token_offset_payload_token_filter_factory::TokenOffsetPayloadTokenFilterFactory;
+use crate::analysis::common::analysis_impl::payloads::type_as_payload_token_filter_factory::TypeAsPayloadTokenFilterFactory;
 use crate::analysis::common::analysis_impl::reverse::reverse_string_filter_factory::ReverseStringFilterFactory;
 use crate::analysis::common::analysis_impl::shingle::fixed_shingle_filter_factory::FixedShingleFilterFactory;
 use crate::analysis::common::analysis_impl::shingle::shingle_filter_factory::ShingleFilterFactory;
@@ -149,7 +154,6 @@ fn test() -> Result<()> {
 
   do_test_token_filter(initialize(CJKBigramFilterFactory::new)?)?;
   do_test_token_filter(initialize(CJKWidthFilterFactory::new)?)?;
-  // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
   do_test_token_filter(initialize(FlattenGraphFilterFactory::new)?)?;
   do_test_token_filter(initialize(EnglishMinimalStemFilterFactory::new)?)?;
@@ -195,8 +199,13 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(ASCIIFoldingFilterFactory::new)?)?;
   do_test_token_filter(initialize(CapitalizationFilterFactory::new)?)?;
   do_test_token_filter(initialize(DateRecognizerFilterFactory::new)?)?;
-  // Delimited term frequencies require a well-formed suffix.
+  // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   let _ = initialize(DelimitedTermFrequencyTokenFilterFactory::new)?;
+  let _ = initialize(DelimitedBoostTokenFilterFactory::new)?;
+  do_test_token_filter(initialize(DelimitedPayloadTokenFilterFactory::new_float)?)?;
+  do_test_token_filter(initialize(NumericPayloadTokenFilterFactory::new)?)?;
+  do_test_token_filter(initialize(TokenOffsetPayloadTokenFilterFactory::new)?)?;
+  do_test_token_filter(initialize(TypeAsPayloadTokenFilterFactory::new)?)?;
   do_test_token_filter(initialize(FingerprintFilterFactory::new)?)?;
   do_test_token_filter(initialize(HyphenatedWordsFilterFactory::new)?)?;
   do_test_token_filter(initialize(RemoveDuplicatesTokenFilterFactory::new)?)?;

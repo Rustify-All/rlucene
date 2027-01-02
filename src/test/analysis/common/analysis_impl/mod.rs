@@ -14,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+pub(crate) mod boost;
 pub(crate) mod charfilter;
 pub(crate) mod cjk;
 pub(crate) mod classic;
@@ -26,6 +27,8 @@ pub(crate) mod miscellaneous;
 pub(crate) mod ngram;
 pub(crate) mod path;
 pub(crate) mod pattern;
+pub(crate) mod payloads;
+pub(crate) mod query;
 pub(crate) mod reverse;
 pub(crate) mod shingle;
 pub(crate) mod sinks;

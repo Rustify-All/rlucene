@@ -26,6 +26,7 @@ use crate::core::analysis::token_attributes::packed_token_attribute_impl::{
 };
 use crate::core::analysis::token_stream::TokenStreamAttributes;
 use crate::core::index::BytesRef;
+use crate::core::search::boost_attribute_impl::BoostAttributeImpl;
 use crate::core::util::attribute::Attribute;
 use crate::core::util::attribute_impl::AttributeImpl;
 use crate::core::util::clone::TryClone;
@@ -651,6 +652,13 @@ impl Attributes {
   }
 
   #[cfg(test)]
+  pub(crate) fn shares_implementation(&self, first: AttributeKey, second: AttributeKey) -> bool {
+    self
+      .implementation_index(first)
+      .is_some_and(|index| self.implementation_index(second) == Some(index))
+  }
+
+  #[cfg(test)]
   pub fn get_and_reset_clear_called(&mut self) -> Result<bool> {
     // A custom term attribute can be registered before the token carrying the clear marker.
     self
@@ -1102,6 +1110,12 @@ impl TokenStreamAttributes for Attributes {
         KeywordAttributeImpl::default(),
         [AttributeBinding::keyword()],
       );
+    }
+  }
+
+  fn ensure_boost_attribute(&mut self) {
+    if !self.has_attribute(AttributeKey::Boost) {
+      self.add_attribute_impl(BoostAttributeImpl::new(), [AttributeBinding::boost()]);
     }
   }
 

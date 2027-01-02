@@ -22,6 +22,7 @@
 //! consumption protocol and token attributes to catch errors that checking
 //! term text alone would miss.
 
+use crate::analysis::common::analysis_impl::miscellaneous::concatenate_graph_filter::BytesRefBuilderTermAttributeImpl;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerEnum};
 use crate::core::analysis::reader::{ReaderEnum, StringReader};
 use crate::core::analysis::token_attributes::packed_token_attribute_impl::PackedTokenAttribute;
@@ -56,12 +57,16 @@ use crate::core::util::fst_impl::util::Util;
 use crate::core::util::io_utils::IOUtils;
 use crate::test_framework::core::analysis::mock_char_filter::MockCharFilter;
 use crate::test_framework::core::analysis::mock_reader_wrapper::MockReaderWrapper;
+use crate::test_framework::core::analysis::mock_tokenizer::{
+  DEFAULT_MAX_TOKEN_LENGTH, MockTokenizer, WHITESPACE,
+};
 use crate::test_framework::core::index::random_index_writer::RandomIndexWriter;
 use crate::test_framework::core::util::automaton::automaton_test_util::AutomatonTestUtil;
 use crate::test_framework::core::util::lucene_test_case::{
   create_temp_dir_with_prefix, new_fs_directory, random_from_seed, rarely,
 };
 use crate::test_framework::core::util::test_util::TestUtil;
+use rand::rngs::StdRng;
 use rand::{Rng, RngExt};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
@@ -71,6 +76,19 @@ use std::thread;
 
 #[allow(dead_code)] // for quick search
 struct BaseTokenStreamTestCase;
+
+/// Tokenizes on whitespace without lowercasing, using a randomized attribute factory.
+pub(crate) fn whitespace_mock_tokenizer(reader: StringReader) -> Result<MockTokenizer<StdRng>> {
+  let mut tokenizer = MockTokenizer::with_automaton_and_att(
+    crate::test_framework::core::util::lucene_test_case::random(),
+    new_attribute_factory()?,
+    WHITESPACE.clone(),
+    false,
+    DEFAULT_MAX_TOKEN_LENGTH,
+  );
+  tokenizer.set_reader(reader.into())?;
+  Ok(tokenizer)
+}
 
 /// Randomly choose default token attributes, a test token with packed attributes, or an initially
 /// empty source. This exercises different ways of supplying the same interfaces.
@@ -149,6 +167,9 @@ impl CheckClearAttributesAttribute for CheckClearAttributesAttributeImpl {
 
 /// Attribute inspection available to token stream assertions.
 pub trait TestTokenStreamAttributes: Attribute + Display {
+  /// A single packed token always implements both term interfaces itself.
+  fn assert_term_attribute_identity(&self) {}
+
   /// Packed tokens already track clear calls. Empty streams need a separate marker.
   fn ensure_check_clear_attribute(&mut self) {}
 
@@ -157,6 +178,19 @@ pub trait TestTokenStreamAttributes: Attribute + Display {
 }
 
 impl TestTokenStreamAttributes for Attributes {
+  fn assert_term_attribute_identity(&self) {
+    // ConcatenateGraphFilter supplies its own byte builder and checks it separately.
+    if self
+      .get_attribute::<BytesRefBuilderTermAttributeImpl>(AttributeKey::TermToBytesRef)
+      .is_none()
+    {
+      assert!(
+        self.shares_implementation(AttributeKey::CharTerm, AttributeKey::TermToBytesRef),
+        "TermToBytesRefAttribute must be implemented by the same instance"
+      );
+    }
+  }
+
   fn ensure_check_clear_attribute(&mut self) {
     if !self.has_attributes() {
       self.add_attribute_impl(
@@ -225,11 +259,9 @@ where
     if !output.is_empty() {
       assert!(attribute_names.contains(char_term_attribute::NAME));
       // Character-based streams must provide term bytes through the same
-      // implementation that supplies the character term. This check verifies
-      // the presence of both attribute keys.
+      // implementation that supplies the character term.
       assert!(attribute_names.contains(term_to_bytes_ref_attribute::NAME));
-      // TODO: Check that both keys refer to the same implementation. A graph
-      // filter that builds separate term bytes would need a dedicated check.
+      attr.assert_term_attribute_identity();
     }
 
     let mut offset_att = false;
