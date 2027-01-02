@@ -133,6 +133,13 @@ where
   Hook: HnswGraphBuilderBase<B, S, BS, DEFAULT_SEARCHER>,
   B: Bits,
 {
+  /// Consumes a single-owner builder so the completed graph can outlive it.
+  pub(crate) fn build_owned(mut self, max_ord: usize) -> Result<OnHeapHnswGraph> {
+    self.build(max_ord)?;
+    Arc::try_unwrap(self.hnsw)
+      .map_err(|_| LuceneError::illegal_state("concurrent graph is still shared"))
+  }
+
   /// Creates a builder around `hnsw`, which may already contain nodes. Use
   /// `scorer_supplier` to compare vector ordinals, `graph_searcher` to find
   /// neighbors, and `hook` to customize insertion. The optional `hnsw_lock`

@@ -144,6 +144,32 @@ impl AbstractAnalysisFactory {
       .map_or(default_value, |s| s.eq_ignore_ascii_case("true"))
   }
 
+  /// Removes a required floating point parameter.
+  pub fn require_float(args: &mut HashMap<String, String>, name: &str) -> Result<f32> {
+    Self::parse_float(&Self::require(args, name)?)
+  }
+
+  /// Removes a floating point parameter or returns its default.
+  pub fn get_float(
+    args: &mut HashMap<String, String>,
+    name: &str,
+    default_value: f32,
+  ) -> Result<f32> {
+    let Some(value) = args.remove(name) else {
+      return Ok(default_value);
+    };
+    Self::parse_float(&value)
+  }
+
+  pub(crate) fn parse_float(value: &str) -> Result<f32> {
+    let text = value.trim_matches(|ch| ch <= ' ');
+    if text.is_empty() {
+      return Err(LuceneError::number_format("empty String"));
+    }
+    crate::core::util::number::parse_java_float(text)
+      .ok_or_else(|| LuceneError::number_format(format!("For input string: \"{text}\"")))
+  }
+
   /// Reads comma and whitespace separated values. Empty lists give no set.
   pub fn get_set(args: &mut HashMap<String, String>, name: &str) -> Option<HashSet<String>> {
     let value = args.remove(name)?;

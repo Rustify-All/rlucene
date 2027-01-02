@@ -21,4 +21,5 @@ pub mod synonym_filter_factory;
 pub mod synonym_graph_filter;
 pub mod synonym_graph_filter_factory;
 pub mod synonym_map;
+pub mod word2vec;
 pub mod wordnet_synonym_parser;

@@ -21,6 +21,7 @@ mod test_synonym_filter_factory;
 mod test_synonym_graph_filter;
 mod test_synonym_map_filter;
 mod test_wordnet_synonym_parser;
+mod word2vec;
 use crate::analysis::common::analysis_impl::synonym::{
   synonym_filter::SynonymFilter, synonym_map::SynonymMap,
 };

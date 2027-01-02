@@ -28,6 +28,7 @@ pub mod rolling_char_buffer;
 pub mod segmenting_tokenizer_base;
 pub mod stemmer_util;
 pub mod unicode_props;
+pub(super) mod zip_entry_reader;
 
 /// Decodes mapping and word delimiter rules into UTF-16 code units. Each `\u` escape consumes
 /// four units, so escaped surrogate pairs remain available to the caller as two units.

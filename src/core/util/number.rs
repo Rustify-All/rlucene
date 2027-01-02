@@ -381,13 +381,29 @@ impl_from_for_enum!(
     BigInt => BigInt,
 );
 
-// Double.parseDouble accepts type suffixes and hexadecimal literals. Its named non-finite
-// values are case-sensitive.
 pub(crate) fn parse_java_double(word: &str) -> Option<f64> {
+  parse_floating_point(word, |hex| {
+    Some(f64::from_bits(parse_hex::<52, 1023>(hex)?))
+  })
+}
+
+pub(crate) fn parse_java_float(word: &str) -> Option<f32> {
+  parse_floating_point(word, |hex| {
+    Some(f32::from_bits(parse_hex::<23, 127>(hex)? as u32))
+  })
+}
+
+// Float.parseFloat and Double.parseDouble accept type suffixes and hexadecimal literals.
+// Round directly to the requested precision, including halfway cases.
+fn parse_floating_point<T, F>(word: &str, from_hex: F) -> Option<T>
+where
+  T: FromStr + From<f32> + std::ops::Neg<Output = T>,
+  F: FnOnce(&str) -> Option<T>,
+{
   match word {
-    "NaN" | "+NaN" | "-NaN" => return Some(f64::NAN),
-    "Infinity" | "+Infinity" => return Some(f64::INFINITY),
-    "-Infinity" => return Some(f64::NEG_INFINITY),
+    "NaN" | "+NaN" | "-NaN" => return Some(f32::NAN.into()),
+    "Infinity" | "+Infinity" => return Some(f32::INFINITY.into()),
+    "-Infinity" => return Some(f32::NEG_INFINITY.into()),
     _ => {},
   }
   let value = word.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(word);
@@ -396,7 +412,7 @@ pub(crate) fn parse_java_double(word: &str) -> Option<f64> {
     .strip_prefix("0x")
     .or_else(|| unsigned.strip_prefix("0X"))
   {
-    let number = parse_hex_double(hex)?;
+    let number = from_hex(hex)?;
     return Some(if value.starts_with('-') {
       -number
     } else {
@@ -442,7 +458,7 @@ fn parse_exponent(exponent: &str) -> Option<i64> {
   }))
 }
 
-fn parse_hex_double(hex: &str) -> Option<f64> {
+fn parse_hex<const FRACTION_BITS: i64, const BIAS: i64>(hex: &str) -> Option<u64> {
   let (significand, exponent) = hex.split_once(['p', 'P'])?;
   let mut scale = parse_exponent(exponent)?;
   let mut bits = 0u64;
@@ -471,19 +487,21 @@ fn parse_hex_double(hex: &str) -> Option<f64> {
     return None;
   }
   if bits == 0 {
-    return Some(0.0);
+    return Some(0);
   }
   let top_bit = 63 - i64::from(bits.leading_zeros());
   let exponent = scale.saturating_add(top_bit);
-  if exponent > 1023 {
-    return Some(f64::INFINITY);
+  if exponent > BIAS {
+    return Some(((2 * BIAS + 1) as u64) << FRACTION_BITS);
   }
-  if exponent < -1075 {
-    return Some(0.0);
+  let min_normal = 1 - BIAS;
+  let min_subnormal = min_normal - FRACTION_BITS;
+  if exponent < min_subnormal - 1 {
+    return Some(0);
   }
 
-  // Round once to nearest, ties to even, including subnormals at the 2^-1074 quantum.
-  let shift = (top_bit - 52).max(-1074 - scale);
+  // Round once to nearest, ties to even, including subnormals.
+  let shift = (top_bit - FRACTION_BITS).max(min_subnormal - scale);
   let mantissa = if shift > 0 {
     let half = 1u64 << (shift - 1);
     let tail = bits & ((1u64 << shift) - 1);
@@ -493,6 +511,6 @@ fn parse_hex_double(hex: &str) -> Option<f64> {
     bits << -shift
   };
   // The leading bit of a normal significand supplies one unit of the biased exponent.
-  let base = ((exponent.max(-1022) + 1022) as u64) << 52;
-  Some(f64::from_bits(base + mantissa))
+  let base = ((exponent.max(min_normal) - min_normal) as u64) << FRACTION_BITS;
+  Some(base + mantissa)
 }
