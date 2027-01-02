@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+use crate::analysis::common::analysis_impl::en::english_minimal_stem_filter_factory::EnglishMinimalStemFilterFactory;
+use crate::analysis::common::analysis_impl::en::english_possessive_filter_factory::EnglishPossessiveFilterFactory;
+use crate::analysis::common::analysis_impl::en::k_stem_filter_factory::KStemFilterFactory;
 use crate::analysis::common::analysis_impl::charfilter::{
   html_strip_char_filter_factory::HTMLStripCharFilterFactory,
   mapping_char_filter_factory::MappingCharFilterFactory,
@@ -135,6 +138,9 @@ fn test() -> Result<()> {
   // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
   do_test_token_filter(initialize(DecimalDigitFilterFactory::new)?)?;
   do_test_token_filter(initialize(FlattenGraphFilterFactory::new)?)?;
+  do_test_token_filter(initialize(EnglishMinimalStemFilterFactory::new)?)?;
+  do_test_token_filter(initialize(EnglishPossessiveFilterFactory::new)?)?;
+  do_test_token_filter(initialize(KStemFilterFactory::new)?)?;
   do_test_token_filter(initialize(PorterStemFilterFactory::new)?)?;
   do_test_token_filter(initialize(FixedShingleFilterFactory::new)?)?;
   do_test_token_filter(initialize(ShingleFilterFactory::new)?)?;

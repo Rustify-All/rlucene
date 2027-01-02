@@ -18,6 +18,22 @@
 //! and honors the keyword attribute.
 pub mod abstract_words_file_filter_factory;
 pub mod english_analyzer;
+pub mod english_minimal_stem_filter;
+pub mod english_minimal_stem_filter_factory;
+mod english_minimal_stemmer;
+pub mod english_possessive_filter;
+pub mod english_possessive_filter_factory;
+mod k_stem_data1;
+mod k_stem_data2;
+mod k_stem_data3;
+mod k_stem_data4;
+mod k_stem_data5;
+mod k_stem_data6;
+mod k_stem_data7;
+mod k_stem_data8;
+pub mod k_stem_filter;
+pub mod k_stem_filter_factory;
+mod k_stemmer;
 pub mod porter_stem_filter;
 pub mod porter_stem_filter_factory;
 pub mod porter_stemmer;

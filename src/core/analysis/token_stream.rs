@@ -21,6 +21,9 @@ use crate::analysis::common::analysis_impl::core::stop_analyzer::StopAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::unicode_whitespace_analyzer::UnicodeWhitespaceAnalyzerTS;
 use crate::analysis::common::analysis_impl::core::whitespace_analyzer::WhitespaceAnalyzerTS;
 use crate::analysis::common::analysis_impl::email::uax29_url_email_analyzer::UAX29URLEmailAnalyzerTS;
+use crate::analysis::common::analysis_impl::en::english_analyzer::{
+  EnglishAnalyzerTS, EnglishAnalyzerWithExclusionsTS,
+};
 use crate::core::analysis::dummy::dummy_token_stream::DummyTokenStream;
 use crate::core::analysis::lower_case_filter::LowerCaseFilter;
 use crate::core::analysis::reader::ReaderEnum;
@@ -337,18 +340,20 @@ macro_rules! analyzer_token_streams {
   (
     $name:ident {
       builtins { $( $variant:ident : $slot:ident => $stream:ty ),+ $(,)? }
+      direct { $( $direct:ident : $param:ident => $direct_stream:ty ),+ $(,)? }
       Dummy: $dummy:ident, Custom: $custom:ident $(,)?
     }
   ) => {
-    either_token_stream!(pub $name { $( $variant: $slot, )+ Dummy: $dummy, Custom: $custom });
+    either_token_stream!(pub $name { $( $variant: $slot, )+ $( $direct: $param, )+ Dummy: $dummy, Custom: $custom });
 
     /// The complete streams returned by built-in analyzers, plus a boxed `Custom` variant for
     /// caller-supplied streams.
-    pub type AnalyzerTokenStreams = $name<$( $stream, )+ DummyTokenStream, CustomAnalyzerTokenStream>;
+    pub type AnalyzerTokenStreams = $name<$( $stream, )+ $( $direct_stream, )+ DummyTokenStream, CustomAnalyzerTokenStream>;
 
     impl_from_for_enum!(
       AnalyzerTokenStreams,
       $( $stream => $variant, )+
+      $( $direct_stream => $direct, )+
       DummyTokenStream => Dummy,
       CustomAnalyzerTokenStream => Custom,
     );
@@ -359,6 +364,7 @@ macro_rules! analyzer_token_streams {
       pub(crate) fn visit_after_reset<V: TokenStreamVisitor>(&mut self, visitor: V) -> V::Output {
         match self {
           $( Self::$variant(stream) => visit_builtin_stream(stream, visitor), )+
+          $( Self::$direct(stream) => visitor.visit(stream), )+
           Self::Dummy(stream) => visitor.visit(stream),
           Self::Custom(stream) => visitor.visit(stream),
         }
@@ -367,7 +373,7 @@ macro_rules! analyzer_token_streams {
   };
 }
 
-analyzer_token_streams!(TokenStreamEnum10 {
+analyzer_token_streams!(TokenStreamEnum12 {
   builtins {
     Whitespace: A => WhitespaceAnalyzerTS,
     Standard: B => StandardAnalyzerTS,
@@ -378,9 +384,30 @@ analyzer_token_streams!(TokenStreamEnum10 {
     Classic: G => ClassicAnalyzerTS,
     UAX29URLEmail: H => UAX29URLEmailAnalyzerTS,
   }
-  Dummy: I,
-  Custom: J,
+  // English stemming reads the keyword attribute outside the packed token layout.
+  direct {
+    English: I => EnglishAnalyzerTS,
+    EnglishWithExclusions: J => EnglishAnalyzerWithExclusionsTS,
+  }
+  Dummy: DummyStream,
+  Custom: CustomStream,
 });
+
+/// Keeps the ten-parameter spelling with both built-in English chains.
+pub type TokenStreamEnum10<A, B, C, D, E, F, G, H, I, J> = TokenStreamEnum12<
+  A,
+  B,
+  C,
+  D,
+  E,
+  F,
+  G,
+  H,
+  EnglishAnalyzerTS,
+  EnglishAnalyzerWithExclusionsTS,
+  I,
+  J,
+>;
 
 /// Uses the built-in Classic and URL/email analysis chains in [`TokenStreamEnum10`]. The last two
 /// parameters of this compatibility alias still select the `Dummy` and `Custom` streams.

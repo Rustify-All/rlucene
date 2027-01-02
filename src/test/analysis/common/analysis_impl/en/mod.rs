@@ -14,5 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+mod test_english_analyzer;
+mod test_english_minimal_stem_filter;
+mod test_english_minimal_stem_filter_factory;
+mod test_k_stem_filter_factory;
+mod test_k_stemmer;
 mod test_porter_stem_filter;
 mod test_porter_stem_filter_factory;

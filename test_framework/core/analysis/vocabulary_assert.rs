@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 use crate::core::analysis::analyzer::Analyzer;
-use crate::core::util::error::lucene_error::Result;
+use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::test_framework::core::analysis::base_token_stream_test_case::check_one_term;
 use crate::test_framework::core::util::lucene_test_case::random;
 use std::io::{BufRead, BufReader, Cursor};
@@ -41,6 +41,23 @@ impl VocabularyAssert {
     Ok(())
   }
 
+  pub fn assert_vocabulary_pairs<A: Analyzer, V: BufRead>(a: &A, voc_out: V) -> Result<()> {
+    let mut rng = random();
+    for line in voc_out.lines() {
+      let line = line?;
+      if line.starts_with('#') || line.trim_matches(|c| c <= ' ').is_empty() {
+        continue;
+      }
+      let mut words = line.trim_end_matches('\t').split('\t');
+      let input = words.next().unwrap_or_default();
+      let expected = words
+        .next()
+        .ok_or_else(|| LuceneError::array_index_out_of_bounds("missing vocabulary output"))?;
+      check_one_term(&mut rng, a, input, expected)?;
+    }
+    Ok(())
+  }
+
   /// Opens the named input and expected-output entries in a ZIP archive and checks them in
   /// lockstep without extracting files to disk.
   pub fn assert_vocabulary_zip<A: Analyzer>(
@@ -55,5 +72,15 @@ impl VocabularyAssert {
     let input = archive.by_name(voc).map_err(std::io::Error::from)?;
     let output = outputs.by_name(out).map_err(std::io::Error::from)?;
     Self::assert_vocabulary(a, BufReader::new(input), BufReader::new(output))
+  }
+
+  pub fn assert_vocabulary_pairs_zip<A: Analyzer>(
+    a: &A,
+    zip_file: &[u8],
+    voc_out: &str,
+  ) -> Result<()> {
+    let mut archive = ZipArchive::new(Cursor::new(zip_file)).map_err(std::io::Error::from)?;
+    let input = archive.by_name(voc_out).map_err(std::io::Error::from)?;
+    Self::assert_vocabulary_pairs(a, BufReader::new(input))
   }
 }
