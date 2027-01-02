@@ -21,10 +21,14 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::VecDeque;
 
-/// Converts a finite acyclic automaton into a token stream in topological order.
+/// Converts a finite acyclic automaton into a token stream. Topological layers become token
+/// positions. Transitions out of states in the same layer become alternatives at one position.
 pub struct AutomatonToTokenStream;
 
 impl AutomatonToTokenStream {
+  /// Groups states into layers starting at state zero and expands each transition range into
+  /// individual tokens. Returns an error if the start state is missing or has incoming edges, or
+  /// if edges remain after the traversal.
   pub fn to_token_stream(automaton: &Automaton) -> Result<TopoTokenStream> {
     let mut position_nodes: Vec<Vec<usize>> = Vec::new();
     let transitions = automaton.get_sorted_transitions();
@@ -45,6 +49,8 @@ impl AutomatonToTokenStream {
     let mut no_incoming_edges = VecDeque::new();
     let mut id_to_pos = vec![0; transitions.len()];
     no_incoming_edges.push_back(RemapNode { id: 0, pos: 0 });
+    // Process layers in queue order. A destination joins the layer after its last predecessor, so
+    // a shorter path can skip several positions.
     while let Some(curr_state) = no_incoming_edges.pop_front() {
       for edge in &transitions[curr_state.id] {
         let dest = edge.dest as usize;
@@ -63,6 +69,8 @@ impl AutomatonToTokenStream {
       }
       id_to_pos[curr_state.id] = curr_state.pos;
     }
+    // All incoming edges from processed states have now been removed. A cycle prevents the
+    // remaining nodes from becoming ready.
     if indegree.iter().any(|&n| n != 0) {
       return Err(LuceneError::illegal_argument("Cycle found in automaton"));
     }
@@ -71,6 +79,7 @@ impl AutomatonToTokenStream {
       let mut edges = Vec::new();
       for &state in layer {
         for t in &transitions[state] {
+          // A token carries one value. Expand an inclusive label range into parallel edges.
           for val in t.min..=t.max {
             let dest_layer = id_to_pos[t.dest as usize];
             edges.push(EdgeToken {
@@ -94,7 +103,8 @@ impl AutomatonToTokenStream {
   }
 }
 
-/// Token stream returned by [`AutomatonToTokenStream::to_token_stream`].
+/// Emits transitions in source-layer order. The source and destination layers supply synthetic
+/// offsets, and their difference gives the position length.
 pub struct TopoTokenStream {
   edges_by_pos: Vec<Vec<EdgeToken>>,
   current_pos: usize,
@@ -132,10 +142,12 @@ impl TokenStream for TopoTokenStream {
       return Ok(false);
     }
     let current_edge = &self.edges_by_pos[self.current_pos][self.current_edge_index];
-    // The Java cast to char retains the low 16 bits of a transition label.
+    // Keep the low 16 bits of the label. An isolated surrogate cannot be represented by a Rust
+    // `char`, so substitute U+FFFD.
     let ch =
       char::from_u32(u32::from(current_edge.value as u16)).unwrap_or(char::REPLACEMENT_CHARACTER);
     self.attr.append_char(ch)?;
+    // Only the first edge in a layer advances the position. Other edges start alongside it.
     self
       .attr
       .set_position_increment(i32::from(self.current_edge_index == 0))?;
@@ -158,6 +170,7 @@ impl TokenStream for TopoTokenStream {
   fn end(&mut self) -> Result<()> {
     self.attr.clear_attributes()?;
     self.attr.set_position_increment(0)?;
+    // The terminal layer supplies the final offset but emits no further position.
     let last = self.edges_by_pos.len() as i32 - 1;
     self.attr.set_offset(last, last)
   }
@@ -169,10 +182,12 @@ impl TokenStream for TopoTokenStream {
   }
 }
 impl Closeable for TopoTokenStream {}
+/// One label leaving the current layer and the layer where the token ends.
 struct EdgeToken {
   destination: usize,
   value: i32,
 }
+/// Original state number paired with the position assigned during topological traversal.
 struct RemapNode {
   id: usize,
   pos: usize,

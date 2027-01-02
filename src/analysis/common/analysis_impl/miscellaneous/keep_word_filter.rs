@@ -25,7 +25,8 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Keeps only tokens whose text occurs in the supplied word set.
+/// Keeps only terms in the supplied set, the inverse of a stop filter. The set determines case
+/// sensitivity. Rejected terms leave their positions in the stream.
 pub struct KeepWordFilter<T: TokenStream> {
   base: FilteringTokenFilter<T>,
   words: Arc<CharArraySet>,

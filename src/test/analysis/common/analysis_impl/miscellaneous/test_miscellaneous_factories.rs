@@ -26,6 +26,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestMiscellaneousFactories;
 
+// Check that the factory folds both accented letters in "Česká" to their ASCII equivalents.
 #[test]
 fn test_ascii_folding() -> Result<()> {
   let mut tokenizer =

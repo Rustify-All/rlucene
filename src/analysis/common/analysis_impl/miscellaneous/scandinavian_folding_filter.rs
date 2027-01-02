@@ -22,11 +22,18 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Folds Scandinavian letters and digraphs to the corresponding a or o.
+/// Folds `å`, `ä` and `æ` to `a` and `ö` and `ø` to `o`. The digraphs `aa`, `ae`, `ao`, `oe` and
+/// `oo` collapse to their first letter. Uppercase initials stay uppercase.
+///
+/// This lets a plain spelling such as `raksmorgas` match `räksmörgås`, `ræksmørgås` and
+/// `raeksmoergaas`. Use
+/// [`ScandinavianNormalizationFilter`](super::scandinavian_normalization_filter::ScandinavianNormalizationFilter)
+/// to retain the distinctions between `a`, `å` and `æ`.
 pub struct ScandinavianFoldingFilter<T> {
   base: TokenFilterBase<T>,
 }
 impl<T: TokenStream> ScandinavianFoldingFilter<T> {
+  /// Wraps the input and folds the current term in place.
   pub fn new(mut input: T) -> Self {
     input
       .get_attribute_source_mut()
@@ -56,6 +63,8 @@ impl<T: TokenStream> TokenStream for ScandinavianFoldingFilter<T> {
       } else if ch == 'Ø' || ch == 'Ö' {
         buffer[i] = 'O';
       } else if i + 1 < length {
+        // Check the second letter case-insensitively. Deleting it leaves the original case of the
+        // first letter intact.
         let next = buffer[i + 1].to_ascii_lowercase();
         if (ch.eq_ignore_ascii_case(&'a') && (next == 'a' || next == 'e' || next == 'o'))
           || (ch.eq_ignore_ascii_case(&'o') && (next == 'e' || next == 'o'))

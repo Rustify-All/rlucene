@@ -20,7 +20,9 @@ use crate::core::util::automation::automaton::{Automaton, Builder};
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::rolling_buffer::{Resettable, RollingBuffer};
 
-/// Converts a token graph into an automaton over bytes or Unicode code points.
+/// Converts a token stream into an automaton whose paths follow token positions and position
+/// lengths. Each term contributes a sequence of byte or Unicode labels. [`POS_SEP`] separates
+/// positions and [`HOLE`] represents a missing position.
 pub struct TokenStreamToAutomaton {
   preserve_position_increments: bool,
   final_offset_gap_as_hole: bool,
@@ -32,6 +34,8 @@ impl Default for TokenStreamToAutomaton {
   }
 }
 impl TokenStreamToAutomaton {
+  /// Uses byte labels and preserves position gaps. A trailing offset gap alone adds no hole by
+  /// default.
   pub fn new() -> Self {
     Self {
       preserve_position_increments: true,
@@ -39,17 +43,25 @@ impl TokenStreamToAutomaton {
       unicode_arcs: false,
     }
   }
+  /// Preserves gaps from position increments by default. Disabling this collapses increments
+  /// above one to one and keeps zero increments for alternatives.
   pub fn set_preserve_position_increments(&mut self, enable: bool) {
     self.preserve_position_increments = enable;
   }
+  /// When enabled, adds one trailing hole if the final offset exceeds every token end offset and
+  /// the stream reports no trailing position increment.
   pub fn set_final_offset_gap_as_hole(&mut self, enable: bool) {
     self.final_offset_gap_as_hole = enable;
   }
+  /// When enabled, decodes each term as UTF-8 and uses one label per Unicode scalar. The default
+  /// emits one label per byte.
   pub fn set_unicode_arcs(&mut self, enable: bool) {
     self.unicode_arcs = enable;
   }
 }
 
+/// A position can have both incoming and outgoing tokens. A separator joins its two states. A
+/// value of -1 means that side has not been reached yet.
 struct Position {
   // Tokens ending at this position arrive here.
   arriving: i32,
@@ -70,16 +82,21 @@ impl Resettable for Position {
   }
 }
 
+/// Transition label separating adjacent token positions.
 pub const POS_SEP: i32 = 0x001f;
+/// Transition label for a skipped position.
 pub const HOLE: i32 = 0x001e;
 
 impl TokenStreamToAutomaton {
-  /// Consume the input through end. The caller remains responsible for closing it.
+  /// Resets the stream, consumes its tokens and calls `end` on successful traversal. The caller
+  /// retains responsibility for closing the stream. The first position increment must be
+  /// positive.
   pub fn to_automaton<T: TokenStream + ?Sized>(&self, input: &mut T) -> Result<Automaton> {
     self.to_automaton_with_change(input, &mut (), |_, term| term)
   }
 
-  /// The transformed bytes can borrow either the input term or the caller's scratch buffer.
+  /// Transforms term bytes before creating transitions, for example to escape a separator. The
+  /// returned slice can borrow the input term or the caller's reusable scratch buffer.
   pub(crate) fn to_automaton_with_change<T: TokenStream + ?Sized, S, F>(
     &self,
     input: &mut T,
@@ -116,6 +133,8 @@ impl TokenStreamToAutomaton {
           "first position increment must be positive",
         ));
       }
+      // A positive increment starts a new position. Stacked alternatives reuse the existing
+      // departure state.
       if pos_inc > 0 {
         pos = pos
           .checked_add(pos_inc)
@@ -138,6 +157,8 @@ impl TokenStreamToAutomaton {
             Self::add_holes(&mut builder, &mut positions, pos)?;
           }
         }
+        // Release only a completed prefix. A missing arrival or departure may still need a hole
+        // when a later token bridges the gap.
         while freed_pos <= pos {
           let free = positions.get(freed_pos)?;
           if free.arriving == -1 || free.leaving == -1 {
@@ -147,6 +168,8 @@ impl TokenStreamToAutomaton {
           freed_pos += 1;
         }
       }
+      // A token can span several positions. Paths ending at the same position share its arrival
+      // state.
       let end_pos = pos
         .checked_add(att.get_position_length()?)
         .ok_or_else(|| LuceneError::illegal_argument("end position overflow"))?;
@@ -180,6 +203,8 @@ impl TokenStreamToAutomaton {
     input.end()?;
     let att = input.get_attribute_source();
     let mut end_pos_inc = att.get_position_increment()?;
+    // An offset gap supplies a single trailing hole only when the input did not already report a
+    // final position increment.
     if end_pos_inc == 0 && self.final_offset_gap_as_hole && att.end_offset()? > max_offset {
       end_pos_inc = 1;
     } else if end_pos_inc > 0 && !self.preserve_position_increments {
@@ -187,7 +212,8 @@ impl TokenStreamToAutomaton {
     }
     let mut end_state = -1;
     if end_pos_inc > 0 {
-      // Add trailing holes.
+      // Build one shared tail of holes separated by position markers. Its last hole leads to the
+      // accepting state.
       end_state = builder.create_state();
       let mut last_state = end_state;
       loop {
@@ -203,6 +229,8 @@ impl TokenStreamToAutomaton {
         last_state = state2;
       }
     }
+    // Tokens starting together can end at different positions. Finish each surviving path
+    // directly or connect it to the shared tail.
     pos += 1;
     while pos <= positions.get_max_pos() {
       let arriving = positions.get(pos)?.arriving;
@@ -218,6 +246,8 @@ impl TokenStreamToAutomaton {
     builder.finish()
   }
 
+  // Use private intermediate states for each term and send its last label to the shared
+  // destination.
   fn add_term<I: Iterator<Item = i32>>(
     builder: &mut Builder,
     mut state: i32,
@@ -236,6 +266,8 @@ impl TokenStreamToAutomaton {
     }
     Ok(())
   }
+  // Walk backwards, connecting missing positions to the closest preceding departure. A hole spans
+  // one position even if another token jumps across that entire range.
   fn add_holes(
     builder: &mut Builder,
     positions: &mut RollingBuffer<Position>,
@@ -251,6 +283,7 @@ impl TokenStreamToAutomaton {
       }
       let arriving = data.arriving;
       let prev = positions.get(pos - 1)?;
+      // Both sides of the boundary already exist, so no earlier gap needs filling from here.
       if !missing_arrival && prev.leaving != -1 {
         break;
       }

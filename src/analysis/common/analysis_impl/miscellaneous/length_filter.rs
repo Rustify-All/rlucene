@@ -24,7 +24,10 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Keeps tokens whose length in UTF-16 code units is within the inclusive range.
+/// Keeps terms whose UTF-16 length falls within the inclusive bounds. A supplementary character
+/// counts twice. Use
+/// [`CodepointCountFilter`](super::codepoint_count_filter::CodepointCountFilter) to count it
+/// once.
 pub struct LengthFilter<T: TokenStream> {
   base: FilteringTokenFilter<T>,
   range: LengthRange,
@@ -48,7 +51,8 @@ impl<T: TokenStream> LengthFilter<T> {
   #[inline]
   fn accept(att: &T::Attrs, range: LengthRange) -> Result<bool> {
     let LengthRange { min, max } = range;
-    // Each scalar occupies one or two UTF-16 code units.
+    // For `n` scalars the UTF-16 length is between `n` and `2n`. Accept or reject immediately if
+    // that entire interval lies inside or outside the requested range.
     let count = att.length()?;
     if count >= min && count <= max / 2 {
       return Ok(true);
@@ -56,6 +60,7 @@ impl<T: TokenStream> LengthFilter<T> {
     if count > max || count < min.div_ceil(2) {
       return Ok(false);
     }
+    // Only an overlap near a bound requires inspecting the actual characters.
     let len: usize = att.buffer()?[..count].iter().map(|c| c.len_utf16()).sum();
     Ok(len >= min && len <= max)
   }

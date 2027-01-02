@@ -21,6 +21,7 @@ use std::collections::HashMap;
 #[allow(dead_code)] // for quick search
 struct TestDateRecognizerFilterFactory;
 
+// Locale tags use a hyphen between language and region. An underscore is invalid.
 #[test]
 fn test_bad_language_tag_throws_exception() -> Result<()> {
   let mut args = HashMap::from([(

@@ -31,6 +31,8 @@ pub struct SetKeywordMarkerFilter<T> {
 }
 
 impl<T: TokenStream> SetKeywordMarkerFilter<T> {
+  /// Shares the supplied set for keyword lookup. A miss preserves a keyword flag set by an
+  /// earlier filter.
   pub fn new<S: Into<Arc<CharArraySet>>>(input: T, keyword_set: S) -> Self {
     let mut base = KeywordMarkerFilter::new(input);
     base

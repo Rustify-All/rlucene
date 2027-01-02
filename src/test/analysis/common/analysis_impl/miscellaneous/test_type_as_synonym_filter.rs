@@ -26,6 +26,8 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestTypeAsSynonymFilter;
 
+// Each type produces a synonym at the original position and offsets, including the default type
+// "word".
 #[test]
 fn test_simple() -> Result<()> {
   let mut token = with_range(Some("foo"), 0, 2)?;
@@ -50,6 +52,8 @@ fn test_simple() -> Result<()> {
     Some(&[0, 0, 5, 5]),
   )
 }
+// The prefix applies only to the emitted synonym. Ignoring "word" and "ignoreme" keeps their
+// original tokens in the stream.
 #[test]
 fn test_with_prefix_and_ignore() -> Result<()> {
   let mut tokens = vec![
@@ -81,6 +85,7 @@ fn test_with_prefix_and_ignore() -> Result<()> {
     None,
   )
 }
+// The original keeps all three flag bits. The mask passes only bits 0 and 2 to its synonym.
 #[test]
 fn test_flag_mask() -> Result<()> {
   let mut token = with_range(Some("foo"), 0, 2)?;

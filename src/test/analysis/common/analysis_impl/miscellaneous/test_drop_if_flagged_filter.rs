@@ -24,6 +24,7 @@ use crate::test_framework::core::analysis::token::with_range;
 #[allow(dead_code)] // for quick search
 struct TestDropIfFlaggedFilter;
 
+// Mask 0b101 requires both bits. Only the token with flags 0b111 matches it.
 #[test]
 fn test_dropped() -> Result<()> {
   let mut tokens = vec![
@@ -53,6 +54,7 @@ fn test_dropped() -> Result<()> {
   )
 }
 
+// Mask 0b100 removes the first and last tokens. The first survivor inherits the skipped position.
 #[test]
 fn test_dropped_first() -> Result<()> {
   let mut tokens = vec![

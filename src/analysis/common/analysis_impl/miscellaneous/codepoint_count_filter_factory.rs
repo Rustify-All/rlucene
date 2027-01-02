@@ -22,17 +22,24 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates [`CodepointCountFilter`] streams.
+/// Creates a [`CodepointCountFilter`] with required inclusive `min` and `max` bounds in Unicode
+/// code points. For example, `min=2` and `max=5` keep lengths two through five. Single-term
+/// normalization leaves the input unchanged.
 #[derive(Debug)]
 pub struct CodepointCountFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   range: LengthRange,
 }
 
 impl CodepointCountFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "codepointCount";
+  /// Parameter for the shortest accepted term.
   pub const MIN_KEY: &'static str = "min";
+  /// Parameter for the longest accepted term.
   pub const MAX_KEY: &'static str = "max";
+  /// Parses both bounds and requires `0 <= min <= max`.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let min = AbstractAnalysisFactory::require_int(args, Self::MIN_KEY)?;
@@ -44,6 +51,7 @@ impl CodepointCountFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

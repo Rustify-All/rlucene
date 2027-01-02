@@ -85,7 +85,7 @@ fn test_basic() -> Result<()> {
     None,
     None,
   )?;
-  // Test reuse.
+  // Replace the readers on the nonempty sources. Offsets and positions must start over on reuse.
   let sources = ts.sources_mut();
   sources[0].set_reader("first words ".into())?;
   sources[1].set_reader("second words".into())?;
@@ -106,6 +106,8 @@ fn test_basic() -> Result<()> {
     None,
   )
 }
+// The first stream ends at offset 10 with two trailing positions. Thus "c" starts at 10 with
+// increment 3. The last stream contributes its own trailing gap at end().
 #[test]
 fn test_offset_gaps() -> Result<()> {
   let cts1 = CannedTokenStream::with_offset_pos_inc(
@@ -135,6 +137,8 @@ fn test_offset_gaps() -> Result<()> {
     None,
   )
 }
+// The combined stream exposes both the payload from the first source and the flags from the
+// second.
 #[test]
 fn test_inconsistent_attributes() -> Result<()> {
   let factory = new_attribute_factory()?;
@@ -178,6 +182,7 @@ fn test_inconsistent_attributes() -> Result<()> {
     None,
   )
 }
+// Two implementations of the same attribute must agree on how its state is stored.
 #[test]
 fn test_inconsistent_attribute_factories() -> Result<()> {
   // Bind the term separately in the first source and use the packed implementation in the second.

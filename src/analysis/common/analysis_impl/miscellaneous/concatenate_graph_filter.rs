@@ -37,14 +37,24 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::fst_impl::util::Util;
 use std::borrow::Cow;
 
+/// Position separator label used internally by the token automaton.
 pub const SEP_LABEL: i32 = POS_SEP;
+/// Default bound on determinization work and the number of emitted strings.
 pub const DEFAULT_MAX_GRAPH_EXPANSIONS: i32 = Operations::DEFAULT_DETERMINIZE_WORK_LIMIT as i32;
+/// Default separator between terms, the ASCII unit separator U+001F.
 pub const DEFAULT_TOKEN_SEPARATOR: Option<char> = Some(SEP_LABEL as u8 as char);
+/// By default, keep a separator between adjacent terms.
 pub const DEFAULT_PRESERVE_SEP: bool = true;
+/// By default, retain missing positions as gaps between terms.
 pub const DEFAULT_PRESERVE_POSITION_INCREMENTS: bool = true;
 
-/// Concatenates the terms along each path in the input graph. The first path
-/// advances the position. All subsequent paths are emitted as alternatives.
+/// Joins the terms on each accepted path through the token graph. For example, alternatives `red`
+/// and `blue` followed by `car` yield `red car` and `blue car` with a space separator. The first
+/// output advances the position and the others are stacked there.
+///
+/// The first call to `increment_token` consumes the entire input. Output tokens use independent
+/// attributes and span offset zero through the final input offset. Term bytes are always
+/// available. Request a character term before reset to also receive decoded text.
 pub struct ConcatenateGraphFilter<T> {
   attr: Attributes,
   input_token_stream: T,
@@ -57,6 +67,8 @@ pub struct ConcatenateGraphFilter<T> {
   end_offset: i32,
 }
 impl<T: TokenStream> ConcatenateGraphFilter<T> {
+  /// Uses the default separator, preserves position gaps and limits expansion to
+  /// [`DEFAULT_MAX_GRAPH_EXPANSIONS`].
   pub fn new(input_token_stream: T) -> Self {
     Self::with_options(
       input_token_stream,
@@ -65,6 +77,12 @@ impl<T: TokenStream> ConcatenateGraphFilter<T> {
       DEFAULT_MAX_GRAPH_EXPANSIONS,
     )
   }
+  /// Joins terms with an optional ASCII separator. A missing position produces adjacent
+  /// separators when increments are preserved. With `None`, terms are joined directly.
+  ///
+  /// Use a positive `max_graph_expansions` to bound both the work of determinization and the
+  /// number of strings the iterator returns. Separator validation takes place during graph
+  /// conversion.
   pub fn with_options(
     input_token_stream: T,
     token_separator: Option<char>,
@@ -94,6 +112,8 @@ impl<T: TokenStream> ConcatenateGraphFilter<T> {
       end_offset: 0,
     }
   }
+  /// Selects the default unit separator when `preserve_sep` is true and direct concatenation
+  /// otherwise.
   pub fn with_preserve_sep(
     input_token_stream: T,
     preserve_sep: bool,
@@ -168,6 +188,8 @@ impl<T: TokenStream> TokenStream for ConcatenateGraphFilter<T> {
     }
     token.set_offset(0, self.end_offset)?;
 
+    // Write the labels directly into the reusable byte attribute. Decoding a second
+    // representation is necessary only if the caller requested text.
     Util::write_bytes_ref(string.as_ref(), bytes_att.builder())?;
     if self.char_term_attribute {
       token.set_length(0)?;
@@ -206,12 +228,14 @@ impl<T: TokenStream> Closeable for ConcatenateGraphFilter<T> {
   }
 }
 impl<T: TokenStream> ConcatenateGraphFilter<T> {
-  /// Consumes the input as UTF-8 byte arcs without closing it.
+  /// Consumes the input and returns a deterministic automaton over the concatenated bytes. The
+  /// caller still owns the stream and must close it.
   pub fn to_automaton(&mut self) -> Result<Automaton> {
     self.to_automaton_with_unicode(false)
   }
 
-  /// Uses Unicode code points for the arcs when requested.
+  /// Builds the path automaton with one label per Unicode scalar when `unicode_aware` is enabled.
+  /// The default byte mode can also represent terms that are not valid UTF-8.
   pub fn to_automaton_with_unicode(&mut self, unicode_aware: bool) -> Result<Automaton> {
     let configure = |tsta: &mut TokenStreamToAutomaton| {
       tsta.set_preserve_position_increments(self.preserve_position_increments);
@@ -228,6 +252,8 @@ impl<T: TokenStream> ConcatenateGraphFilter<T> {
       tsta.to_automaton(&mut self.input_token_stream)?
     };
 
+    // Removing separators and holes can create competing paths with the same spelling.
+    // Determinize after rewriting those transitions.
     let automaton = Self::replace_sep(&automaton, self.token_separator)?;
     if let Cow::Owned(result) =
       Operations::determinize(&automaton, self.max_graph_expansions.max(0) as usize)?
@@ -283,7 +309,8 @@ impl EscapingTokenStreamToAutomaton {
   }
 }
 impl<T> ConcatenateGraphFilter<T> {
-  /// Remaps separators or removes them with epsilon transitions.
+  /// Copies the states and accepting flags, then replaces the internal separators with the
+  /// requested label or an epsilon transition. Holes consume no label.
   fn replace_sep(a: &Automaton, token_separator: Option<char>) -> Result<Automaton> {
     let mut result = Automaton::new();
     let num_states = a.get_num_states();
@@ -307,7 +334,8 @@ impl<T> ConcatenateGraphFilter<T> {
           }
         } else if t.min == HOLE {
           debug_assert_eq!(t.max, HOLE);
-          // Removing a hole leaves adjacent separators, just like an empty token.
+          // With separators enabled, the two surrounding markers now delimit an empty position.
+          // Without separators the gap disappears.
           result.add_epsilon(state, t.dest)?;
         } else {
           result.add_transition(state, t.dest, t.min, t.max)?;
@@ -321,15 +349,20 @@ impl<T> ConcatenateGraphFilter<T> {
 
 /// Provides direct access to the concatenated term bytes and their decoded text.
 pub trait BytesRefBuilderTermAttribute: TermToBytesRefAttribute {
+  /// Returns the reusable builder that supplies the current term bytes.
   fn builder(&mut self) -> &mut BytesRefBuilder<Vec<u8>>;
+  /// Validates the current term as UTF-8 and borrows it as a Rust string for the character
+  /// attribute.
   fn to_utf16(&self) -> Result<&str>;
 }
 
+/// Owns the byte builder shared by the custom term attribute and the term-bytes interface.
 #[derive(Default)]
 pub struct BytesRefBuilderTermAttributeImpl {
   bytes: BytesRefBuilder<Vec<u8>>,
 }
 impl BytesRefBuilderTermAttributeImpl {
+  /// Creates an empty term builder.
   pub fn new() -> Self {
     Self::default()
   }

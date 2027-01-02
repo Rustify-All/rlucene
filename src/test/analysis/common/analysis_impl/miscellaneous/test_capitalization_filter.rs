@@ -80,6 +80,8 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // The keep set is case-sensitive. "AnD" still gets normal capitalization with
+  // force_first_letter disabled.
   assert_capitalizes_to(
     "AnD",
     &["And"],
@@ -119,6 +121,8 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // The keyword tokenizer passes the whole phrase as one token. Only its first word is
+  // capitalized.
   assert_capitalizes_to_keyword(
     "Hello thEre my Name is Ryan",
     "Hello there my name is ryan",
@@ -132,6 +136,7 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // Whitespace tokenization gives each word its own token.
   assert_capitalizes_to(
     "Hello thEre my Name is Ryan",
     &["Hello", "There", "My", "Name", "Is", "Ryan"],
@@ -145,6 +150,7 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // The minimum length of three leaves "my" and "is" untouched.
   assert_capitalizes_to(
     "Hello thEre my Name is Ryan",
     &["Hello", "There", "my", "Name", "is", "Ryan"],
@@ -158,6 +164,7 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // By default, lowercasing the tail also changes the internal capital in "McKinley".
   assert_capitalizes_to(
     "McKinley",
     &["Mckinley"],
@@ -171,6 +178,7 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // A matching "McK" prefix protects the spelling of the entire word.
   assert_capitalizes_to(
     "McKinley",
     &["McKinley"],
@@ -184,6 +192,7 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // A leading digit stays in place. Capitalization applies to the first character only.
   assert_capitalizes_to(
     "1st 2nd third",
     &["1st", "2nd", "Third"],
@@ -197,6 +206,7 @@ fn test_capitalization() -> Result<()> {
     },
   )?;
 
+  // Force the initial letter of the first kept word while leaving the final "the" lowercase.
   assert_capitalizes_to_keyword(
     "the The the",
     "The The the",
@@ -240,6 +250,7 @@ fn assert_capitalizes_to_keyword(
   tokenizer.set_reader(input.into())?;
   assert_capitalizes_to_tokenizer(tokenizer, &[expected], options)
 }
+// Check token stream invariants when the capitalization filter sees random text.
 #[test]
 fn test_random_string() -> Result<()> {
   struct CapitalizationAnalyzer {
@@ -300,6 +311,7 @@ fn test_empty_term() -> Result<()> {
   check_one_term(&mut random(), &a, "", "")?;
   a.close()
 }
+// Check each constructor limit separately so a failure identifies the invalid setting.
 #[test]
 fn test_illegal_arguments() -> Result<()> {
   let mut tokenizer =

@@ -25,21 +25,35 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Creates [`CapitalizationFilter`] streams.
+/// Creates a [`CapitalizationFilter`]. By default only the first word is capitalized. For
+/// title-style labels, set `onlyFirstWord=false` and use `keep` for words that should retain
+/// their spelling.
 pub struct CapitalizationFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   options: CapitalizationOptions,
 }
 impl CapitalizationFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "capitalization";
+  /// Words whose case should be preserved.
   pub const KEEP: &'static str = "keep";
+  /// Compare the keep set without regard to case. Defaults to `false`.
   pub const KEEP_IGNORE_CASE: &'static str = "keepIgnoreCase";
+  /// Prefixes that preserve the spelling of matching words.
   pub const OK_PREFIX: &'static str = "okPrefix";
+  /// Minimum word length for capitalization.
   pub const MIN_WORD_LENGTH: &'static str = "minWordLength";
+  /// Maximum number of words allowed in a token before discarding all case changes.
   pub const MAX_WORD_COUNT: &'static str = "maxWordCount";
+  /// Exclusive upper limit on token length in UTF-16 units.
   pub const MAX_TOKEN_LENGTH: &'static str = "maxTokenLength";
+  /// Lowercase all words after the first. Defaults to `true`.
   pub const ONLY_FIRST_WORD: &'static str = "onlyFirstWord";
+  /// Capitalize the first letter even if the first word is in the keep set. Defaults to `true`.
   pub const FORCE_FIRST_LETTER: &'static str = "forceFirstLetter";
+  /// Parses and validates [`CapitalizationOptions`]. Both `keep` and `okPrefix` accept
+  /// comma-separated or whitespace-separated entries.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let ignore_case = AbstractAnalysisFactory::get_boolean(args, Self::KEEP_IGNORE_CASE, false);
@@ -78,6 +92,7 @@ impl CapitalizationFilterFactory {
     options.validate()?;
     Ok(Self { base, options })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

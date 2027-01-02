@@ -470,7 +470,8 @@ impl Util {
     Ok(scratch.get_bytes_owner())
   }
 
-  /// Writes byte labels into a builder that retains its buffer for the next term.
+  /// Copies the labels of a byte path into the reusable builder. This leaves the allocation in
+  /// `scratch` for the next path.
   pub(crate) fn write_bytes_ref<AV1, AV2>(
     input: &IntsRef<AV1>,
     scratch: &mut BytesRefBuilder<AV2>,

@@ -22,12 +22,17 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Applies the Porter algorithm to non-keyword terms.
+/// Applies Porter's English suffix-stripping algorithm to lowercase terms.
+///
+/// Place a lowercase filter before this filter. An earlier keyword marker can protect selected
+/// terms from stemming. To index both spellings, emit a protected copy and an unmarked copy at
+/// the same position before stemming.
 pub struct PorterStemFilter<T> {
   base: TokenFilterBase<T>,
   stemmer: PorterStemmer,
 }
 impl<T: TokenStream> PorterStemFilter<T> {
+  /// Wraps the input and reuses one [`PorterStemmer`] for all its tokens.
   pub fn new(mut input: T) -> Self {
     let att = input.get_attribute_source_mut();
     att.ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
@@ -47,6 +52,8 @@ impl<T: TokenStream> TokenStream for PorterStemFilter<T> {
     let att = self.base.get_attribute_source_mut();
     if !att.is_keyword()? {
       let (len, buffer) = att.char_term_buffer()?;
+      // Only copy back a changed stem. The input buffer can contain unused characters after the
+      // current term.
       if self.stemmer.stem_range(buffer, 0, len) {
         att.copy_buffer(
           self.stemmer.get_result_buffer(),

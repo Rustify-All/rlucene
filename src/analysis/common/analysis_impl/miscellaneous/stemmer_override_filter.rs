@@ -36,7 +36,9 @@ use std::sync::Arc;
 type Output = BytesRef<Arc<Vec<u8>>>;
 type Reader = ReverseBytesReader<Arc<Vec<u8>>>;
 
-/// Replaces exact dictionary terms and marks them so later stemmers skip them.
+/// Replaces whole terms found in a [`StemmerOverrideMap`] and marks the results as keywords.
+/// Place this filter before a stemmer that honors the keyword attribute. Terms already marked as
+/// keywords pass through unchanged.
 pub struct StemmerOverrideFilter<T> {
   base: TokenFilterBase<T>,
   dictionary: StemmerOverrideMap,
@@ -45,6 +47,8 @@ pub struct StemmerOverrideFilter<T> {
 }
 
 impl<T: TokenStream> StemmerOverrideFilter<T> {
+  /// Creates a filter with its own FST cursor and scratch arc. Clones of the dictionary share the
+  /// compiled bytes.
   pub fn new(mut input: T, dictionary: StemmerOverrideMap) -> Self {
     let att = input.get_attribute_source_mut();
     att.ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
@@ -66,18 +70,19 @@ impl<T: TokenStream> TokenStream for StemmerOverrideFilter<T> {
     if !self.base.input.increment_token()? {
       return Ok(false);
     }
+    // An empty dictionary has no reader. Forward the input without inspecting the keyword flag.
     let Some(reader) = &mut self.fst_reader else {
       return Ok(true);
     };
     let att = self.base.get_attribute_source_mut();
-    // Don't change already-keyworded terms.
-    // Leave terms that have already been marked as keywords unchanged.
+    // Preserve any protection or replacement applied by an earlier filter.
     if !att.is_keyword()? {
       let (len, buf) = att.char_term_buffer()?;
       if let Some(stem) = self
         .dictionary
         .get(&buf[..len], &mut self.scratch_arc, reader)?
       {
+        // An accepted key with no output bytes explicitly replaces the term with an empty string.
         let bytes = stem.as_ref().map_or(&[][..], BytesRef::as_byte_slice);
         let text =
           std::str::from_utf8(bytes).map_err(|e| LuceneError::illegal_state(e.to_string()))?;
@@ -117,7 +122,8 @@ impl<T: TokenStream> Closeable for StemmerOverrideFilter<T> {
   }
 }
 
-/// A code point FST with UTF-8 outputs. Each filter has its own reader and traversal arc.
+/// Read-only FST keyed by Unicode code points with UTF-8 replacements. Case-insensitive lookup
+/// lowercases each input scalar using the same simple mapping as [`Builder::add`].
 #[derive(Clone, Default)]
 pub struct StemmerOverrideMap {
   fst: Option<Arc<FST<ByteSequenceOutputs, SharedBytes>>>,
@@ -125,6 +131,7 @@ pub struct StemmerOverrideMap {
 }
 
 impl StemmerOverrideMap {
+  /// Returns an independent cursor for [`Self::get`], or `None` if the dictionary has no entries.
   pub fn get_bytes_reader(&self) -> Option<Reader> {
     self
       .fst
@@ -132,7 +139,9 @@ impl StemmerOverrideMap {
       .map(|fst| ReverseBytesReader::new(Arc::clone(&fst.fst_reader.0)))
   }
 
-  /// A missing path returns None. A final path with an empty output returns Some(None).
+  /// Looks up the entire term using a scratch arc and a reader from this map. Returns `None` for
+  /// a miss, `Some(None)` for an empty replacement, or `Some(Some(bytes))` for a nonempty
+  /// replacement.
   pub fn get(
     &self,
     buffer: &[char],
@@ -156,10 +165,14 @@ impl StemmerOverrideMap {
       {
         return Ok(None);
       }
+      // The FST can distribute the replacement across several arcs. Accumulate their outputs in
+      // traversal order.
       fst
         .outputs
         .add_assign(&mut pending_output, &mut scratch_arc.output);
     }
+    // A prefix of a longer key is a match only when its last arc is final. Include any output
+    // stored on that final transition.
     if scratch_arc.is_final() {
       fst
         .outputs
@@ -178,15 +191,20 @@ pub struct Builder {
 }
 
 impl Builder {
+  /// Creates an empty case-sensitive dictionary builder.
   pub fn new() -> Self {
     Self::default()
   }
+  /// Optionally lowercases keys on insertion and lookup. Replacement text retains its original
+  /// case.
   pub fn with_ignore_case(ignore_case: bool) -> Self {
     Self {
       ignore_case,
       ..Self::default()
     }
   }
+  /// Adds a mapping and returns `true` if the key was new. Duplicate keys after case conversion
+  /// leave the first replacement intact.
   pub fn add(&mut self, input: &str, output: &str) -> bool {
     let key = if self.ignore_case {
       input.chars().map(Character::to_lower_case).collect()
@@ -200,6 +218,8 @@ impl Builder {
     false
   }
 
+  /// Consumes the mappings in sorted key order and compiles a shared dictionary. An empty builder
+  /// produces a map with no FST.
   pub fn build(self) -> Result<StemmerOverrideMap> {
     let mut compiler =
       FSTCompilerBuilder::<_, DummyIndexOutput>::new(InputType::Byte4, ByteSequenceOutputs)
@@ -210,6 +230,8 @@ impl Builder {
       for ch in input.chars() {
         scratch.append(ch as i32)?;
       }
+      // The FST represents the empty byte sequence by its no-output value. The final arc still
+      // records that the key was present.
       let bytes = (!output.is_empty()).then(|| BytesRef::from_bytes(Arc::new(output.into_bytes())));
       compiler.add(scratch.get(), bytes)?;
     }

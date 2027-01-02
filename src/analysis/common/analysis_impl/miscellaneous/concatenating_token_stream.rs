@@ -21,8 +21,9 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Result};
 use crate::core::util::io_utils::IOUtils;
 
-/// Concatenates input streams as though their texts followed one another.
-/// All inputs must use compatible attribute implementations.
+/// Emits the source streams in order as if their inputs were adjacent. Each completed source adds
+/// its final offset to all later tokens. The first token after a switch also receives the
+/// preceding source's final position increment.
 pub struct ConcatenatingTokenStream<T> {
   sources: Vec<T>,
   attributes: Attributes,
@@ -31,7 +32,9 @@ pub struct ConcatenatingTokenStream<T> {
   initial_position_increment: i32,
 }
 impl<T: TokenStream<Attrs = Attributes>> ConcatenatingTokenStream<T> {
-  /// Supply streams of a single concrete type or boxed streams for mixed inputs.
+  /// Requires at least one source. Use boxed streams for inputs of different concrete types.
+  /// Shared attribute keys must use compatible implementations. The output has its own combined
+  /// attribute storage.
   pub fn new(mut sources: Vec<T>) -> Result<Self> {
     let mut attributes = Self::combine_sources(&sources)?;
     let required = [AttributeKey::Offset, AttributeKey::PositionIncrement];
@@ -49,6 +52,8 @@ impl<T: TokenStream<Attrs = Attributes>> ConcatenatingTokenStream<T> {
       initial_position_increment: 1,
     })
   }
+  // Build the union of the source attributes. Test a copy from each additional source now so
+  // incompatible bindings fail before tokenization starts.
   fn combine_sources(sources: &[T]) -> Result<Attributes> {
     let (first, rest) = sources
       .split_first()
@@ -86,12 +91,15 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for ConcatenatingTokenStrea
       }
       let source = &mut self.sources[self.current_source];
       source.end()?;
+      // Use the offset after `end` to include trailing characters. An empty source can contribute
+      // to the offset even when it emits no token.
       let att = source.get_attribute_source();
       self.initial_position_increment = att.get_position_increment()?;
       self.offset_increment = self.offset_increment.wrapping_add(att.end_offset()?);
       self.current_source += 1;
       new_source = true;
     }
+    // Clear attributes absent from the next source so values cannot leak across the boundary.
     self.attributes.clear_attributes()?;
     self.sources[self.current_source]
       .get_attribute_source()
@@ -106,6 +114,7 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for ConcatenatingTokenStrea
         .end_offset()?
         .wrapping_add(self.offset_increment),
     )?;
+    // Carry the last completed source's trailing positions into the first token only.
     if new_source {
       let pos_inc = self.attributes.get_position_increment()?;
       self
@@ -118,6 +127,8 @@ impl<T: TokenStream<Attrs = Attributes>> TokenStream for ConcatenatingTokenStrea
     let source = &mut self.sources[self.current_source];
     source.end()?;
     let att = source.get_attribute_source();
+    // Earlier offsets have already accumulated. The current source supplies the remaining offset
+    // and the final position increment.
     let final_offset = att.end_offset()?.wrapping_add(self.offset_increment);
     let final_pos_inc = att.get_position_increment()?;
     self.default_end()?;

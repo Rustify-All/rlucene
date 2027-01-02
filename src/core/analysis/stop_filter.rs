@@ -29,8 +29,9 @@ use crate::core::util::error::lucene_error::Result;
 use std::ops::Deref;
 use std::sync::Arc;
 
-/// Removes stop words from a token stream. Cached streams share a stop set,
-/// while a prepared indexing stream borrows that same set.
+/// Removes terms found in the stop set and preserves their position increments. The set controls
+/// case sensitivity. Cached streams share the set and the packed indexing stream borrows it for
+/// the duration of the visit.
 pub struct StopFilter<T: TokenStream = DummyTokenStream, W = Arc<CharArraySet>> {
   pub(crate) base: FilteringTokenFilter<T>,
   // StandardAnalyzer uses None to avoid an empty set lookup.
@@ -43,10 +44,13 @@ impl<T: TokenStream> StopFilter<T> {
     Self::with_stop_words(input, Some(stop_words.into()))
   }
 
+  /// Keeps the same filter chain for analyzers without stop words and bypasses set lookups.
   pub(crate) fn with_empty_stop_words(input: T) -> Self {
     Self::with_stop_words(input, None)
   }
 
+  /// Borrows the input and stop set separately so the packed stream can advance without cloning
+  /// the set.
   #[cfg(not(test))]
   pub(crate) fn borrow_input(&mut self) -> (&mut T, Option<&CharArraySet>) {
     (self.base.input_mut(), self.stop_words.as_deref())

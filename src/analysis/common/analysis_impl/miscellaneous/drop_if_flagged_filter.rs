@@ -23,7 +23,8 @@ use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Drops a token if all the bits in the configured mask are set.
+/// Drops a token if every bit in the mask is present in its flags. Additional flags do not
+/// prevent a match. A zero mask matches every token. Skipped position increments are preserved.
 pub struct DropIfFlaggedFilter<T: TokenStream> {
   base: FilteringTokenFilter<T>,
   drop_flags: i32,

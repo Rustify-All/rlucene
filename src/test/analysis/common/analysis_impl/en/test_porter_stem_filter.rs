@@ -69,6 +69,7 @@ impl TestPorterStemFilter {
     Arc::into_inner(self.a).expect("released analyzer").close()
   }
 }
+// Compare each word in Martin Porter's voc.txt with the stem on the same line in output.txt.
 #[test]
 fn test_porter_stem_filter() -> Result<()> {
   let test = TestPorterStemFilter::set_up();
@@ -80,6 +81,7 @@ fn test_porter_stem_filter() -> Result<()> {
   )?;
   test.tear_down()
 }
+// Only "yourselves" is marked as a keyword. The next term must still be stemmed.
 #[test]
 fn test_with_keyword_attribute() -> Result<()> {
   let test = TestPorterStemFilter::set_up();
@@ -92,12 +94,14 @@ fn test_with_keyword_attribute() -> Result<()> {
   assert_token_stream_contents12(&mut filter, &["yourselves", "your"])?;
   test.tear_down()
 }
+// Exercise the stemmer on randomly generated text and check the token stream invariants.
 #[test]
 fn test_random_strings() -> Result<()> {
   let test = TestPorterStemFilter::set_up();
   check_random_data(&mut random(), &test.a, 200 * random_multiplier(), 20)?;
   test.tear_down()
 }
+// A keyword tokenizer can supply a single empty term to the stemmer.
 #[test]
 fn test_empty_term() -> Result<()> {
   let test = TestPorterStemFilter::set_up();

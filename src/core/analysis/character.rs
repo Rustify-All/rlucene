@@ -62,7 +62,9 @@ impl Character {
     ((cp - starts[end - 1]) % 10) as u8
   }
 
-  /// Value of a single Java char in a radix between 2 and 36.
+  /// Returns the digit value in radix 2 through 36 using the single UTF-16 unit rules of
+  /// `Character.digit`. A supplementary scalar cannot supply a digit in this form, even when its
+  /// Unicode category is decimal digit.
   #[inline]
   pub(crate) fn digit(ch: char, radix: u32) -> Option<u32> {
     if ch.is_ascii() {

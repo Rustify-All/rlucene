@@ -27,6 +27,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestPorterStemFilterFactory;
 
+// Check that the factory installs the Porter stemmer by reducing "dogs" to "dog".
 #[test]
 fn test_stemming() -> Result<()> {
   let reader = StringReader::new("dogs");

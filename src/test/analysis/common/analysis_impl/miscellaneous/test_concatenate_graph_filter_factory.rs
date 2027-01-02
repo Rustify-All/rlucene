@@ -48,6 +48,7 @@ fn test() -> Result<()> {
   }
   Ok(())
 }
+// With no separator, the terms on either side of the removed "B2" join directly.
 #[test]
 fn test_empty_token_separator() -> Result<()> {
   let input = "A1 B2 A1 D4 C3";
@@ -61,6 +62,7 @@ fn test_empty_token_separator() -> Result<()> {
       .create(stream);
   assert_token_stream_contents12(&mut stream, &[output])
 }
+// Disabling position preservation collapses the gap left by "B2" to one separator.
 #[test]
 fn test_preserve_position_increments() -> Result<()> {
   let input = "A1 B2 A1 D4 C3";
@@ -84,6 +86,7 @@ fn test_preserve_position_increments() -> Result<()> {
     &[&output.replace(' ', &(SEP_LABEL as u8 as char).to_string())],
   )
 }
+// The factory can be constructed with defaults for all options.
 #[test]
 fn test_required() -> Result<()> {
   token_filter_factory(ConcatenateGraphFilterFactory::new, &[])?;

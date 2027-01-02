@@ -38,10 +38,13 @@ use crate::core::util::fst_impl::reverse_bytes_reader::ReverseBytesReader;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Immutable in-memory FST shared by analysis streams with independent read cursors.
+/// Frozen bytes of an in-memory FST. Filters share the allocation and get independent reverse
+/// readers so one stream can seek without disturbing another.
 struct SharedBytes(Arc<Vec<u8>>);
 
 impl SharedBytes {
+  /// Takes the contiguous buffer of a finished in-memory compiler. Other output modes cannot
+  /// supply a shareable byte vector.
   fn from_output(output: DataOutputEnum<DummyIndexOutput>) -> Result<Self> {
     let DataOutputEnum::ReadWriter(output) = output else {
       return Err(LuceneError::illegal_state("expected an in-memory FST"));
@@ -49,7 +52,8 @@ impl SharedBytes {
     let bytes = output
       .byte_buffer
       .ok_or_else(|| LuceneError::illegal_state("expected a contiguous FST"))?;
-    // Transfer the frozen allocation from the local compiler to all analyzer threads.
+    // Move the vector out of the compiler's local `Rc` when possible. If another owner remains,
+    // copy it once before sharing it across threads.
     Ok(Self(Arc::new(Rc::unwrap_or_clone(bytes))))
   }
 }

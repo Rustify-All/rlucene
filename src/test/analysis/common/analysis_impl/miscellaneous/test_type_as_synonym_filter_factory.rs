@@ -53,6 +53,7 @@ fn test_basic() -> Result<()> {
   )
 }
 
+// Prefixing the synonym text leaves the type attribute unchanged.
 #[test]
 fn test_prefix() -> Result<()> {
   let stream = CannedTokenStream::new(tokens()?);
@@ -75,6 +76,7 @@ fn test_prefix() -> Result<()> {
   )
 }
 
+// Suppress the synonym for the ignored type while still emitting the prefixed URL type.
 #[test]
 fn test_ignore() -> Result<()> {
   let stream = CannedTokenStream::new(tokens()?);

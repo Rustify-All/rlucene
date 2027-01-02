@@ -1819,7 +1819,8 @@ fn check_analysis_consistency<R: Rng + ?Sized, A: Analyzer>(
   Ok(())
 }
 
-/// Check the complete set of strings accepted by the analyzer's token graph.
+/// Checks analysis consistency, then compares all accepted token paths with `expected`. Closes
+/// the analyzer stream even if graph conversion fails.
 pub fn assert_graph_strings<A: Analyzer>(
   analyzer: &A,
   text: &str,
@@ -1837,7 +1838,8 @@ pub fn assert_graph_strings<A: Analyzer>(
   IOUtils::use_or_suppress_result(result, stream.close())
 }
 
-/// Enumerate every path in an already initialized token stream.
+/// Compares the complete set of paths from a stream whose reader is already installed. Repeated
+/// spellings and enumeration order do not affect the comparison.
 pub fn assert_graph_strings_stream<T: TokenStream>(
   stream: &mut T,
   expected: &[&str],
@@ -1859,12 +1861,15 @@ pub fn assert_graph_strings_stream<T: TokenStream>(
   Ok(())
 }
 
+/// Collects distinct paths from the analyzer and closes the stream after enumeration.
 pub fn get_graph_strings<A: Analyzer>(analyzer: &A, text: &str) -> Result<HashSet<String>> {
   let mut stream = analyzer.token_stream("dummy", text.into())?;
   let result = get_graph_strings_stream(&mut *stream);
   IOUtils::use_or_suppress_result(result, stream.close())
 }
 
+/// Converts the stream to a byte automaton and enumerates its finite paths without a count limit.
+/// Each position separator becomes a space in the returned UTF-8 strings.
 pub fn get_graph_strings_stream<T: TokenStream>(stream: &mut T) -> Result<HashSet<String>> {
   let automaton = TokenStreamToAutomaton::new().to_automaton(stream)?;
   let paths = AutomatonTestUtil::get_finite_strings_recursive(&automaton, -1)?;

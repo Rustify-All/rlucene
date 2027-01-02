@@ -26,40 +26,71 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use std::cmp::Reverse;
 use std::sync::Arc;
+/// Emit individual word parts, such as `Power` and `Shot` from `PowerShot` when case splitting is
+/// enabled.
 pub const GENERATE_WORD_PARTS: i32 = 1;
+/// Emit number parts, such as `500` and `42` from `500-42`.
 pub const GENERATE_NUMBER_PARTS: i32 = 2;
+/// Join each uninterrupted run of word parts, as in `wi-fi` to `wifi`.
 pub const CATENATE_WORDS: i32 = 4;
+/// Join each uninterrupted run of numeric parts, as in `500-42` to `50042`.
 pub const CATENATE_NUMBERS: i32 = 8;
+/// Join all parts regardless of type, as in `wi-fi-4000` to `wifi4000`.
 pub const CATENATE_ALL: i32 = 16;
+/// Emit the original token before the generated forms.
 pub const PRESERVE_ORIGINAL: i32 = 32;
+/// Start a part at a lowercase-to-uppercase transition. An uppercase letter followed by a
+/// lowercase letter stays in the same part.
 pub const SPLIT_ON_CASE_CHANGE: i32 = 64;
+/// Split at transitions between letters and numbers, as in `SD500`.
 pub const SPLIT_ON_NUMERICS: i32 = 128;
+/// Remove a trailing English `'s` or `'S` from each eligible part before joining parts. For
+/// example, `O'Neil's` yields `O` and `Neil` with the default character types.
 pub const STEM_ENGLISH_POSSESSIVE: i32 = 256;
+/// Pass tokens marked as keywords through unchanged.
 pub const IGNORE_KEYWORDS: i32 = 512;
 
-/// Legacy word delimiter filter. It emits a flat token stream and preserves
-/// the original offset and position rules for existing indexes.
+/// Splits a token into words and numbers using the legacy flat position rules. For example,
+/// `Wi-Fi` can yield `Wi` and `Fi` plus the joined spelling `WiFi`. Leading and trailing
+/// delimiters are discarded from generated parts.
+///
+/// Use a tokenizer that preserves punctuation within tokens, such as a whitespace tokenizer. The
+/// generation flags select individual parts, and the concatenation flags independently select
+/// joined forms.
+///
+/// This filter preserves historical offset and position behavior for existing indexes. For phrase
+/// queries over alternative paths, use
+/// [`WordDelimiterGraphFilter`](super::word_delimiter_graph_filter::WordDelimiterGraphFilter).
 pub struct WordDelimiterFilter<T> {
   base: TokenFilterBase<T>,
   prot_words: Option<Arc<CharArraySet>>,
   flags: i32,
   iterator: WordDelimiterIterator,
+  // Build the current run of compatible parts separately from the whole token.
   concat: WordDelimiterConcatenation,
+  // Number of parts in the most recently flushed run, used to suppress a duplicate whole-token
+  // form.
   last_concat_count: usize,
   concat_all: WordDelimiterConcatenation,
+  // Position increments accumulated since the last output.
   accum_pos_inc: i32,
   saved_buffer: Vec<char>,
   saved_start_offset: i32,
   saved_end_offset: i32,
   saved_type: String,
   has_saved_state: bool,
+  // A synonym or stem can have a source span that differs from its text length.
   has_illegal_offsets: bool,
+  // Whether the current run has already emitted a part or concatenation.
   has_output_token: bool,
+  // The first part following a preserved original must share its position.
   has_output_following_original: bool,
   buffered: Vec<BufferedToken>,
   buffered_pos: usize,
   first: bool,
 }
+/// Snapshot and sort keys for one pending output. Reordering uses offsets from the original
+/// token.
 struct BufferedToken {
   state: Option<State>,
   start_off: i32,
@@ -67,6 +98,8 @@ struct BufferedToken {
 }
 
 impl<T: TokenStream> WordDelimiterFilter<T> {
+  /// Uses a custom table of character type masks. Combine the flags with bitwise OR and supply a
+  /// set of whole tokens to protect from splitting, if needed.
   pub fn with_table(
     mut input: T,
     char_type_table: Arc<[u8]>,
@@ -109,6 +142,8 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
       first: false,
     }
   }
+  /// Uses the default character type table. Protected terms pass through regardless of the
+  /// splitting and concatenation flags.
   pub fn new(input: T, flags: i32, prot_words: Option<Arc<CharArraySet>>) -> Self {
     Self::with_table(input, DEFAULT_WORD_DELIM_TABLE.clone(), flags, prot_words)
   }
@@ -151,6 +186,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterFilter<T> {
           }
           continue;
         }
+        // The shared attributes will be overwritten by generated terms. Save the text, offsets
+        // and type before returning any preserved original.
         self.save_state()?;
         self.has_output_token = false;
         self.has_output_following_original = !self.has(PRESERVE_ORIGINAL);
@@ -172,6 +209,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterFilter<T> {
           continue;
         }
         if !self.concat_all.is_empty() {
+          // The whole-token concatenation adds a spelling only if it covers more parts than the
+          // last run.
           if self.concat_all.subword_count > self.last_concat_count {
             self.write_and_clear::<true>()?;
             self.buffer()?;
@@ -181,7 +220,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterFilter<T> {
         }
         if self.buffered_pos < self.buffered.len() {
           if self.buffered_pos == 0 {
-            // OffsetSorter breaks ties by descending position increment.
+            // Emit earlier starts first. For equal starts, the largest increment must precede
+            // stacked alternatives.
             self
               .buffered
               .sort_by_key(|token| (token.start_off, Reverse(token.pos_inc)));
@@ -191,6 +231,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterFilter<T> {
           let token = &self.buffered[self.buffered_pos];
           self.buffered_pos += 1;
           att.restore_state(token.state.as_ref())?;
+          // With some combinations of generation and concatenation flags, the first buffered item
+          // can be an injected token. A stream must start with a positive increment.
           if self.first && att.get_position_increment()? == 0 {
             att.set_position_increment(1)?;
           }
@@ -210,6 +252,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterFilter<T> {
         return Ok(true);
       }
       let word_type = self.iterator.type_();
+      // Flush the previous run before consuming a part of a different type. If a token was
+      // buffered, revisit this same part on the next iteration.
       if !self.concat.is_empty() && self.concat.ty & word_type == 0 {
         let flushed = self.flush_concatenation()?;
         self.has_output_token = false;
@@ -229,6 +273,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterFilter<T> {
           self.saved_start_offset,
         );
       }
+      // The whole-token form crosses type boundaries, even for parts omitted as individual
+      // tokens.
       if self.has(CATENATE_ALL) {
         Self::concatenate(
           &mut self.concat_all,
@@ -276,6 +322,7 @@ impl<T: TokenStream> Closeable for WordDelimiterFilter<T> {
   }
 }
 impl<T: TokenStream> WordDelimiterFilter<T> {
+  // Capture the current attributes before another generated token reuses them.
   fn buffer(&mut self) -> Result<()> {
     let att = self.base.get_attribute_source();
     self.buffered.push(BufferedToken {
@@ -290,7 +337,8 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
     self.saved_start_offset = att.start_offset()?;
     self.saved_end_offset = att.end_offset()?;
     let (length, buffer) = att.char_term_buffer()?;
-    // A synonym can cover a span different from the length of the term.
+    // Offsets are measured in UTF-16 units. When the source span differs from that width, slicing
+    // it by the new term text could produce invalid offsets.
     self.has_illegal_offsets = self.saved_end_offset - self.saved_start_offset
       != buffer[..length]
         .iter()
@@ -303,6 +351,7 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
     self.has_saved_state = true;
     Ok(())
   }
+  // Suppress a one-part concatenation only if the same part was already generated individually.
   fn flush_concatenation(&mut self) -> Result<bool> {
     self.last_concat_count = self.concat.subword_count;
     if self.concat.subword_count != 1 || !self.should_generate_parts(self.concat.ty) {
@@ -320,6 +369,7 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
     (self.has(GENERATE_WORD_PARTS) && WordDelimiterIterator::is_alpha(word_type))
       || (self.has(GENERATE_NUMBER_PARTS) && WordDelimiterIterator::is_digit(word_type))
   }
+  // Take the start offset from the first part and extend the end through each appended part.
   fn concatenate(
     concat: &mut WordDelimiterConcatenation,
     it: &WordDelimiterIterator,
@@ -332,6 +382,8 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
     concat.append(&text[it.current..it.end]);
     concat.end_offset = saved_start_offset.wrapping_add(it.end_offset);
   }
+  // Copy the part from the saved text and restore the input type. For incompatible offsets, keep
+  // the original span except for the legacy single-word adjustment.
   fn generate_part(&mut self, is_single_word: bool) -> Result<()> {
     let att = self.base.get_attribute_source_mut();
     att.clear_attributes()?;
@@ -361,6 +413,8 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
     att.set_position_increment(increment)?;
     att.set_type(&self.saved_type)
   }
+  // Consume the pending position gap once. Additional parts advance, while an injected
+  // concatenation can share a position.
   fn position(&mut self, inject: bool) -> i32 {
     let pos_inc = self.accum_pos_inc;
     if self.has_output_token {
@@ -380,6 +434,8 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
   fn has(&self, flag: i32) -> bool {
     self.flags & flag != 0
   }
+  // Write the selected concatenation into the attributes and clear just that accumulator for
+  // reuse.
   fn write_and_clear<const ALL: bool>(&mut self) -> Result<()> {
     let concat = if ALL { &self.concat_all } else { &self.concat };
     let att = self.base.get_attribute_source_mut();
@@ -403,6 +459,7 @@ impl<T: TokenStream> WordDelimiterFilter<T> {
     Ok(())
   }
 }
+/// Text and original offsets for a run of compatible parts or for all parts of the token.
 #[derive(Default)]
 struct WordDelimiterConcatenation {
   buffer: Vec<char>,

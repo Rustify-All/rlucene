@@ -82,6 +82,8 @@ fn components<T: TokenStream<Attrs = Attributes> + Send + Sync + 'static>(
   let stream: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> = Box::new(ts);
   TokenStreamComponents::new(stream, None)
 }
+// The longer path through "foo" and "bar" shares its starting position with "foobar". The
+// concatenation covers both parts and the intervening delimiter.
 #[test]
 fn test_offsets() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -114,7 +116,7 @@ fn test_offsets() -> Result<()> {
     None,
   )?;
 
-  // The length of the text differs from the input offset span.
+  // The input span is too short for subword offsets. Every path inherits both original offsets.
   let mut wdf = WordDelimiterGraphFilter::with_options(
     CannedTokenStream::new(vec![with_range(Some("foo-bar"), 5, 6)?]),
     true,
@@ -139,6 +141,7 @@ fn test_offsets() -> Result<()> {
   )?;
   Ok(())
 }
+// A trailing delimiter shortens the end offset of the single remaining part.
 #[test]
 fn test_offset_change() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -172,6 +175,8 @@ fn test_offset_change() -> Result<()> {
   )?;
   Ok(())
 }
+// The input span is longer than the token text, so both original offsets must survive even after
+// stripping the opening parenthesis.
 #[test]
 fn test_offset_change2() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -205,6 +210,7 @@ fn test_offset_change2() -> Result<()> {
   )?;
   Ok(())
 }
+// With a matching input span, skipping the opening parenthesis advances the start by one.
 #[test]
 fn test_offset_change3() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -238,6 +244,7 @@ fn test_offset_change3() -> Result<()> {
   )?;
   Ok(())
 }
+// Exclude both outer delimiters from the offsets of the joined term.
 #[test]
 fn test_offset_change4() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -294,15 +301,23 @@ fn do_split(input: &str, output: &[&str]) -> Result<()> {
 fn test_splits() -> Result<()> {
   do_split("basic-split", &["basic", "split"])?;
   do_split("camelCase", &["camel", "Case"])?;
+  // The Thai tone mark belongs to the surrounding word.
   do_split("บ้าน", &["บ้าน"])?;
+  // Strip the possessive even when another delimiter follows it.
   do_split("test's'", &["test"])?;
+  // In Cyrillic, an initial capital stays with the word. A lowercase-to-uppercase transition
+  // starts a new part.
   do_split("Роберт", &["Роберт"])?;
   do_split("РобЕрт", &["Роб", "Ерт"])?;
+  // Titlecase and modifier letters, enclosing marks and combining marks all stay within their
+  // words.
   do_split("aǅungla", &["aǅungla"])?;
   do_split("ســـــــــــــــــلام", &["ســـــــــــــــــلام"])?;
   do_split("test⃝", &["test⃝"])?;
   do_split("हिन्दी", &["हिन्दी"])?;
+  // Arabic-Indic digits form a single number.
   do_split("١٢٣٤", &["١٢٣٤"])?;
+  // Keep both supplementary characters intact in the same part.
   do_split("𠀀𠀀", &["𠀀𠀀"])?;
   Ok(())
 }
@@ -319,11 +334,14 @@ fn do_split_possessive(stem_possessive: i32, input: &str, output: &[&str]) -> Re
   let mut wdf = WordDelimiterGraphFilter::new(tokenizer, flags, None)?;
   assert_token_stream_contents12(&mut wdf, output)
 }
+// Disabling possessive stemming makes the apostrophe an ordinary delimiter, leaving "s" as a
+// separate part.
 #[test]
 fn test_possessives() -> Result<()> {
   do_split_possessive(1, "ra's", &["ra"])?;
   do_split_possessive(0, "ra's", &["ra", "s"])
 }
+// The joined term and both parts inherit the original token type.
 #[test]
 fn test_token_type() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -351,6 +369,8 @@ fn test_token_type() -> Result<()> {
     None,
   )
 }
+// Give both "largegap" and "/" an increment of ten so the tests can distinguish a retained token
+// from a discarded delimiter.
 struct LargePosIncTokenFilter<T> {
   base: TokenFilterBase<T>,
 }
@@ -413,6 +433,7 @@ fn test_position_increments() -> Result<()> {
       Some(Arc::new(CharArraySet::empty_set())),
     )?))
   });
+  // Preserving originals also keeps the standalone hyphen at its own position.
   assert_analyzes_to8(
     &mut random(),
     &a4,
@@ -441,6 +462,8 @@ fn test_position_increments() -> Result<()> {
       Some(protected.clone()),
     )?))
   });
+  // The slash disappears, but its increment carries over to the next position, including before a
+  // split or protected term.
   assert_analyzes_to5(
     &mut random(),
     &a,
@@ -492,6 +515,7 @@ fn test_position_increments() -> Result<()> {
       Some(protected.clone()),
     )?))
   });
+  // The unsplit term keeps its own increment of ten.
   assert_analyzes_to5(
     &mut random(),
     &a2,
@@ -505,6 +529,8 @@ fn test_position_increments() -> Result<()> {
     false,
     None,
   )?;
+  // The discarded slash contributes ten positions to the next token, including when that token is
+  // split or protected.
   assert_analyzes_to5(
     &mut random(),
     &a2,
@@ -569,6 +595,8 @@ fn test_position_increments() -> Result<()> {
     false,
     None,
   )?;
+  // Removing the leading stop word advances the first output by two. The alternative at that
+  // position still has increment zero.
   assert_analyzes_to5(
     &mut random(),
     &a3,
@@ -584,6 +612,8 @@ fn test_position_increments() -> Result<()> {
   )?;
   IOUtils::close([&mut a, &mut a2, &mut a3, &mut a4])
 }
+// The marker protects terms starting with "k" only when the delimiter filter honors
+// IGNORE_KEYWORDS.
 #[test]
 fn test_keyword_filter() -> Result<()> {
   assert_analyzes_to6(
@@ -653,6 +683,7 @@ fn keyword_test_analyzer(flags: i32) -> WdfAnalyzer {
     )?))
   })
 }
+// The original precedes the concatenation, even when their text is identical.
 #[test]
 fn test_original_token_emitted_first() -> Result<()> {
   let flags = PRESERVE_ORIGINAL
@@ -686,11 +717,15 @@ fn test_original_token_emitted_first() -> Result<()> {
   )?;
   a.close()
 }
+// LUCENE-9006. Suppress individual number parts while preserving the original and joining all
+// parts. Emission order must keep start offsets from moving backwards.
 #[test]
 fn test_catenate_all_emitted_before_parts() -> Result<()> {
   let flags = PRESERVE_ORIGINAL | GENERATE_WORD_PARTS | CATENATE_ALL;
   let use_char_filter = true;
   let graph_offsets_are_correct = false;
+  // Enable internal offset adjustment here so the assertions can distinguish the word part from
+  // the two full-span alternatives.
   let mut a = WdfAnalyzer::new(move || {
     let tokenizer =
       MockTokenizer::with_default_max_token_length(random(), WHITESPACE.clone(), false);
@@ -703,6 +738,8 @@ fn test_catenate_all_emitted_before_parts() -> Result<()> {
     )?))
   });
   {
+    // The leading digit contributes to the concatenation even though it has no token of its own.
+    // Both full-span terms must precede the word that starts at offset two.
     let mut ts = a.token_stream("dummy", "8-other".into())?;
     assert_token_stream_contents1(
       &mut *ts,
@@ -727,8 +764,10 @@ fn test_catenate_all_emitted_before_parts() -> Result<()> {
     "8-other",
     graph_offsets_are_correct,
   )?;
+  // Also compare complete paths with the default analyzer, which leaves the input offsets intact.
   verify("8-other", flags)?;
   {
+    // A trailing digit extends the concatenation beyond the end offset of the word part.
     let mut ts = a.token_stream("dummy", "other-9".into())?;
     assert_token_stream_contents1(
       &mut *ts,
@@ -756,6 +795,7 @@ fn test_catenate_all_emitted_before_parts() -> Result<()> {
   verify("9-other", flags)?;
   a.close()
 }
+// At each start position the longest concatenation comes first, followed by shorter alternatives.
 #[test]
 fn test_lots_of_concatenating() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -800,6 +840,8 @@ fn test_lots_of_concatenating() -> Result<()> {
   )?;
   a.close()
 }
+// The original comes first. With internal offset adjustment disabled, every alternative inherits
+// the entire input span.
 #[test]
 fn test_lots_of_concatenating2() -> Result<()> {
   let flags = PRESERVE_ORIGINAL
@@ -842,6 +884,8 @@ fn test_lots_of_concatenating2() -> Result<()> {
   )?;
   a.close()
 }
+// Vary the split and concatenation flags and the protected set. The consistency checks here do
+// not require matching offsets at shared graph positions.
 #[test]
 fn test_random_strings() -> Result<()> {
   let mut rng = random();
@@ -869,6 +913,7 @@ fn test_random_strings() -> Result<()> {
   }
   Ok(())
 }
+// Raise the input length limit to 8192 to exercise buffering on long random text.
 #[test]
 fn test_random_huge_strings() -> Result<()> {
   let mut rng = random();
@@ -896,6 +941,8 @@ fn test_random_huge_strings() -> Result<()> {
   }
   Ok(())
 }
+// The flags determine whether the empty term survives. Check consistency for each combination
+// without assuming a fixed token count.
 #[test]
 fn test_empty_term() -> Result<()> {
   let mut rng = random();
@@ -941,6 +988,8 @@ fn get_analyzer_with_protected_words(
 fn has(flags: i32, flag: i32) -> bool {
   flags & flag != 0
 }
+// A part of the reference split, with a half-open range of character indices and the type of its
+// first character.
 struct WordPart {
   part: String,
   start_offset: usize,
@@ -979,6 +1028,8 @@ fn to_type(ch: char) -> i32 {
     DELIM
   }
 }
+// Build the expected set of graph paths directly from the input and flags, independently of the
+// production iterator. Spaces separate successive tokens on a path.
 fn slow_wdf(text: &str, flags: i32) -> HashSet<String> {
   let chars: Vec<_> = text.chars().collect();
   let mut word_parts = Vec::new();
@@ -986,13 +1037,17 @@ fn slow_wdf(text: &str, flags: i32) -> HashSet<String> {
   let mut word_part_start = 0;
   let mut in_token = false;
   let mut i = 0;
+  // First find the parts, deferring all decisions about which paths to emit.
   while i < chars.len() {
     let ch = chars[i];
+    // A delimiter closes the current part before any possessive suffix is skipped.
     if to_type(ch) == DELIM {
       if in_token {
         word_parts.push(WordPart::new(&chars, word_part_start, i));
         in_token = false;
       }
+      // Only strip apostrophe-s after a letter at the end of the input or before another
+      // delimiter.
       if has(flags, STEM_ENGLISH_POSSESSIVE)
         && ch == '\''
         && i > 0
@@ -1007,9 +1062,12 @@ fn slow_wdf(text: &str, flags: i32) -> HashSet<String> {
       in_token = true;
       word_part_start = i;
     } else {
+      // Numeric splitting applies in both directions between letters and digits.
       let mut new_token = false;
       if Character::is_letter(last_ch) {
         if Character::is_letter(ch) {
+          // For the generated letters the case boundary is directional, from lowercase to
+          // uppercase.
           if has(flags, SPLIT_ON_CASE_CHANGE) && last_ch.is_lowercase() && !ch.is_lowercase() {
             new_token = true;
           }
@@ -1030,6 +1088,7 @@ fn slow_wdf(text: &str, flags: i32) -> HashSet<String> {
     last_ch = ch;
     i += 1;
   }
+  // Flush the final part when no delimiter closed it.
   if in_token {
     word_parts.push(WordPart::new(&chars, word_part_start, chars.len()));
   }
@@ -1037,6 +1096,8 @@ fn slow_wdf(text: &str, flags: i32) -> HashSet<String> {
   if !word_parts.is_empty() {
     enumerate(flags, 0, text, &word_parts, &mut paths, &mut String::new());
   }
+  // The original text and the concatenation of all parts are independent, single-token
+  // alternatives to the paths built from individual runs.
   if has(flags, PRESERVE_ORIGINAL) {
     paths.insert(text.to_owned());
   }
@@ -1055,6 +1116,7 @@ fn add(path: &mut String, part: &str) {
   }
   path.push_str(part);
 }
+// Append the entire range as one token. Only the previous token needs a separating space.
 fn add_range(path: &mut String, word_parts: &[WordPart], from: usize, to: usize) {
   if !path.is_empty() {
     path.push(' ');
@@ -1063,11 +1125,13 @@ fn add_range(path: &mut String, word_parts: &[WordPart], from: usize, to: usize)
     path.push_str(&part.part);
   }
 }
+// Append each part as a separate token on this path.
 fn add_with_spaces(path: &mut String, word_parts: &[WordPart], from: usize, to: usize) {
   for part in &word_parts[from..to] {
     add(path, &part.part);
   }
 }
+// Return the exclusive end of the run of parts with the same type.
 fn end_of_run(word_parts: &[WordPart], start: usize) -> usize {
   let mut upto = start + 1;
   while upto < word_parts.len() && word_parts[upto].ty == word_parts[start].ty {
@@ -1075,6 +1139,8 @@ fn end_of_run(word_parts: &[WordPart], start: usize) -> usize {
   }
   upto
 }
+// Choose an expansion for each run of letters or digits. Restore the shared path to its saved
+// byte length when returning from a branch.
 fn enumerate(
   flags: i32,
   upto: usize,
@@ -1091,9 +1157,11 @@ fn enumerate(
     let saved_length = path.len();
     let end = end_of_run(word_parts, upto);
     if word_parts[upto].ty == NUMBER {
+      // A single part survives even if surrounded by delimiters and number generation is off.
       if has(flags, GENERATE_NUMBER_PARTS) || word_parts.len() == 1 {
         add_with_spaces(path, word_parts, upto, end);
         if has(flags, CATENATE_NUMBERS) {
+          // Explore the separate numbers first, then replace them with the joined number.
           enumerate(flags, end, _text, word_parts, paths, path);
           path.truncate(saved_length);
           add_range(path, word_parts, upto, end);
@@ -1105,9 +1173,11 @@ fn enumerate(
       path.truncate(saved_length);
     } else {
       assert_eq!(word_parts[upto].ty, LETTER);
+      // The single-part exception also applies to a lone word.
       if has(flags, GENERATE_WORD_PARTS) || word_parts.len() == 1 {
         add_with_spaces(path, word_parts, upto, end);
         if has(flags, CATENATE_WORDS) {
+          // Finish paths through the individual words before trying their concatenation.
           enumerate(flags, end, _text, word_parts, paths, path);
           path.truncate(saved_length);
           add_range(path, word_parts, upto, end);
@@ -1120,6 +1190,7 @@ fn enumerate(
     }
   }
 }
+// Check whole paths as each option introduces new split points or alternative tokens.
 #[test]
 fn test_basic_graph_splits() -> Result<()> {
   assert_graph_strings(&get_analyzer(0), "PowerShotPlus", &["PowerShotPlus"])?;
@@ -1215,6 +1286,8 @@ fn test_basic_graph_splits() -> Result<()> {
   Ok(())
 }
 
+// Mix both letter cases, digits, hyphens and possessive suffixes to exercise the reference
+// splitter and the graph filter on the same boundaries.
 fn random_wdf_text() -> String {
   let mut rng = random();
   let mut b = String::new();
@@ -1282,6 +1355,8 @@ fn test_random_paths() -> Result<()> {
   Ok(())
 }
 
+// Compare complete path sets so missing and unexpected alternatives are visible even if the two
+// streams contain the same terms. Then check analysis consistency.
 fn verify(text: &str, flags: i32) -> Result<()> {
   let expected = slow_wdf(text, flags);
   let actual = get_graph_strings(&get_analyzer(flags), text)?;
@@ -1296,6 +1371,7 @@ fn verify(text: &str, flags: i32) -> Result<()> {
   let use_char_filter = true;
   check_analysis_consistency1(&mut random(), &get_analyzer(flags), use_char_filter, text)
 }
+// With only word parts enabled, neither of the two numeric parts produces output.
 #[test]
 fn test_only_numbers() -> Result<()> {
   assert_graph_strings(
@@ -1305,6 +1381,7 @@ fn test_only_numbers() -> Result<()> {
   )?;
   Ok(())
 }
+// Without concatenations or a preserved original, only the sequence of parts is reachable.
 #[test]
 fn test_no_catenate() -> Result<()> {
   assert_graph_strings(
@@ -1331,6 +1408,7 @@ fn test_curious_case1() -> Result<()> {
 fn test_curious_case2() -> Result<()> {
   verify("u-l-p", CATENATE_ALL)
 }
+// The preserved spelling and the joined word must reach the same end position.
 #[test]
 fn test_original_pos_length() -> Result<()> {
   verify(
@@ -1345,6 +1423,7 @@ fn test_curious_case3() -> Result<()> {
     GENERATE_NUMBER_PARTS | CATENATE_NUMBERS | SPLIT_ON_CASE_CHANGE | SPLIT_ON_NUMERICS,
   )
 }
+// PRESERVE_ORIGINAL emits the empty input once. There are no parts to concatenate.
 #[test]
 fn test_empty_string() -> Result<()> {
   let mut wdf = WordDelimiterGraphFilter::new(
@@ -1358,6 +1437,8 @@ fn test_empty_string() -> Result<()> {
   wdf.end()?;
   wdf.close()
 }
+// Case-insensitive protection keeps "foo17-bar" intact on every path. The following unprotected
+// token still has three alternatives.
 #[test]
 fn test_protected_words() -> Result<()> {
   let tokens = CannedTokenStream::new(vec![

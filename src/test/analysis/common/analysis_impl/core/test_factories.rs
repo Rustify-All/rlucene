@@ -138,6 +138,8 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(CodepointCountFilterFactory::new)?)?;
   do_test_token_filter(initialize(FixBrokenOffsetsFilterFactory::new)?)?;
   do_test_token_filter(initialize(DropIfFlaggedFilterFactory::new)?)?;
+  // Resource loading selects a pass-through or filtering factory. Exercise the selected concrete
+  // stream with the same randomized checks.
   if let Some(factory) = inform(initialize(KeepWordFilterFactory::new)?)? {
     factory.with_factory(
       |f| do_test_token_filter(Some(f)),
@@ -145,6 +147,8 @@ fn test() -> Result<()> {
     )?;
   }
   if let Some(factory) = inform(initialize(KeywordMarkerFilterFactory::new)?)? {
+    // The pattern and the word set are independent. The factory can install either, both, or
+    // neither.
     factory.with_factory(
       |f| do_test_token_filter(Some(f)),
       |f| do_test_token_filter(Some(f)),

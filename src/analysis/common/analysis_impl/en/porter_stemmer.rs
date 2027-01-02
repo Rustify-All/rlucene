@@ -16,8 +16,13 @@
  */
 use std::fmt;
 
-/// Porter's suffix-stripping algorithm. See Porter, 1980, Program 14(3), 130–137.
-/// Add one character at a time with `add` or supply a word to a stemming method.
+/// Reduces lowercase English words to stems using the algorithm in M. F. Porter, *An algorithm
+/// for suffix stripping*, Program 14(3), 130–137 (1980).
+///
+/// Use [`Self::stem_str`] for a string or [`Self::stem_range`] for a token buffer. To build a
+/// word incrementally, call [`Self::reset`], append characters with [`Self::add`], then call
+/// [`Self::stem`]. Read the result with [`Self::get_result_buffer`] or format the stemmer as a
+/// string.
 pub struct PorterStemmer {
   // The vector length is the input/result length (i). The last indices j and k
   // are inclusive and can be -1 for an empty stem or word.
@@ -37,6 +42,7 @@ impl Default for PorterStemmer {
 }
 
 impl PorterStemmer {
+  /// Creates an empty stemmer with a reusable word buffer.
   pub fn new() -> Self {
     Self {
       b: Vec::with_capacity(INITIAL_SIZE),
@@ -47,7 +53,7 @@ impl PorterStemmer {
     }
   }
 
-  /// Start another word before adding individual characters.
+  /// Clears the current word and change flag, retaining the allocation for the next word.
   pub fn reset(&mut self) {
     self.b.clear();
     self.dirty = false;
@@ -70,7 +76,8 @@ impl fmt::Display for PorterStemmer {
 }
 
 impl PorterStemmer {
-  /// Number of characters in the result buffer.
+  /// Number of Rust `char` values in the current result, including any prefix retained by
+  /// [`Self::stem_from`].
   pub fn get_result_length(&self) -> usize {
     self.b.len()
   }
@@ -80,7 +87,8 @@ impl PorterStemmer {
     &self.b
   }
 
-  // Whether b[i] is a consonant.
+  // Classify consonants in the current word. Initial `y` is a consonant. Each later `y` takes the
+  // opposite classification from the previous letter.
   fn cons(&self, mut i: isize) -> bool {
     let mut invert = false;
     let consonant = loop {
@@ -102,7 +110,8 @@ impl PorterStemmer {
     consonant ^ invert
   }
 
-  // Number of consonant sequences between k0 and j following a vowel.
+  // Porter's measure m counts vowel runs followed by consonant runs between k0 and j. Ignore an
+  // initial consonant run and a final vowel run.
   fn m(&self) -> usize {
     let mut n = 0;
     let mut i = self.k0;
@@ -164,7 +173,8 @@ impl PorterStemmer {
     self.cons(j)
   }
 
-  // A consonant, vowel and consonant ending can restore a silent e, as in cav(e).
+  // A short stem ending in consonant, vowel, consonant may regain a silent `e`, as in `cav`.
+  // Final `w`, `x` and `y` are excluded.
   fn cvc(&self, i: isize) -> bool {
     if i < self.k0 + 2 || !self.cons(i) || self.cons(i - 1) || !self.cons(i - 2) {
       return false;
@@ -174,6 +184,8 @@ impl PorterStemmer {
     !(ch == 'w' || ch == 'x' || ch == 'y' || ch.len_utf16() > 1)
   }
 
+  // On a match, leave j on the last character before the suffix. A failed alternative must leave
+  // the previous boundary intact.
   fn ends(&mut self, s: &str) -> bool {
     debug_assert!(s.is_ascii());
     let l = s.len() as isize;
@@ -202,13 +214,15 @@ impl PorterStemmer {
     self.dirty = true;
   }
 
+  // Apply a suffix replacement only if the stem contains a vowel followed by a consonant.
   fn r(&mut self, s: &str) {
     if self.m() > 0 {
       self.setto(s);
     }
   }
 
-  // Remove plurals and the past participle endings -ed and -ing.
+  // Reduce plurals (`caresses` to `caress`, `ponies` to `poni`) and handle `-eed`, `-ed` and
+  // `-ing`.
   fn step1(&mut self) {
     if self.b[self.k as usize] == 's' {
       if self.ends("sses") {
@@ -224,6 +238,8 @@ impl PorterStemmer {
         self.k -= 1;
       }
     } else if (self.ends("ed") || self.ends("ing")) && self.vowelinstem() {
+      // After removing `-ed` or `-ing`, repair the ending. Restore a silent `e` or undo doubling
+      // except for `ll`, `ss` and `zz`.
       self.k = self.j;
       if self.ends("at") {
         self.setto("ate");
@@ -251,9 +267,11 @@ impl PorterStemmer {
     }
   }
 
-  // Map double suffixes to single ones when the preceding stem has m() > 0.
+  // Reduce compound suffixes such as `-ization` to `-ize` when the remaining stem has positive
+  // measure.
   fn step3(&mut self) {
-    // Bug 1: a one-character stem has no penultimate character.
+    // A previous step may have left only one letter, with no penultimate character to dispatch
+    // on.
     if self.k == self.k0 {
       return;
     }
@@ -347,9 +365,9 @@ impl PorterStemmer {
     }
   }
 
-  // Strip a suffix only in the context of two consonant sequences.
+  // Remove a recognized suffix only when the remaining stem has measure greater than one.
   fn step5(&mut self) {
-    // Bug 1: a one-character stem has no penultimate character.
+    // The preceding replacements may have reduced the word to a single character.
     if self.k == self.k0 {
       return;
     }
@@ -380,7 +398,7 @@ impl PorterStemmer {
         return;
       }
     } else if ch == 'o' {
-      // Bug 2: when the whole word is "ion", there is no preceding letter.
+      // Only strip `-ion` after `s` or `t`. A match at buffer index zero leaves j at -1.
       let ion = self.ends("ion")
         && self.j >= 0
         && (self.b[self.j as usize] == 's' || self.b[self.j as usize] == 't');
@@ -415,7 +433,8 @@ impl PorterStemmer {
     }
   }
 
-  // Remove a final e when the stem is long enough.
+  // Drop a final `e` when m exceeds one, or at m = 1 unless the remaining stem has a short
+  // consonant-vowel-consonant ending. Reduce final `ll` only when m exceeds one.
   fn step6(&mut self) {
     self.j = self.k;
     if self.b[self.k as usize] == 'e' {
@@ -440,12 +459,14 @@ impl PorterStemmer {
     }
   }
 
-  /// Stem an entire word.
+  /// Stems the whole slice. Returns whether the result differs from the input.
   pub fn stem_word(&mut self, word: &[char]) -> bool {
     self.stem_with_len(word, word.len())
   }
 
-  /// Stem a range of the input character buffer.
+  /// Stems `word_len` characters starting at `offset` and reports whether they changed. Both
+  /// indices count Rust `char` values. The range must fit in `word_buffer`. Read the stem with
+  /// [`Self::get_result_buffer`].
   pub fn stem_range(&mut self, word_buffer: &[char], offset: usize, word_len: usize) -> bool {
     self.reset();
     self
@@ -454,17 +475,19 @@ impl PorterStemmer {
     self.stem_from(0)
   }
 
-  /// Stem the leading word_len characters.
+  /// Stems the first `word_len` characters of `word` and reports whether they changed.
   pub fn stem_with_len(&mut self, word: &[char], word_len: usize) -> bool {
     self.stem_range(word, 0, word_len)
   }
 
-  /// Stem the characters accumulated by add.
+  /// Stems the word built with [`Self::add`]. Returns whether stemming changed it. Call
+  /// [`Self::reset`] before building another word.
   pub fn stem(&mut self) -> bool {
     self.stem_from(0)
   }
 
-  /// Stem the word beginning at i0, preserving any preceding characters.
+  /// Stems the part of the buffer beginning at character index `i0` and retains the prefix in the
+  /// result. An index past the end leaves an empty suffix to process.
   pub fn stem_from(&mut self, i0: usize) -> bool {
     let i = self.b.len() as isize;
     self.k = i - 1;

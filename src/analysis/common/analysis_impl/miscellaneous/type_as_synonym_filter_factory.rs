@@ -22,17 +22,23 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
-/// Creates [`TypeAsSynonymFilter`] streams.
+/// Creates a [`TypeAsSynonymFilter`]. The optional `prefix` is prepended to the type text. List
+/// types in `ignore` to suppress their synonyms. The integer `synFlagsMask` selects which flag
+/// bits to copy.
 #[derive(Debug)]
 pub struct TypeAsSynonymFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   prefix: Option<Arc<str>>,
   ignore: Option<Arc<HashSet<String>>>,
   syn_flags_mask: i32,
 }
 impl TypeAsSynonymFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "typeAsSynonym";
 
+  /// Defaults to no prefix, no ignored types and all flag bits. Separate ignored types with
+  /// commas or ASCII whitespace.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
 
@@ -47,6 +53,7 @@ impl TypeAsSynonymFilterFactory {
       syn_flags_mask,
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

@@ -24,7 +24,8 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Keeps tokens whose Unicode code point count is within the inclusive range.
+/// Keeps terms whose Unicode code point count falls within the inclusive bounds. A supplementary
+/// character counts once. Combining marks count separately from their base character.
 pub struct CodepointCountFilter<T: TokenStream> {
   base: FilteringTokenFilter<T>,
   range: LengthRange,

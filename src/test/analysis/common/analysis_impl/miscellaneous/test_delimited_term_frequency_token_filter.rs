@@ -25,6 +25,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestDelimitedTermFrequencyTokenFilter;
 
+// A leading zero in the frequency suffix is accepted as part of a decimal integer.
 #[test]
 fn test_term_frequency() -> Result<()> {
   let mut tokenizer =
@@ -48,6 +49,7 @@ fn test_term_frequency() -> Result<()> {
   filter.close()
 }
 
+// The suffix parses as an integer, but the term frequency attribute requires a positive value.
 #[test]
 fn test_invalid_negative_tf() -> Result<()> {
   let mut tokenizer =
@@ -69,6 +71,7 @@ fn test_invalid_negative_tf() -> Result<()> {
   Ok(())
 }
 
+// A fractional suffix fails during integer parsing.
 #[test]
 fn test_invalid_float_tf() -> Result<()> {
   let mut tokenizer =

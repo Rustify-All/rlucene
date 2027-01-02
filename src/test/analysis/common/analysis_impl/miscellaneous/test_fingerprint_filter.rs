@@ -25,6 +25,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestFingerprintFilter;
 
+// The repeated "B" contributes once, and the sorted terms share a single output token.
 #[test]
 fn test_dups_and_sorting() -> Result<()> {
   for consume_all in [true, false] {
@@ -51,6 +52,7 @@ fn test_all_dup_values() -> Result<()> {
   Ok(())
 }
 
+// An oversized fingerprint must produce no token, even if a prefix would fit.
 #[test]
 fn test_max_fingerprint_size() -> Result<()> {
   for consume_all in [true, false] {
@@ -90,6 +92,7 @@ fn test_single_token() -> Result<()> {
   Ok(())
 }
 
+// An empty stream has no fingerprint.
 #[test]
 fn test_empty() -> Result<()> {
   for consume_all in [true, false] {

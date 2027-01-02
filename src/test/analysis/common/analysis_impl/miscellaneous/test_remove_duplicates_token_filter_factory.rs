@@ -48,6 +48,8 @@ fn test_dups(expected: &str, tokens: Vec<Token>) -> Result<()> {
   assert_token_stream_contents12(&mut stream, &terms)
 }
 
+// Both copies of "B" occupy one position despite their different offsets. "C" and "D" share
+// offsets and a position, but their terms differ, so both survive.
 #[test]
 fn test_simple_dups() -> Result<()> {
   test_dups(
@@ -63,7 +65,7 @@ fn test_simple_dups() -> Result<()> {
   )
 }
 
-/// Test that bogus arguments result in an exception.
+/// The factory reports unknown parameters as an invalid-argument error.
 #[test]
 fn test_bogus_arguments() -> Result<()> {
   let error = token_filter_factory(

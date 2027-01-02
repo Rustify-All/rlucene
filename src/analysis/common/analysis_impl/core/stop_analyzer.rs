@@ -88,7 +88,8 @@ impl Analyzer for StopAnalyzer {
 
 crate::impl_analyzer_close!(StopAnalyzer);
 
-/// Concrete stream for a stop analyzer.
+/// The letter tokenizer and lowercase filter feed a [`StopFilter`] that shares the analyzer's
+/// word set.
 pub type StopAnalyzerTS = StopFilter<SimpleAnalyzerTS>;
 
 #[cfg(not(test))]

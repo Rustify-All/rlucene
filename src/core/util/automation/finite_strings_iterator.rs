@@ -26,7 +26,8 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::ints_ref::IntsRef;
 use crate::core::util::ints_ref_builder::IntsRefBuilder;
 
-/// Path iterator that borrows its automaton.
+/// Borrows an automaton while enumerating its accepted paths. Use [`FiniteStringsIteratorImpl`]
+/// with an owned automaton to keep it inside the iterator.
 pub type FiniteStringsIterator<'a> = FiniteStringsIteratorImpl<&'a Automaton>;
 
 /// Enumerates paths accepted by an automaton. Cycles may produce an error,
@@ -36,7 +37,7 @@ pub type FiniteStringsIterator<'a> = FiniteStringsIteratorImpl<&'a Automaton>;
 /// empty string twice, on entry and when its last path has been explored.
 #[derive(Debug)]
 pub struct FiniteStringsIteratorImpl<A> {
-  /// Automaton to create finite string from.
+  /// The owned automaton or the reference used for every traversal step.
   a: A,
   /// Stop on reaching this destination even if it has outgoing transitions.
   /// Use `-1` to rely on acceptance alone.

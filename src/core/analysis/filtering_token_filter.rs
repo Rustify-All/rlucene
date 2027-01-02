@@ -20,8 +20,8 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Shared input and position accounting for filters that remove tokens.
-/// The enclosing filter supplies its acceptance test to [`Self::increment_token`].
+/// Tracks positions for filters that select a subset of the input tokens. The enclosing filter
+/// supplies its predicate to [`Self::increment_token`] and shares the input attributes.
 pub struct FilteringTokenFilter<T: TokenStream> {
   skipped_positions: i32,
   base: TokenFilterBase<T>,
@@ -49,7 +49,9 @@ impl<T: TokenStream> FilteringTokenFilter<T> {
     &mut self.base.input
   }
 
-  /// Advances to the next accepted token, carrying over skipped position increments.
+  /// Advances until `accept` keeps a token or the input ends. Adds the accumulated position
+  /// increments of rejected tokens to the next accepted token. If none follows, [`Self::end`]
+  /// applies the remaining gap.
   #[inline(always)]
   pub fn increment_token<F>(&mut self, mut accept: F) -> Result<bool>
   where
@@ -73,9 +75,11 @@ impl<T: TokenStream> FilteringTokenFilter<T> {
         }
         return Ok(true);
       }
+      // Sum the actual increments. Alternatives at one position may have zero increment and the
+      // input may already contain gaps.
       self.skipped_positions += att.get_position_increment()?;
     }
-    // End of stream reached.
+    // Keep the trailing gap until the input has supplied its final position in `end`.
     Ok(false)
   }
 
@@ -109,7 +113,8 @@ impl<T: TokenStream> Closeable for FilteringTokenFilter<T> {
   }
 }
 
-// Only increment_token depends on the concrete filter's acceptance test.
+// Delegate the shared stream operations to the field that owns the input and skipped positions.
+// The enclosing filter implements `increment_token` with its own predicate.
 macro_rules! delegate_filtering_token_filter {
   ($field:ident) => {
     fn reset(&mut self) -> $crate::core::util::error::lucene_error::Result<()> {

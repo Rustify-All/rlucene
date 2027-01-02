@@ -122,7 +122,8 @@ impl<M> MappingCharFilterFactory<M> {
     Ok(())
   }
 
-  /// Keep escaped UTF-16 units intact, including pairs written as two escapes.
+  /// Decode each quoted side of a rule independently. Keep UTF-16 units intact so two surrogate
+  /// escapes form the same key as a literal supplementary character.
   pub(crate) fn parse_string(&self, s: &str) -> Result<Box<[u16]>> {
     crate::analysis::common::analysis_impl::util::parse_escaped_chars(s)
   }

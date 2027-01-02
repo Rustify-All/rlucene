@@ -26,6 +26,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestFingerprintFilterFactory;
 
+// The separator goes between the sorted, distinct terms, including when the input repeats "A1".
 #[test]
 fn test() -> Result<()> {
   for consume_all in [true, false] {
@@ -47,6 +48,7 @@ fn test() -> Result<()> {
   }
   Ok(())
 }
+// All fingerprint settings have defaults.
 #[test]
 fn test_required() -> Result<()> {
   token_filter_factory(FingerprintFilterFactory::new, &[])?;

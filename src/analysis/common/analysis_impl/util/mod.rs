@@ -29,7 +29,12 @@ pub mod segmenting_tokenizer_base;
 pub mod stemmer_util;
 pub mod unicode_props;
 
-/// Mapping and word delimiter factories use identical Java char escape rules.
+/// Decodes mapping and word delimiter rules into UTF-16 code units. Each `\u` escape consumes
+/// four units, so escaped surrogate pairs remain available to the caller as two units.
+///
+/// The short escapes `\n`, `\t`, `\r`, `\b` and `\f` denote control characters. Other escaped
+/// characters lose the backslash. A trailing backslash, an incomplete Unicode escape or an
+/// invalid hexadecimal value returns an error.
 pub(super) fn parse_escaped_chars(
   s: &str,
 ) -> crate::core::util::error::lucene_error::Result<Box<[u16]>> {

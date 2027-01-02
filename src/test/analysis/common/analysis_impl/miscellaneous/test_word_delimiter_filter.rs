@@ -76,6 +76,7 @@ fn components<T: TokenStream<Attrs = Attributes> + Send + Sync + 'static>(
   let stream: Box<dyn TokenStream<Attrs = Attributes> + Send + Sync> = Box::new(ts);
   TokenStreamComponents::new(stream, None)
 }
+// Check the offsets of each part and of the concatenation, which spans the intervening delimiter.
 #[test]
 fn test_offsets() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -107,7 +108,8 @@ fn test_offsets() -> Result<()> {
     None,
   )?;
 
-  // The length of the text differs from the input offset span.
+  // The input span is too short for subword offsets. All outputs inherit it, so their offsets
+  // tie.
   let mut wdf = WordDelimiterFilter::with_table(
     CannedTokenStream::new(vec![with_range(Some("foo-bar"), 5, 6)?]),
     DEFAULT_WORD_DELIM_TABLE.clone(),
@@ -131,6 +133,7 @@ fn test_offsets() -> Result<()> {
   )?;
   Ok(())
 }
+// A trailing delimiter shortens the end offset of the single remaining part.
 #[test]
 fn test_offset_change() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -163,6 +166,8 @@ fn test_offset_change() -> Result<()> {
   )?;
   Ok(())
 }
+// The input span is longer than the text. The single part still skips the opening parenthesis and
+// keeps the original end offset.
 #[test]
 fn test_offset_change2() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -195,6 +200,7 @@ fn test_offset_change2() -> Result<()> {
   )?;
   Ok(())
 }
+// With a matching input span, skipping the opening parenthesis advances the start by one.
 #[test]
 fn test_offset_change3() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -227,6 +233,7 @@ fn test_offset_change3() -> Result<()> {
   )?;
   Ok(())
 }
+// Exclude both outer delimiters from the offsets of the joined term.
 #[test]
 fn test_offset_change4() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -277,15 +284,23 @@ fn do_split(input: &str, output: &[&str]) -> Result<()> {
 fn test_splits() -> Result<()> {
   do_split("basic-split", &["basic", "split"])?;
   do_split("camelCase", &["camel", "Case"])?;
+  // The Thai tone mark belongs to the surrounding word.
   do_split("บ้าน", &["บ้าน"])?;
+  // Strip the possessive even when another delimiter follows it.
   do_split("test's'", &["test"])?;
+  // In Cyrillic, an initial capital stays with the word. A lowercase-to-uppercase transition
+  // starts a new part.
   do_split("Роберт", &["Роберт"])?;
   do_split("РобЕрт", &["Роб", "Ерт"])?;
+  // Titlecase and modifier letters, enclosing marks and combining marks all stay within their
+  // words.
   do_split("aǅungla", &["aǅungla"])?;
   do_split("ســـــــــــــــــلام", &["ســـــــــــــــــلام"])?;
   do_split("test⃝", &["test⃝"])?;
   do_split("हिन्दी", &["हिन्दी"])?;
+  // Arabic-Indic digits form a single number.
   do_split("١٢٣٤", &["١٢٣٤"])?;
+  // Keep both supplementary characters intact in the same part.
   do_split("𠀀𠀀", &["𠀀𠀀"])?;
   Ok(())
 }
@@ -302,11 +317,15 @@ fn do_split_possessive(stem_possessive: i32, input: &str, output: &[&str]) -> Re
   let mut wdf = WordDelimiterFilter::new(tokenizer, flags, None);
   assert_token_stream_contents12(&mut wdf, output)
 }
+// Disabling possessive stemming makes the apostrophe an ordinary delimiter, leaving "s" as a
+// separate part.
 #[test]
 fn test_possessives() -> Result<()> {
   do_split_possessive(1, "ra's", &["ra"])?;
   do_split_possessive(0, "ra's", &["ra", "s"])
 }
+// Give both "largegap" and "/" an increment of ten so the tests can distinguish a retained token
+// from a discarded delimiter.
 struct LargePosIncTokenFilter<T> {
   base: TokenFilterBase<T>,
 }
@@ -376,6 +395,8 @@ fn test_position_increments() -> Result<()> {
       Some(protected.clone()),
     )))
   });
+  // The legacy filter discards a standalone slash with increment one between terms. The next
+  // token still advances by one, even when split or protected.
   assert_analyzes_to5(
     &mut random(),
     &a,
@@ -426,6 +447,7 @@ fn test_position_increments() -> Result<()> {
       Some(protected.clone()),
     )))
   });
+  // The unsplit term keeps its own increment of ten.
   assert_analyzes_to5(
     &mut random(),
     &a2,
@@ -439,6 +461,8 @@ fn test_position_increments() -> Result<()> {
     false,
     None,
   )?;
+  // The discarded slash contributes ten positions to the next token, including when that token is
+  // split or protected.
   assert_analyzes_to5(
     &mut random(),
     &a2,
@@ -502,6 +526,8 @@ fn test_position_increments() -> Result<()> {
     false,
     None,
   )?;
+  // Removing the leading stop word advances the first output by two. The alternative at that
+  // position still has increment zero.
   assert_analyzes_to5(
     &mut random(),
     &a3,
@@ -517,6 +543,8 @@ fn test_position_increments() -> Result<()> {
   )?;
   IOUtils::close([&mut a, &mut a2, &mut a3])
 }
+// The marker protects terms starting with "k" only when the delimiter filter honors
+// IGNORE_KEYWORDS.
 #[test]
 fn test_keyword_filter() -> Result<()> {
   assert_analyzes_to6(
@@ -584,6 +612,8 @@ fn keyword_test_analyzer(flags: i32) -> WdfAnalyzer {
     Ok(components(WordDelimiterFilter::new(k_filter, flags, None)))
   })
 }
+// Check the order and offsets when word, number and whole-token concatenations compete with
+// individual parts.
 #[test]
 fn test_lots_of_concatenating() -> Result<()> {
   let flags = GENERATE_WORD_PARTS
@@ -622,6 +652,8 @@ fn test_lots_of_concatenating() -> Result<()> {
   )?;
   a.close()
 }
+// Preserving the original adds a leading token at the same position as the first part and both
+// initial concatenations.
 #[test]
 fn test_lots_of_concatenating2() -> Result<()> {
   let flags = PRESERVE_ORIGINAL
@@ -662,6 +694,8 @@ fn test_lots_of_concatenating2() -> Result<()> {
   )?;
   a.close()
 }
+// Vary the split and concatenation flags and the protected set. The consistency checks here do
+// not require matching offsets at shared graph positions.
 #[test]
 fn test_random_strings() -> Result<()> {
   let mut rng = random();
@@ -689,6 +723,7 @@ fn test_random_strings() -> Result<()> {
   }
   Ok(())
 }
+// Raise the input length limit to 8192 to exercise buffering on long random text.
 #[test]
 fn test_random_huge_strings() -> Result<()> {
   let mut rng = random();
@@ -716,6 +751,8 @@ fn test_random_huge_strings() -> Result<()> {
   }
   Ok(())
 }
+// The flags determine whether the empty term survives. Check consistency for each combination
+// without assuming a fixed token count.
 #[test]
 fn test_empty_term() -> Result<()> {
   let mut rng = random();
@@ -741,6 +778,7 @@ fn test_empty_term() -> Result<()> {
   }
   Ok(())
 }
+// With only word parts enabled, neither of the two numeric parts produces output.
 #[test]
 fn test_only_numbers() -> Result<()> {
   let flags = GENERATE_WORD_PARTS | SPLIT_ON_CASE_CHANGE | SPLIT_ON_NUMERICS;
@@ -764,6 +802,8 @@ fn test_only_numbers() -> Result<()> {
   )?;
   Ok(())
 }
+// Trimming the trailing delimiter leaves just one part. The single-part rule keeps it even with
+// number generation disabled.
 #[test]
 fn test_number_punct() -> Result<()> {
   let flags = GENERATE_WORD_PARTS | SPLIT_ON_CASE_CHANGE | SPLIT_ON_NUMERICS;

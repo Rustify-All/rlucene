@@ -23,7 +23,8 @@ use crate::core::util::automation::finite_strings_iterator::FiniteStringsIterato
 use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use crate::core::util::ints_ref::IntsRef;
-/// Limited iterator that borrows its automaton.
+/// Borrows an automaton for bounded path enumeration. [`LimitedFiniteStringsIteratorImpl`] also
+/// accepts an owned automaton, which lets a token stream keep its iterator across calls.
 pub type LimitedFiniteStringsIterator<'a> = LimitedFiniteStringsIteratorImpl<&'a Automaton>;
 
 /// [`FiniteStringsIteratorImpl`] that limits the number of iterated accepted
@@ -61,7 +62,7 @@ impl<A: Borrow<Automaton>> LimitedFiniteStringsIteratorImpl<A> {
     })
   }
 
-  /// Number of iterated finite strings so far
+  /// Number of paths returned so far. Reaching the limit leaves the underlying iterator in place.
   pub fn size(&self) -> i32 {
     self.count
   }

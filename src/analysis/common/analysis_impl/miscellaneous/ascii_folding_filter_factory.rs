@@ -21,15 +21,19 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates [`ASCIIFoldingFilter`] streams.
+/// Creates an [`ASCIIFoldingFilter`]. With `preserveOriginal=true`, a changed term is followed by
+/// its original spelling at the same position. The default emits only the folded term.
 #[derive(Debug)]
 pub struct ASCIIFoldingFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   preserve_original: bool,
 }
 impl ASCIIFoldingFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "asciiFolding";
   const PRESERVE_ORIGINAL: &'static str = "preserveOriginal";
+  /// Reads the optional `preserveOriginal` flag and rejects unknown parameters.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let preserve_original =
@@ -40,6 +44,7 @@ impl ASCIIFoldingFilterFactory {
       preserve_original,
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -51,7 +56,8 @@ impl TokenFilterFactory for ASCIIFoldingFilterFactory {
     ASCIIFoldingFilter::with_preserve_original(input, self.preserve_original)
   }
   fn normalize<T: TokenStream>(&self, input: T) -> Self::Normalized<T> {
-    // Normalization must produce a single token.
+    // An original spelling can help score exact matches during indexing. Single-term
+    // normalization always returns just the folded form.
     ASCIIFoldingFilter::new(input)
   }
 }

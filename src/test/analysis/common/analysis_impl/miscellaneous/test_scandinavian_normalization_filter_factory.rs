@@ -26,6 +26,8 @@ use crate::core::util::error::lucene_error::{LuceneErrorKind,Result};
 #[allow(dead_code)] // for quick search
 struct TestScandinavianNormalizationFilterFactory;
 
+// The default normalizer maps Swedish variants and two-letter spellings to Scandinavian letters,
+// preserving the case of the first letter.
 #[test]
 fn test_default() -> Result<()> {
   let mut tokenizer =

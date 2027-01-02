@@ -57,7 +57,7 @@ fn test_stop_positons() -> Result<()> {
   log(&sb);
   let stop_types = ["<NUM>".to_owned()];
   let stop_set = HashSet::from(stop_types);
-  // With increments.
+  // Each surviving term follows two numbers, so its position increment must be three.
   let reader = StringReader::new(sb);
   let mut input = StandardTokenizer::new()?;
   input.set_reader(reader.into())?;

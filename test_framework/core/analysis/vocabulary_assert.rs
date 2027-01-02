@@ -21,8 +21,11 @@ use crate::test_framework::core::util::lucene_test_case::random;
 use std::io::{BufRead, BufReader, Cursor};
 use zip::ZipArchive;
 
+/// Compares an analyzer with a reference stemming vocabulary.
 pub struct VocabularyAssert;
 impl VocabularyAssert {
+  /// Reads a word and its expected result from corresponding UTF-8 lines. Each input must produce
+  /// exactly one term. A missing output line fails the test.
   pub fn assert_vocabulary<A: Analyzer, V: BufRead, O: BufRead>(
     a: &A,
     voc: V,
@@ -38,6 +41,8 @@ impl VocabularyAssert {
     Ok(())
   }
 
+  /// Opens the named input and expected-output entries in a ZIP archive and checks them in
+  /// lockstep without extracting files to disk.
   pub fn assert_vocabulary_zip<A: Analyzer>(
     a: &A,
     zip_file: &[u8],

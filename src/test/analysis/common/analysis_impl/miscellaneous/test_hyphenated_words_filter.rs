@@ -35,6 +35,7 @@ use crate::test_framework::core::analysis::base_token_stream_test_case::assert_t
 #[allow(dead_code)] // for quick search
 struct TestHyphenatedWordsFilter;
 
+// Join fragments split across whitespace while preserving hyphens inside a word.
 #[test]
 fn test_hyphenated_words() -> Result<()> {
   let mut tokenizer =
@@ -55,6 +56,7 @@ fn test_hyphenated_words() -> Result<()> {
   )
 }
 
+// At end of input, restore the trailing hyphen because there is no next fragment to join.
 #[test]
 fn test_hyphen_at_end() -> Result<()> {
   let mut tokenizer =
@@ -74,6 +76,8 @@ fn test_hyphen_at_end() -> Result<()> {
   )
 }
 
+// A joined term spans the start of the first fragment through the end of the last, including the
+// intervening whitespace.
 #[test]
 fn test_offsets() -> Result<()> {
   let mut tokenizer =
@@ -96,6 +100,7 @@ fn test_offsets() -> Result<()> {
     None,
   )
 }
+// Exercise the buffering and final flush on random input.
 #[test]
 fn test_random_string() -> Result<()> {
   struct HyphenatedWordsAnalyzer {

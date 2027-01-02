@@ -22,12 +22,14 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Suppresses identical terms at the same position.
+/// Suppresses repeated spellings at a single position, even if other synonyms occur between them.
+/// Comparisons are case-sensitive. A positive position increment starts a new set.
 pub struct RemoveDuplicatesTokenFilter<T> {
   base: TokenFilterBase<T>,
   previous: CharArraySet,
 }
 impl<T: TokenStream> RemoveDuplicatesTokenFilter<T> {
+  /// Tracks term text and position increments in the input.
   pub fn new(mut input: T) -> Self {
     input
       .get_attribute_source_mut()
@@ -51,6 +53,7 @@ impl<T: TokenStream> TokenStream for RemoveDuplicatesTokenFilter<T> {
       if increment == 0 && self.previous.contains_key(term, 0, length) {
         continue;
       }
+      // Copy the term before the input reuses its buffer for the next alternative.
       self.previous.add(&term[..length]);
       return Ok(true);
     }

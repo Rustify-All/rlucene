@@ -59,6 +59,7 @@ fn test_capitalization2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["And"])
 }
 
+// The mixed-case input misses the case-sensitive keep set, so normal capitalization applies.
 #[test]
 fn test_capitalization3() -> Result<()> {
   let mut tokenizer =
@@ -223,6 +224,7 @@ fn test_capitalization10() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["Mckinley"])
 }
 
+// The configured "McK" prefix preserves the internal capital in "McKinley".
 #[test]
 fn test_capitalization11() -> Result<()> {
   let mut tokenizer =
@@ -247,6 +249,7 @@ fn test_capitalization11() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["McKinley"])
 }
 
+// A digit in the first position leaves the following letters lowercase.
 #[test]
 fn test_capitalization12() -> Result<()> {
   let mut tokenizer =
@@ -271,6 +274,7 @@ fn test_capitalization12() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["1st", "2nd", "Third"])
 }
 
+// Only the first occurrence of the kept word "the" gets a forced capital.
 #[test]
 fn test_capitalization13() -> Result<()> {
   let mut tokenizer =
@@ -295,6 +299,7 @@ fn test_capitalization13() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["The The the"])
 }
 
+// Case-insensitive lookup protects the spelling after the forced initial capital.
 #[test]
 fn test_keep_ignore_case() -> Result<()> {
   let mut tokenizer =
@@ -317,6 +322,7 @@ fn test_keep_ignore_case() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["KiTTEN"])
 }
 
+// Disabling the forced capital preserves the entire matched spelling.
 #[test]
 fn test_keep_ignore_case2() -> Result<()> {
   let mut tokenizer =
@@ -339,6 +345,7 @@ fn test_keep_ignore_case2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["kiTTEN"])
 }
 
+// Without a keep list, keepIgnoreCase has no effect.
 #[test]
 fn test_keep_ignore_case3() -> Result<()> {
   let mut tokenizer =
@@ -359,6 +366,7 @@ fn test_keep_ignore_case3() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["Kitten"])
 }
 
+// Each token has its own first word. The length threshold still excludes "helo".
 #[test]
 fn test_min_word_length() -> Result<()> {
   let mut tokenizer =
@@ -372,6 +380,7 @@ fn test_min_word_length() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["helo", "Testing"])
 }
 
+// The word count starts over for each of the four one-word tokens.
 #[test]
 fn test_max_word_count() -> Result<()> {
   let mut tokenizer =
@@ -382,6 +391,8 @@ fn test_max_word_count() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["One", "Two", "Three", "Four"])
 }
 
+// The keyword tokenizer puts four words in one token. Exceeding the limit restores the whole
+// token.
 #[test]
 fn test_max_word_count2() -> Result<()> {
   let mut tokenizer =
@@ -392,6 +403,7 @@ fn test_max_word_count2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["one two three four"])
 }
 
+// The length limit is exclusive. At a limit of two, "is" stays lowercase and "a" becomes "A".
 #[test]
 fn test_max_token_length() -> Result<()> {
   let mut tokenizer =
@@ -403,6 +415,7 @@ fn test_max_token_length() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["this", "is", "A", "test"])
 }
 
+// A kept word at the start of the token can still have its first letter capitalized.
 #[test]
 fn test_force_first_letter_with_keep() -> Result<()> {
   let mut tokenizer =
@@ -427,6 +440,7 @@ fn test_bogus_arguments() -> Result<()> {
   assert!(error.to_string().contains("Unknown parameters"), "{error}");
   Ok(())
 }
+// Check that each negative limit produces an invalid-argument error.
 #[test]
 fn test_invalid_arguments() -> Result<()> {
   for arg in ["minWordLength", "maxTokenLength", "maxWordCount"] {

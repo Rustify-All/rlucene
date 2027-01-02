@@ -79,7 +79,8 @@ fn test_pattern_filter_increment_token() -> Result<()> {
   assert_token_stream_contents12(&mut ts, &output)
 }
 
-// LUCENE-2901
+// LUCENE-2901. Each marker must preserve keywords set by earlier markers. The downstream
+// lowercase filter should leave the union of their matches untouched.
 #[test]
 fn test_composition() -> Result<()> {
   let output = ["Dogs", "Trees", "Birds", "Houses"];

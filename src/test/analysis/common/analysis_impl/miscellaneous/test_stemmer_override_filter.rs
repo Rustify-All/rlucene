@@ -49,6 +49,8 @@ fn test_override() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["books"])
 }
 
+// Case folding applies to the lookup key. The replacement keeps its spelling through Porter
+// stemming.
 #[test]
 fn test_ignore_case() -> Result<()> {
   let mut builder = Builder::with_ignore_case(true);
@@ -58,6 +60,7 @@ fn test_ignore_case() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["books"])
 }
 
+// An empty dictionary must allow the stream to run without a lookup.
 #[test]
 fn test_no_overrides() -> Result<()> {
   let builder = Builder::with_ignore_case(true);
@@ -81,6 +84,8 @@ fn test_random_realistic_white_space() -> Result<()> {
       .filter(|ch| WhitespaceTokenizer.is_token_char(ch))
       .collect();
     if !input.is_empty() {
+      // Deduplicate keys using the same character mapping as the builder so case variants cannot
+      // supply conflicting expected outputs.
       let mut key: Vec<char> = input.chars().collect();
       if ignore_case {
         let len = key.len();
@@ -99,6 +104,7 @@ fn test_random_realistic_white_space() -> Result<()> {
       }
     }
   }
+  // Keep at least one mapping even when every generated input was empty or whitespace.
   if map.is_empty() {
     map.insert("booked".to_owned(), "books".to_owned());
   }

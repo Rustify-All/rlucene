@@ -133,6 +133,8 @@ where
     )
   }
 
+  /// Builds a tokenizer with the supplied automaton and attribute bindings. Tests can use this to
+  /// combine streams with different attribute implementations.
   pub(crate) fn with_automaton_and_att(
     random: R,
     mut attr: Attributes,

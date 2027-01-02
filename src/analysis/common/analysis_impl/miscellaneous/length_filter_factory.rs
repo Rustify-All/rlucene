@@ -22,17 +22,24 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates [`LengthFilter`] streams.
+/// Creates a [`LengthFilter`] with required inclusive `min` and `max` bounds in UTF-16 code
+/// units. For example, `min=2` and `max=5` keep lengths two through five. Single-term
+/// normalization leaves the input unchanged.
 #[derive(Debug)]
 pub struct LengthFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   range: LengthRange,
 }
 
 impl LengthFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "length";
+  /// Parameter for the shortest accepted term.
   pub const MIN_KEY: &'static str = "min";
+  /// Parameter for the longest accepted term.
   pub const MAX_KEY: &'static str = "max";
+  /// Parses both bounds and requires `0 <= min <= max`.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let min = AbstractAnalysisFactory::require_int(args, Self::MIN_KEY)?;
@@ -44,6 +51,7 @@ impl LengthFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

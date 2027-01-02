@@ -87,6 +87,8 @@ impl StandardAnalyzer {
   }
 }
 
+/// Standard tokenization followed by lowercasing and a pass-through [`StopFilter`]. The default
+/// analyzer has no stop words.
 pub type StandardAnalyzerTS = StopFilter<LowerCaseFilter<StandardTokenizer>>;
 
 #[cfg(not(test))]

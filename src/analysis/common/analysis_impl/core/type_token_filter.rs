@@ -25,7 +25,9 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Keeps or rejects tokens according to their type, preserving position gaps.
+/// Keeps or rejects tokens by their type attribute. Rejected tokens contribute their position
+/// increments to the next accepted token or to the final position. A rejected synonym with a zero
+/// increment leaves no gap.
 pub struct TypeTokenFilter<T: TokenStream> {
   base: FilteringTokenFilter<T>,
   stop_types: Arc<HashSet<String>>,

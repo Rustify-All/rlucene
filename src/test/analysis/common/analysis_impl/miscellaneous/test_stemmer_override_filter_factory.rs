@@ -29,6 +29,7 @@ use crate::test_framework::core::util::string_mock_resource_loader::StringMockRe
 #[allow(dead_code)] // for quick search
 struct TestStemmerOverrideFilterFactory;
 
+// Porter stems "testing" normally. The dictionary replaces "dogs" with the protected term "cat".
 #[test]
 fn test_keywords() -> Result<()> {
   let mut tokenizer =
@@ -47,6 +48,7 @@ fn test_keywords() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["test", "cat"])
 }
 
+// The mixed-case token must find the lowercase dictionary entry before Porter runs.
 #[test]
 fn test_keywords_case_insensitive() -> Result<()> {
   let mut tokenizer =

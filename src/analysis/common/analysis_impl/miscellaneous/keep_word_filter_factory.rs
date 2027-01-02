@@ -26,16 +26,22 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Loads a word list and selects the concrete factory in `with_factory`.
-/// A missing word list keeps every token. A supplied empty list keeps none.
+/// Loads `words` from a comma-separated list of resources. The default `wordset` format reads one
+/// entry per line. Use `format=snowball` for whitespace-separated words and `ignoreCase=true` for
+/// case-insensitive lookup.
+///
+/// With no word files the input passes through. Supplying an empty file creates an empty set and
+/// rejects every token.
 pub struct KeepWordFilterFactory<W = ()> {
+  /// Word file settings and the loaded word set, if present.
   pub base: AbstractWordsFileFilterFactory<W>,
 }
 
 impl KeepWordFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "keepWord";
 
-  /// Parses the configuration before the word files are loaded.
+  /// Parses the word list settings. Resource loading and factory selection happen later.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     Ok(Self {
       base: AbstractWordsFileFilterFactory::new(args)?,

@@ -42,8 +42,10 @@ fn test_inform() -> Result<()> {
   assert!(loader.is_dir());
   let factory = token_filter_factory(&["words", "keep-1.txt", "ignoreCase", "true"])?;
   assert_eq!(2, factory.get_words().expect("word list").size());
+  // A comma-separated resource list contributes words from both files.
   let factory = token_filter_factory(&["words", "keep-1.txt, keep-2.txt", "ignoreCase", "true"])?;
   assert_eq!(4, factory.get_words().expect("both lists").size());
+  // The Snowball reader can load multiple words per line. Verify each entry in the resulting set.
   let factory = token_filter_factory(&[
     "words",
     "keep-snowball.txt",
@@ -59,6 +61,7 @@ fn test_inform() -> Result<()> {
   ] {
     assert!(words.contains_key_str(word));
   }
+  // Without a words resource the set is absent and matching defaults to case-sensitive.
   let factory = token_filter_factory(&[])?;
   assert!(factory.get_words().is_none());
   assert!(!factory.is_ignore_case());

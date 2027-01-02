@@ -21,17 +21,23 @@ use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
-/// Creates [`FingerprintFilter`] streams.
+/// Creates a [`FingerprintFilter`] with optional `maxOutputTokenSize` and `separator` settings.
+/// The defaults allow 1,024 units and join terms with a space.
 #[derive(Debug)]
 pub struct FingerprintFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   max_output_token_size: i32,
   separator: char,
 }
 impl FingerprintFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "fingerprint";
+  /// Maximum size of the complete fingerprint.
   pub const MAX_OUTPUT_TOKEN_SIZE_KEY: &'static str = "maxOutputTokenSize";
+  /// Character placed between sorted terms.
   pub const SEPARATOR_KEY: &'static str = "separator";
+  /// Reads the size limit and a separator that fits in one UTF-16 code unit.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let max_output_token_size = AbstractAnalysisFactory::get_int(
@@ -48,6 +54,7 @@ impl FingerprintFilterFactory {
       separator,
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

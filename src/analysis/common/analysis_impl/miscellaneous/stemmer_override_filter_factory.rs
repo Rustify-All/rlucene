@@ -23,8 +23,11 @@ use crate::core::util::resource_loader::ResourceLoader;
 use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 
-/// Loads tab-separated input and replacement terms from one or more dictionaries.
+/// Loads tab-separated input and replacement terms from the files in `dictionary`. Earlier
+/// entries take precedence when keys repeat. Set `ignoreCase=true` to compare keys using simple
+/// lowercase mappings. Replacements keep their spelling.
 pub struct StemmerOverrideFilterFactory<D = ()> {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   dictionary: D,
   dictionary_files: Option<String>,
@@ -32,8 +35,10 @@ pub struct StemmerOverrideFilterFactory<D = ()> {
 }
 
 impl StemmerOverrideFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "stemmerOverride";
 
+  /// Records dictionary names and the optional `ignoreCase` setting, which defaults to `false`.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let dictionary_files = args.remove("dictionary");
@@ -47,6 +52,7 @@ impl StemmerOverrideFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -64,6 +70,7 @@ impl ResourceLoaderAware for StemmerOverrideFilterFactory {
         for file in files {
           for line in AbstractAnalysisFactory::get_lines(loader, file.trim_matches(|ch| ch <= ' '))?
           {
+            // Only the first tab separates the fields. Keep any later tabs in the replacement.
             let (input, output) = line.split_once('\t').ok_or_else(|| {
               LuceneError::illegal_argument(format!("Missing tab in stemmer override: {line}"))
             })?;
@@ -87,6 +94,7 @@ impl<D> StemmerOverrideFilterFactory<D> {
     }
   }
 
+  /// Whether the dictionary uses case-insensitive keys.
   pub fn is_ignore_case(&self) -> bool {
     self.ignore_case
   }

@@ -25,6 +25,8 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestDateRecognizerFilter;
 
+// The slashes delimit the numeric fields, so MM also accepts the single-digit month in both
+// dates.
 #[test]
 fn test() -> Result<()> {
   let test =

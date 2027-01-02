@@ -30,8 +30,19 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Creates [`WordDelimiterGraphFilter`] streams after resolving optional protected word and type files.
+/// Creates a [`WordDelimiterGraphFilter`] after loading any protected terms and custom character
+/// types.
+///
+/// The integer options `generateWordParts`, `generateNumberParts`, `splitOnCaseChange`,
+/// `splitOnNumerics` and `stemEnglishPossessive` default to 1. The options `catenateWords`,
+/// `catenateNumbers`, `catenateAll` and `preserveOriginal` default to 0. Any nonzero value
+/// enables an option.
+///
+/// Set `ignoreKeywords=1` to bypass marked tokens. By default `ignoreKeywords` is zero and
+/// `adjustOffsets` is true. Offset adjustment applies only when the input span matches the term's
+/// UTF-16 length.
 pub struct WordDelimiterGraphFilterFactory<R = ()> {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   word_files: Option<String>,
   types: Option<String>,
@@ -41,10 +52,16 @@ pub struct WordDelimiterGraphFilterFactory<R = ()> {
 }
 
 impl WordDelimiterGraphFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "wordDelimiterGraph";
+  /// Comma-separated files containing words to pass through unchanged. Lookup is case-sensitive.
   pub const PROTECTED_TOKENS: &'static str = "protected";
+  /// Files assigning character types with rules such as `- => ALPHA`.
   pub const TYPES: &'static str = "types";
+  /// Boolean option for adjusting offsets to match each part within the input token.
   pub const OFFSETS: &'static str = "adjustOffsets";
+  /// Parses the splitting flags, offset policy and resource names. The same loaded resources are
+  /// shared across streams.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let mut flags = 0;
@@ -91,6 +108,7 @@ impl WordDelimiterGraphFilterFactory {
       adjust_offsets,
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -112,6 +130,7 @@ impl ResourceLoaderAware for WordDelimiterGraphFilterFactory {
           file.trim_matches(|c| c <= ' '),
         )?);
       }
+      // Both delimiter filters use the same escape syntax and character classification rules.
       WordDelimiterFilterFactory::parse_types(&rules)?
     } else {
       DEFAULT_WORD_DELIM_TABLE.clone()

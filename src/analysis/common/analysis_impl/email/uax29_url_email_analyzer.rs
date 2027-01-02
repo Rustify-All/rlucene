@@ -99,7 +99,8 @@ pub type UAX29URLEmailAnalyzerTS = StopFilter<LowerCaseFilter<UAX29URLEmailToken
 impl BuiltinTokenStream for UAX29URLEmailAnalyzerTS {
   fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
     let (input, stop_words) = self.borrow_input();
-    // Borrow the reset tokenizer and rebuild the filters around its packed attributes.
+    // Reuse the reset tokenizer and borrow the same stop set when rebuilding the lowercase and
+    // stop filters over packed attributes.
     let source = input.token_filter_base.input.concrete_stream()?;
     Some(StopFilter::with_stop_words(
       LowerCaseFilter::new(source),

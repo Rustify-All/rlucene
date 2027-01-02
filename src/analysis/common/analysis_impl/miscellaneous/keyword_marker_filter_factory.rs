@@ -27,8 +27,11 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Creates keyword markers from a full-token expression, word lists, or both.
+/// Protects terms from downstream stemming using a full-term pattern, a word set, or both. If
+/// both are configured, matching either one sets the keyword flag. With neither configured the
+/// stream passes through unchanged.
 pub struct KeywordMarkerFilterFactory<W = ()> {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   word_files: Option<String>,
   string_pattern: Option<String>,
@@ -43,10 +46,15 @@ pub struct Markers {
 }
 
 impl KeywordMarkerFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "keywordMarker";
+  /// Comma-separated list of files containing protected terms.
   pub const PROTECTED_TOKENS: &'static str = "protected";
+  /// Regular expression matched against the entire term.
   pub const PATTERN: &'static str = "pattern";
 
+  /// Records `protected` resource names, a `pattern` and the optional `ignoreCase` flag. Loading
+  /// the files and compiling the pattern are deferred to [`ResourceLoaderAware::inform`].
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let word_files = args.remove(Self::PROTECTED_TOKENS);
@@ -62,6 +70,7 @@ impl KeywordMarkerFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -99,6 +108,7 @@ impl<W> KeywordMarkerFilterFactory<W> {
     }
   }
 
+  /// Whether the pattern and word set use case-insensitive matching. Defaults to `false`.
   pub fn is_ignore_case(&self) -> bool {
     self.ignore_case
   }

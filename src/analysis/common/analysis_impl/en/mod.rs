@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! English analysis and factories backed by word lists.
+//! English stemming and shared word-list configuration. The Porter filter expects lowercase terms
+//! and honors the keyword attribute.
 pub mod abstract_words_file_filter_factory;
 pub mod english_analyzer;
 pub mod porter_stem_filter;

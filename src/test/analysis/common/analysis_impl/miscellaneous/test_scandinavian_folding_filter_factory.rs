@@ -26,6 +26,7 @@ use crate::test_framework::core::util::lucene_test_case::random;
 #[allow(dead_code)] // for quick search
 struct TestScandinavianFoldingFilterFactory;
 
+// The folding factory reduces the Scandinavian vowels in "räksmörgås" to ASCII.
 #[test]
 fn test_stemming() -> Result<()> {
   let mut tokenizer =

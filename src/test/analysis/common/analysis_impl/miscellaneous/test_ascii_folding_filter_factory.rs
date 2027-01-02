@@ -34,6 +34,8 @@ fn test_multi_term_analysis() -> Result<()> {
   let stream = CannedTokenStream::new(vec![with_range(Some("Été"), 0, 3)?]);
   let mut stream = factory.normalize(stream);
   assert_token_stream_contents12(&mut stream, &["Ete"])?;
+  // preserveOriginal adds a second token during analysis. Multi-term normalization must still
+  // produce just the folded term.
   let factory = ASCIIFoldingFilterFactory::new(&mut HashMap::from([(
     "preserveOriginal".to_owned(),
     "true".to_owned(),

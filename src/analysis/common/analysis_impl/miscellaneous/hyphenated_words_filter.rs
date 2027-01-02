@@ -22,7 +22,12 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Joins adjacent fragments ending in a hyphen and preserves the first token’s attributes.
+/// Rejoins words split by end-of-line hyphenation in extracted text. For example, adjacent tokens
+/// `inter-` and `national` become `international`. Any trailing ASCII hyphen starts a join, even
+/// if the source contained no line break.
+///
+/// Use at index time after a tokenizer that preserves trailing hyphens and before any filter that
+/// splits words at punctuation.
 pub struct HyphenatedWordsFilter<T> {
   base: TokenFilterBase<T>,
   hyphenated: Vec<char>,
@@ -31,6 +36,7 @@ pub struct HyphenatedWordsFilter<T> {
   last_end_offset: i32,
 }
 impl<T: TokenStream> HyphenatedWordsFilter<T> {
+  /// Wraps the input and collects fragments in a reusable term buffer.
   pub fn new(mut input: T) -> Self {
     input
       .get_attribute_source_mut()
@@ -43,6 +49,7 @@ impl<T: TokenStream> HyphenatedWordsFilter<T> {
       last_end_offset: 0,
     }
   }
+  // Restore the first fragment's attributes and extend its offsets through the last fragment.
   fn unhyphenate(&mut self) -> Result<()> {
     let att = self.base.get_attribute_source_mut();
     att.restore_state(self.saved_state.as_ref())?;
@@ -67,8 +74,10 @@ impl<T: TokenStream> TokenStream for HyphenatedWordsFilter<T> {
         }
         self.hyphenated.extend_from_slice(&term[..length - 1]);
       } else if self.saved_state.is_none() {
+        // No preceding fragment is waiting for this token.
         return Ok(true);
       } else {
+        // A fragment without a trailing hyphen completes the word.
         self.hyphenated.extend_from_slice(&term[..length]);
         self.unhyphenate()?;
         return Ok(true);
@@ -76,7 +85,8 @@ impl<T: TokenStream> TokenStream for HyphenatedWordsFilter<T> {
     }
     self.exhausted = true;
     if self.saved_state.is_some() {
-      // Add back the trailing hyphen for backwards compatibility.
+      // The input ended before a closing fragment arrived. Restore just the last hyphen for
+      // compatibility.
       self.hyphenated.push('-');
       self.unhyphenate()?;
       return Ok(true);

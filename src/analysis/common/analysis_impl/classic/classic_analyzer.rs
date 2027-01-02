@@ -97,7 +97,8 @@ pub type ClassicAnalyzerTS = StopFilter<LowerCaseFilter<ClassicFilter<ClassicTok
 impl BuiltinTokenStream for ClassicAnalyzerTS {
   fn concrete_stream(&mut self) -> Option<impl ConcreteTokenStream + '_> {
     let (input, stop_words) = self.borrow_input();
-    // Keep ClassicFilter in the packed stream so its type-based edits still precede lowercasing.
+    // Borrow the cached stop set and preserve the order of the two text edits. ClassicFilter must
+    // see the token type and original spelling before lowercasing.
     let source = input.token_filter_base.input.concrete_stream()?;
     Some(StopFilter::with_stop_words(
       LowerCaseFilter::new(source),

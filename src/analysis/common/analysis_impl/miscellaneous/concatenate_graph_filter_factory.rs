@@ -24,16 +24,23 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 use std::collections::HashMap;
 
-/// Creates a [`ConcatenateGraphFilter`] with an optional token separator.
+/// Creates a [`ConcatenateGraphFilter`]. Omit `tokenSeparator` for U+001F, provide an ASCII
+/// character to join terms, or use an empty value for direct concatenation. With
+/// `preservePositionIncrements=true` (the default), missing positions leave adjacent separators.
+/// `maxGraphExpansions` bounds determinization work and path enumeration.
 #[derive(Debug)]
 pub struct ConcatenateGraphFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   token_separator: Option<char>,
   preserve_position_increments: bool,
   max_graph_expansions: i32,
 }
 impl ConcatenateGraphFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "concatenateGraph";
+  /// Parses the separator, gap policy and expansion limit. The factory accepts a separator of one
+  /// UTF-16 unit. The graph converter checks that it is ASCII.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let token_separator = Self::get_character(args, "tokenSeparator", DEFAULT_TOKEN_SEPARATOR)?;
@@ -52,6 +59,7 @@ impl ConcatenateGraphFilterFactory {
       max_graph_expansions,
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -80,6 +88,7 @@ impl ConcatenateGraphFilterFactory {
     let Some(s) = args.remove(name) else {
       return Ok(default_val);
     };
+    // An explicit empty separator disables separation. An omitted option keeps the default.
     if s.is_empty() {
       return Ok(None);
     }

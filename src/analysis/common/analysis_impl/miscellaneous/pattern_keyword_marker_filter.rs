@@ -31,6 +31,8 @@ pub struct PatternKeywordMarkerFilter<T> {
 }
 
 impl<T: TokenStream> PatternKeywordMarkerFilter<T> {
+  /// Compiles `expression` for whole-term matching and wraps the input. Matching terms are marked
+  /// as keywords. Invalid expressions return an error.
   pub fn new(input: T, expression: &str) -> Result<Self> {
     Ok(Self::with_pattern(input, compile(expression, false)?))
   }
@@ -57,7 +59,8 @@ impl<T: TokenStream> PatternKeywordMarkerFilter<T> {
   }
 }
 
-// Anchor the expression as a whole so alternatives can backtrack like Matcher.matches().
+// Anchor the entire group so each alternative must consume the full term. A shorter alternative
+// may need to backtrack before a longer one succeeds.
 pub(super) fn compile(expression: &str, ignore_case: bool) -> Result<Pattern> {
   let flags = if ignore_case { "i" } else { "" };
   Pattern::compile(&format!(r"\A(?{flags}:{expression})\z"))

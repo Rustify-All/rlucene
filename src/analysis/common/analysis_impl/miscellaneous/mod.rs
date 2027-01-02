@@ -14,7 +14,17 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-//! Analysis components for field-specific analysis and token transformations.
+//! Filters for selecting, rewriting and combining tokens.
+//!
+//! [`LengthFilter`](length_filter::LengthFilter) measures UTF-16 units, while
+//! [`CodepointCountFilter`](codepoint_count_filter::CodepointCountFilter) counts Unicode scalar
+//! values. Both preserve the positions of rejected tokens.
+//!
+//! For splitting identifiers and product codes,
+//! [`WordDelimiterGraphFilter`](word_delimiter_graph_filter::WordDelimiterGraphFilter) records
+//! the spans of alternative token paths.
+//! [`ConcatenateGraphFilter`](concatenate_graph_filter::ConcatenateGraphFilter) turns each
+//! accepted path into a single term.
 pub mod ascii_folding_filter;
 pub mod codepoint_count_filter;
 pub mod codepoint_count_filter_factory;

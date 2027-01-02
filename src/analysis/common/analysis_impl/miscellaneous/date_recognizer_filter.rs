@@ -25,7 +25,8 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use regex::Regex;
 
-/// Keeps tokens with a date prefix recognized by the configured format.
+/// Keeps terms matching a date expression, preserving their text, type and positions. The default
+/// expression recognizes a date at the start of a token and allows trailing text.
 pub struct DateRecognizerFilter<T: TokenStream> {
   base: FilteringTokenFilter<T>,
   date_format: Regex,
@@ -33,6 +34,7 @@ pub struct DateRecognizerFilter<T: TokenStream> {
 }
 
 impl<T: TokenStream> DateRecognizerFilter<T> {
+  /// Type name for a date. Filtering leaves the original type attribute intact.
   pub const DATE_TYPE: &'static str = "date";
 
   /// Uses the default English date format.
@@ -43,6 +45,8 @@ impl<T: TokenStream> DateRecognizerFilter<T> {
     ))
   }
 
+  /// Uses the supplied regular expression as the acceptance test. Anchor the expression to
+  /// require a match at the beginning of the term.
   pub fn with_date_format(input: T, date_format: Regex) -> Self {
     let mut base = FilteringTokenFilter::new(input);
     base
@@ -58,7 +62,8 @@ impl<T: TokenStream> DateRecognizerFilter<T> {
 
   #[inline]
   fn accept(att: &T::Attrs, date_format: &Regex, term: &mut String) -> Result<bool> {
-    // Only the success of DateFormat.parse matters, not the resulting date.
+    // Reuse the UTF-8 buffer for each token. Only the match is needed, so there is no calendar
+    // conversion.
     let (length, buffer) = att.char_term_buffer()?;
     term.clear();
     term.extend(&buffer[..length]);

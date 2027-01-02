@@ -34,6 +34,7 @@ use crate::core::util::attribute_source::AttributeSource;
 #[allow(dead_code)] // for quick search
 struct TestScandinavianNormalizer;
 
+// With all optional conversions disabled, all five two-letter spellings remain intact.
 #[test]
 fn test_no_foldings() -> Result<()> {
   let mut analyzer = create_analyzer([]);
@@ -45,6 +46,7 @@ fn test_no_foldings() -> Result<()> {
   analyzer.close()
 }
 
+// Enable one pair at a time. Check all four case combinations and leave unrelated pairs alone.
 #[test]
 fn test_ae_folding() -> Result<()> {
   let mut analyzer = create_analyzer([Foldings::AE]);

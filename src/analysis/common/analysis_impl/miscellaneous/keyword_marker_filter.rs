@@ -20,7 +20,9 @@ use crate::core::util::attribute_source::AttributeSource;
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Advances the shared input and marks matching terms without clearing earlier marks.
+/// Marks terms for downstream filters that honor the keyword attribute. Every input token is
+/// emitted. Multiple markers can protect the union of their matches because a failed match leaves
+/// any earlier mark intact.
 pub struct KeywordMarkerFilter<T> {
   base: TokenFilterBase<T>,
 }
@@ -50,18 +52,22 @@ impl<T: TokenStream> KeywordMarkerFilter<T> {
     Ok(false)
   }
 
+  /// Borrows the stream that supplies the current token.
   pub fn input(&self) -> &T {
     &self.base.input
   }
 
+  /// Borrows the input so a marker can request attributes or install a reader.
   pub fn input_mut(&mut self) -> &mut T {
     &mut self.base.input
   }
 
+  /// Resets the input before consuming another stream.
   pub fn reset(&mut self) -> Result<()> {
     self.base.reset()
   }
 
+  /// Delegates final offsets and positions to the input.
   pub fn end(&mut self) -> Result<()> {
     self.base.end()
   }

@@ -29,6 +29,8 @@ struct TestDropIfFlaggedFilterFactory;
 #[test]
 fn test_factory() -> Result<()> {
   let stream = CannedTokenStream::new(vec![token("foo", 1, 0, 2)?, token("bar", 3, 4, 6)?]);
+  // The factory reads dropFlags. Passing flags leaves the default mask of 2 in effect, so only
+  // "bar" has the required bit.
   let factory = token_filter_factory(DropIfFlaggedFilterFactory::new, &["flags", "2"])?;
   let mut stream = factory.create(stream);
   assert_token_stream_contents1(

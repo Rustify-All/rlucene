@@ -77,7 +77,8 @@ impl AbstractWordsFileFilterFactory {
     Ok(self.with_words(Arc::new(words)))
   }
 
-  // A list with no file names yields None. Reading an empty file yields an empty set.
+  // A list with no file names yields `None`. An empty file yields an empty set. Keep-word filters
+  // use this distinction to choose between passing the stream through and rejecting every token.
   pub(crate) fn load_words<L: ResourceLoader + ?Sized, F: FnOnce(bool) -> Option<CharArraySet>>(
     &self,
     loader: &L,
@@ -106,7 +107,8 @@ impl AbstractWordsFileFilterFactory {
 }
 
 impl<W> AbstractWordsFileFilterFactory<W> {
-  // Move the parsed configuration when the word set type becomes known.
+  // Preserve the parsed options when replacing the unloaded marker with a shared set or the
+  // pass-through marker.
   pub(crate) fn with_words<U>(self, words: U) -> AbstractWordsFileFilterFactory<U> {
     AbstractWordsFileFilterFactory {
       words,

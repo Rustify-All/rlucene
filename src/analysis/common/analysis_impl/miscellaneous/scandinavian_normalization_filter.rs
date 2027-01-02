@@ -22,12 +22,17 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Normalizes alternate Scandinavian spellings.
+/// Normalizes Swedish, Danish and Norwegian variants to `å`, `æ` and `ø`. For example,
+/// `räksmörgås` and `raeksmoergaas` both become `ræksmørgås`. A plain `raksmorgas` stays
+/// distinct. Use
+/// [`ScandinavianFoldingFilter`](super::scandinavian_folding_filter::ScandinavianFoldingFilter)
+/// when those spellings should also match.
 pub struct ScandinavianNormalizationFilter<T> {
   base: TokenFilterBase<T>,
   normalizer: ScandinavianNormalizer,
 }
 impl<T: TokenStream> ScandinavianNormalizationFilter<T> {
+  /// Enables every digraph in [`ScandinavianNormalizer::ALL_FOLDINGS`].
   pub fn new(mut input: T) -> Self {
     input
       .get_attribute_source_mut()

@@ -29,36 +29,66 @@ use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
 use std::sync::Arc;
 
+/// Emit individual word parts, such as `Power` and `Shot` from `PowerShot` when case splitting is
+/// enabled.
 pub const GENERATE_WORD_PARTS: i32 = 1;
+/// Emit number parts, such as `500` and `42` from `500-42`.
 pub const GENERATE_NUMBER_PARTS: i32 = 2;
+/// Join each uninterrupted run of word parts, as in `wi-fi` to `wifi`.
 pub const CATENATE_WORDS: i32 = 4;
+/// Join each uninterrupted run of numeric parts, as in `500-42` to `50042`.
 pub const CATENATE_NUMBERS: i32 = 8;
+/// Join all parts regardless of type, as in `wi-fi-4000` to `wifi4000`.
 pub const CATENATE_ALL: i32 = 16;
+/// Emit the original token before the generated forms.
 pub const PRESERVE_ORIGINAL: i32 = 32;
+/// Start a part at a lowercase-to-uppercase transition. An uppercase letter followed by a
+/// lowercase letter stays in the same part.
 pub const SPLIT_ON_CASE_CHANGE: i32 = 64;
+/// Split at transitions between letters and numbers, as in `SD500`.
 pub const SPLIT_ON_NUMERICS: i32 = 128;
+/// Remove a trailing English `'s` or `'S` from each eligible part before joining parts. For
+/// example, `O'Neil's` yields `O` and `Neil` with the default character types.
 pub const STEM_ENGLISH_POSSESSIVE: i32 = 256;
+/// Pass tokens marked as keywords through unchanged.
 pub const IGNORE_KEYWORDS: i32 = 512;
 
-/// Splits tokens into words and numbers and emits their concatenations as a token graph.
+/// Splits each input token into a graph of word and number parts. Use a linear input stream, such
+/// as a whitespace tokenizer that retains punctuation. This filter cannot reliably split an
+/// incoming graph.
+///
+/// With [`GENERATE_WORD_PARTS`] and [`CATENATE_WORDS`], `wi-fi` yields a two-position path
+/// through `wi` and `fi`. The alternative `wifi` starts at the first position and spans both. A
+/// phrase query can therefore follow either path to the next word. Use [`PRESERVE_ORIGINAL`] to
+/// keep `wi-fi` on another path spanning the same positions.
+///
+/// Protected terms pass through unchanged. Marked keywords bypass processing when
+/// [`IGNORE_KEYWORDS`] is enabled.
 pub struct WordDelimiterGraphFilter<T> {
   base: TokenFilterBase<T>,
   prot_words: Option<Arc<CharArraySet>>,
   flags: i32,
+  // Collect all parts of one input token before emitting any of them. The last part determines
+  // the final span of the original.
   buffered_parts: Vec<BufferedPart>,
   buffered_pos: usize,
   iterator: WordDelimiterIterator,
+  // Accumulate a run of compatible types, independently of the all-parts concatenation.
   concat: WordDelimiterConcatenation,
   adjust_internal_offsets: bool,
+  // How many parts the last run covered. Avoid emitting the same joined form twice.
   last_concat_count: usize,
   concat_all: WordDelimiterConcatenation,
+  // Carry forward input gaps until a generated part consumes them.
   accum_pos_inc: i32,
   saved_term_buffer: Vec<char>,
   saved_start_offset: i32,
   saved_end_offset: i32,
   saved_state: Option<State>,
   last_start_offset: i32,
+  // Offset adjustment can be disabled for just this token when its spelling has changed.
   adjusting_offsets: bool,
+  // Next position while buffering, then the previous start position while emitting.
   word_pos: i32,
 }
 
@@ -73,6 +103,9 @@ struct BufferedPart {
   term_part: Option<Box<[char]>>,
 }
 impl<T: TokenStream> WordDelimiterGraphFilter<T> {
+  /// Combines the supplied character type table, splitting flags and optional protected terms.
+  /// Unknown flag bits return an error. With `adjust_internal_offsets` enabled, offsets follow
+  /// the subword boundaries only when the term's UTF-16 length agrees with its input span.
   pub fn with_options(
     input: T,
     adjust_internal_offsets: bool,
@@ -145,7 +178,8 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
       word_pos: 0,
     }
   }
-  /// The simple constructor leaves internal offsets unchanged.
+  /// Uses the default character type table and retains the input offsets for each part. Use
+  /// [`Self::with_options`] to enable internal offset adjustment.
   pub fn new(
     input: T,
     configuration_flags: i32,
@@ -159,9 +193,12 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
       prot_words,
     )
   }
+  // Scan the entire token, recording text slices and graph spans before replaying them in
+  // position order.
   fn buffer_word_parts(&mut self) -> Result<()> {
     self.save_state()?;
-    // A synonym or stem may cover a different span than its term text.
+    // A synonym or stem can cover more or less input than its spelling suggests. Retain the full
+    // span in that case, even if offset adjustment was requested.
     self.adjusting_offsets = self.adjust_internal_offsets
       && self.saved_end_offset - self.saved_start_offset
         == self
@@ -182,6 +219,7 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
         0..self.saved_end_offset - self.saved_start_offset,
       );
     }
+    // A single word surrounded by delimiters still produces one part after trimming.
     if self.iterator.is_single_word() {
       self.buffer_slice(
         self.word_pos,
@@ -194,6 +232,7 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
     } else {
       while self.iterator.end != DONE {
         let word_type = self.iterator.type_();
+        // Finish the run when its type mask no longer overlaps the current part.
         if !self.concat.is_empty() && self.concat.ty & word_type == 0 {
           self.flush_concatenation();
         }
@@ -205,6 +244,8 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
             self.word_pos,
           );
         }
+        // This accumulator includes both letter and number runs, regardless of the individual
+        // generation flags.
         if self.has(CATENATE_ALL) {
           Self::concatenate(
             &mut self.concat_all,
@@ -230,6 +271,8 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
       if !self.concat_all.is_empty() {
         // Avoid duplicating a concatenation already emitted, e.g. PowerShot with CATENATE_WORDS.
         if self.concat_all.subword_count > self.last_concat_count {
+          // A concatenation needs a positive span even when no individual part advanced the
+          // position.
           if self.word_pos == self.concat_all.start_pos {
             self.word_pos += 1;
           }
@@ -239,14 +282,18 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
       }
     }
     if preserve {
+      // The original can be the only output when no generation flag applies. It must still span
+      // at least one position.
       if self.word_pos == 0 {
         self.word_pos += 1;
       }
       self.buffered_parts[0].end_pos = self.word_pos;
     }
-    // PositionSorter orders earlier starts first, then longer terms first.
+    // Keep a preserved original first. Order the remainder by source start, with the longest span
+    // first for tied starts.
     self.buffered_parts[usize::from(preserve)..]
       .sort_by_key(|p| (p.start_part, Reverse(p.end_part)));
+    // Switch from assigning positions to measuring increments between successive starts.
     self.word_pos = 0;
     self.buffered_pos = 0;
     Ok(())
@@ -295,6 +342,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterGraphFilter<T> {
       }
       if self.buffered_pos < self.buffered_parts.len() {
         let att = self.base.get_attribute_source_mut();
+        // Restore the input attributes for each alternative, then replace the text, offsets and
+        // graph coordinates of this part.
         att.clear_attributes()?;
         att.restore_state(self.saved_state.as_ref())?;
         let part = &self.buffered_parts[self.buffered_pos];
@@ -320,6 +369,8 @@ impl<T: TokenStream> TokenStream for WordDelimiterGraphFilter<T> {
             part.end_part - part.start_part,
           )?;
         }
+        // Only the first part receives the accumulated input gap. Identical starts give an
+        // increment of zero and each end determines its own position length.
         att.set_position_increment(
           self
             .accum_pos_inc
@@ -402,6 +453,8 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
     self.buffered_parts.push(part);
   }
 
+  // Take one attribute snapshot for the whole group and keep the text available while the output
+  // attributes are rewritten.
   fn save_state(&mut self) -> Result<()> {
     let att = self.base.get_attribute_source();
     let length = att.length()?;
@@ -420,6 +473,7 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
       self.word_pos += 1;
     }
     self.last_concat_count = self.concat.subword_count;
+    // A single part already emitted on its own needs no second path with the same spelling.
     if self.concat.subword_count != 1 || !self.should_generate_parts(self.concat.ty) {
       self.buffer(self.concat.write(self.word_pos));
     }
@@ -433,6 +487,8 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
     (self.has(GENERATE_WORD_PARTS) && WordDelimiterIterator::is_alpha(word_type))
       || (self.has(GENERATE_NUMBER_PARTS) && WordDelimiterIterator::is_digit(word_type))
   }
+  // The first part fixes the start position, type and source coordinates. Later parts extend the
+  // spelling and the end of its source span.
   fn concatenate(
     concat: &mut WordDelimiterConcatenation,
     it: &WordDelimiterIterator,
@@ -455,6 +511,7 @@ impl<T: TokenStream> WordDelimiterGraphFilter<T> {
   }
 }
 
+/// Accumulates the text of a joined path together with its start position and source boundaries.
 #[derive(Default)]
 struct WordDelimiterConcatenation {
   buffer: Vec<char>,
@@ -471,6 +528,7 @@ impl WordDelimiterConcatenation {
     self.buffer.extend_from_slice(text);
     self.subword_count += 1;
   }
+  // Freeze the joined text for the output queue before clearing the reusable accumulator.
   fn write(&self, word_pos: i32) -> BufferedPart {
     BufferedPart {
       start_pos: self.start_pos,
@@ -494,6 +552,8 @@ impl WordDelimiterConcatenation {
   }
 }
 
+/// Formats the part, concatenation, splitting and possessive flags for diagnostics. The keyword
+/// bypass flag is omitted.
 pub fn flags_to_string(flags: i32) -> String {
   let mut names = String::new();
   for (flag, name) in [

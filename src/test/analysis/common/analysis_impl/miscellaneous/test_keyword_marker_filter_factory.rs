@@ -65,6 +65,8 @@ fn test_keywords2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["dog", "cats"])
 }
 
+// The file protects "cats" and the pattern protects "birds". Only "dogs" reaches the stemmer
+// unmarked.
 #[test]
 fn test_keywords_mixed() -> Result<()> {
   let mut tokenizer =
@@ -119,6 +121,7 @@ fn test_keywords_case_insensitive2() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["dog", "cats", "Cats"])
 }
 
+// Case-insensitive matching applies to both sources and preserves each matched spelling.
 #[test]
 fn test_keywords_case_insensitive_mixed() -> Result<()> {
   let mut tokenizer =

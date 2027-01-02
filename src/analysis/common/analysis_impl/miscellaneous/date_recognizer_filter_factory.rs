@@ -24,16 +24,25 @@ use icu_locid::Locale;
 use regex::Regex;
 use std::collections::HashMap;
 
-/// Creates [`DateRecognizerFilter`] streams using a localized date pattern.
+/// Creates a [`DateRecognizerFilter`] using the date pattern for a locale or an explicit
+/// `datePattern` such as `yyyy-MM-dd`. Matching tests the shape of a date prefix and does not
+/// validate calendar ranges.
 #[derive(Debug)]
 pub struct DateRecognizerFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   date_format: Regex,
 }
 impl DateRecognizerFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "dateRecognizer";
+  /// Optional date pattern. Omit it to use the selected locale's default pattern.
   pub const DATE_PATTERN: &'static str = "datePattern";
+  /// Language tag such as `en-US`. An omitted tag selects English and an empty tag selects the
+  /// root locale.
   pub const LOCALE: &'static str = "locale";
+  /// Parses `locale` and compiles the date pattern once for all streams. Rejects invalid language
+  /// tags, unsupported pattern letters, unmatched quotes and unknown parameters.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let locale = Self::get_locale(args.remove(Self::LOCALE))?;
@@ -41,6 +50,7 @@ impl DateRecognizerFilterFactory {
     AbstractAnalysisFactory::reject_unknown(args)?;
     Ok(Self { base, date_format })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -61,11 +71,13 @@ impl DateRecognizerFilterFactory {
     )))
   }
 
-  /// Compile the fields once. DateFormat accepts a prefix, rolls out-of-range dates
-  /// forward, and only fixes numeric widths when the next field is adjacent.
+  /// Compiles the pattern into a regular expression anchored at the start of a term. A missing
+  /// pattern uses the localized default. An explicitly empty pattern matches nothing.
   pub fn get_data_format(locale: &str, date_pattern: Option<&str>) -> Result<Regex> {
     let data = include_str!("date_recognizer_locales.tsv");
     let mut tag = locale;
+    // Try the complete locale tag first, then strip trailing subtags until the root locale is
+    // reached.
     let row = loop {
       if let Some(row) = data.lines().find_map(|line| {
         let (tags, row) = line.split_once('\t')?;
@@ -89,6 +101,7 @@ impl DateRecognizerFilterFactory {
     let mut quoted = false;
     let mut chars = pattern.chars().peekable();
     while let Some(c) = chars.next() {
+      // A doubled apostrophe denotes a literal apostrophe. A single one toggles literal text.
       if c == '\'' {
         if chars.next_if_eq(&'\'').is_some() {
           expression.push('\'')
@@ -120,6 +133,8 @@ impl DateRecognizerFilterFactory {
           expression.push(')');
           continue;
         },
+        // One, two or three X letters select hours alone, hours and minutes, or hours and minutes
+        // with a colon. All three forms accept UTC as `Z`.
         'X' if width <= 3 => {
           expression.push_str(
             [
@@ -143,6 +158,8 @@ impl DateRecognizerFilterFactory {
         Self::append_names(&mut expression, names);
       } else {
         expression.push_str(r"-?[\p{Nd}&&\u0000-\uFFFF]");
+        // An adjacent pattern letter fixes the width of this numeric field. Otherwise the field
+        // can consume a run of decimal digits.
         if chars.peek().is_some_and(char::is_ascii_alphabetic) {
           expression.push_str(&format!("{{{width}}}"))
         } else {
@@ -154,6 +171,7 @@ impl DateRecognizerFilterFactory {
       return Err(LuceneError::illegal_argument("Unterminated quote"));
     }
     if pattern.is_empty() {
+      // Contradictory boundary assertions prevent an empty pattern from accepting every term.
       expression.push_str(r"\b\B")
     }
     Regex::new(&expression).map_err(|e| LuceneError::illegal_argument(e.to_string()))

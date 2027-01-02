@@ -137,6 +137,8 @@ impl Builder {
     let Some(metadata) = compiler.compile()? else {
       return Ok(NormalizeCharMap::default());
     };
+    // Freeze the compiled bytes once. Each mapping filter can then traverse the same FST with its
+    // own cursor.
     let store = SharedBytes::from_output(compiler.get_fst_reader()?)?;
     let fst = FST::new(metadata, store);
     let replacements = std::mem::take(&mut self.pending_pairs)

@@ -21,18 +21,23 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Factory for [`FlattenGraphFilter`].
+/// Creates a [`FlattenGraphFilter`] for the indexing chain after a graph-producing filter.
+/// Single-term normalization passes the input through unchanged.
 #[derive(Debug)]
 pub struct FlattenGraphFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
 }
 impl FlattenGraphFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "flattenGraph";
+  /// Consumes the common analysis settings and rejects unknown parameters.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     AbstractAnalysisFactory::reject_unknown(args)?;
     Ok(Self { base })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

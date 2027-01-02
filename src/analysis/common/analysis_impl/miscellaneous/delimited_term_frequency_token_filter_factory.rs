@@ -21,15 +21,20 @@ use crate::core::analysis::token_filter_factory::TokenFilterFactory;
 use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
-/// Creates [`DelimitedTermFrequencyTokenFilter`] streams.
+/// Creates a [`DelimitedTermFrequencyTokenFilter`]. For example, with `delimiter=~`, `book~3`
+/// supplies three occurrences of `book`.
 #[derive(Debug)]
 pub struct DelimitedTermFrequencyTokenFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   delimiter: char,
 }
 impl DelimitedTermFrequencyTokenFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "delimitedTermFrequency";
+  /// Parameter that selects the delimiter.
   pub const DELIMITER_ATTR: &'static str = "delimiter";
+  /// Reads a single UTF-16 unit as the delimiter. Defaults to `|`.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let delimiter =
@@ -37,6 +42,7 @@ impl DelimitedTermFrequencyTokenFilterFactory {
     AbstractAnalysisFactory::reject_unknown(args)?;
     Ok(Self { base, delimiter })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

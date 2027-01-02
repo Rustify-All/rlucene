@@ -32,6 +32,8 @@ use std::sync::Arc;
 #[allow(dead_code)] // for quick search
 struct TestKeepWordFilter;
 
+// Only case-insensitive lookup keeps "BBB". Skipped words before each match still count toward
+// its position increment.
 #[test]
 fn test_stop_and_go() -> Result<()> {
   let input = "xxx yyy aaa zzz BBB ccc ddd EEE";
@@ -52,6 +54,7 @@ fn test_stop_and_go() -> Result<()> {
   Ok(())
 }
 
+// Check token stream invariants even when the keep set rejects most of the random input.
 #[test]
 fn test_random_strings() -> Result<()> {
   struct KeepAnalyzer {

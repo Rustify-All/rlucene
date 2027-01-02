@@ -289,6 +289,8 @@ impl Attributes {
         .iter()
         .position(|item| item.as_any().type_id() == type_id)
       {
+        // Several keys can refer to the same packed attribute. Bind this key to the existing
+        // implementation so updates remain visible through every alias.
         self.register_interfaces(i, [key]);
       } else {
         self.add_implementation(implementation.try_clone()?, [key]);

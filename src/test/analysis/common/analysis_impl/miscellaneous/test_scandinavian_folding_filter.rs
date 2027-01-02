@@ -60,6 +60,8 @@ fn set_up() -> ScandinavianFoldingAnalyzer {
 #[test]
 fn test() -> Result<()> {
   let mut analyzer = set_up();
+  // Each replacement can shorten the term. Exercise adjacent pairs and pairs at the end so
+  // lookahead stays within the current length.
   check_one_term(&mut random(), &analyzer, "aeäaeeea", "aaaeea")?;
   check_one_term(&mut random(), &analyzer, "aeäaeeeae", "aaaeea")?;
   check_one_term(&mut random(), &analyzer, "aeaeeeae", "aaeea")?;
@@ -82,6 +84,7 @@ fn test() -> Result<()> {
   check_one_term(&mut random(), &analyzer, "ob", "ob")?;
   check_one_term(&mut random(), &analyzer, "Ab", "Ab")?;
   check_one_term(&mut random(), &analyzer, "Ob", "Ob")?;
+  // For two-letter spellings, the first letter determines the case of the replacement.
   check_one_term(&mut random(), &analyzer, "å", "a")?;
   check_one_term(&mut random(), &analyzer, "aa", "a")?;
   check_one_term(&mut random(), &analyzer, "aA", "a")?;
@@ -113,6 +116,7 @@ fn test() -> Result<()> {
   check_one_term(&mut random(), &analyzer, "OE", "O")?;
   analyzer.close()
 }
+// The keyword tokenizer supplies an empty term. Looking for a second character must be safe.
 #[test]
 fn test_empty_term() -> Result<()> {
   struct EmptyTermAnalyzer {
@@ -142,6 +146,7 @@ fn test_empty_term() -> Result<()> {
   check_one_term(&mut random(), &a, "", "")?;
   a.close()
 }
+// Check the token stream after processing random Unicode input.
 #[test]
 fn test_random_data() -> Result<()> {
   let analyzer = Arc::new(set_up());

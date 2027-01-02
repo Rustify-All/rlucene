@@ -21,20 +21,25 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates [`RemoveDuplicatesTokenFilter`] streams.
+/// Creates a [`RemoveDuplicatesTokenFilter`] to collapse identical terms at the same position,
+/// for example after synonym expansion and lowercasing.
 #[derive(Debug)]
 pub struct RemoveDuplicatesTokenFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
 }
 impl RemoveDuplicatesTokenFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "removeDuplicates";
 
+  /// Consumes the common analysis settings and rejects unknown parameters.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
 
     AbstractAnalysisFactory::reject_unknown(args)?;
     Ok(Self { base })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

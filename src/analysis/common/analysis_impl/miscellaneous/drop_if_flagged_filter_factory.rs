@@ -21,22 +21,28 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Creates DropIfFlaggedFilter streams.
+/// Creates a [`DropIfFlaggedFilter`]. An earlier filter can flag tokens for removal while
+/// intermediate filters still have access to them. For example, `dropFlags=9` removes tokens with
+/// both the first and fourth bits set.
 #[derive(Debug)]
 pub struct DropIfFlaggedFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   drop_flags: i32,
 }
 
 impl DropIfFlaggedFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "dropIfFlagged";
 
+  /// Reads the integer `dropFlags` mask, defaulting to 2. Unrecognized entries remain in `args`.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let drop_flags = AbstractAnalysisFactory::get_int(args, "dropFlags", 2)?;
     Ok(Self { base, drop_flags })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

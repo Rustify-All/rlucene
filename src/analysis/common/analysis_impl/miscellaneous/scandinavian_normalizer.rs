@@ -18,18 +18,25 @@ use crate::analysis::common::analysis_impl::util::stemmer_util::StemmerUtil;
 /// Digraphs that can be normalized to Scandinavian letters.
 #[derive(Clone, Copy, Debug)]
 pub enum Foldings {
+  /// Normalize `aa` to `å`.
   AA,
+  /// Normalize `ao` to `å`.
   AO,
+  /// Normalize `ae` to `æ`.
   AE,
+  /// Normalize `oe` to `ø`.
   OE,
+  /// Normalize `oo` to `ø`.
   OO,
 }
-/// Folds alternate Scandinavian spellings to å, æ and ø.
+/// Normalizes `ä` to `æ` and `ö` to `ø` in both cases. Optional digraph rules use the first
+/// letter to determine the case of the result.
 #[derive(Clone, Copy, Debug)]
 pub struct ScandinavianNormalizer {
   foldings: u8,
 }
 impl ScandinavianNormalizer {
+  /// All supported digraphs, used by the general Scandinavian normalization filter.
   pub const ALL_FOLDINGS: [Foldings; 5] = [
     Foldings::AA,
     Foldings::AO,
@@ -37,6 +44,8 @@ impl ScandinavianNormalizer {
     Foldings::OE,
     Foldings::OO,
   ];
+  /// Enables the specified digraphs. An empty selection still normalizes the single-letter
+  /// variants.
   pub fn new<I: IntoIterator<Item = Foldings>>(foldings: I) -> Self {
     Self {
       foldings: foldings
@@ -44,6 +53,8 @@ impl ScandinavianNormalizer {
         .fold(0, |bits, f| bits | (1 << f as u8)),
     }
   }
+  /// Rewrites the first `length` characters of `buffer` in place and returns the new length in
+  /// Rust `char` values. Only the returned prefix belongs to the normalized term.
   pub fn process_token(&self, buffer: &mut [char], mut length: usize) -> usize {
     let enabled = |f: Foldings| self.foldings & (1 << f as u8) != 0;
     let mut i = 0;
@@ -58,6 +69,8 @@ impl ScandinavianNormalizer {
       } else if ch == 'Ö' {
         buffer[i] = 'Ø';
       } else if i + 1 < length {
+        // A digraph consumes two letters in a single step. Remove the second before writing the
+        // replacement over the first.
         let next = buffer[i + 1].to_ascii_lowercase();
         if ch.eq_ignore_ascii_case(&'a')
           && ((enabled(Foldings::AA) && next == 'a') || (enabled(Foldings::AO) && next == 'o'))

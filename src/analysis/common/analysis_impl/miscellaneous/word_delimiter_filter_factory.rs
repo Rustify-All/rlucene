@@ -35,8 +35,15 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Creates [`WordDelimiterFilter`] streams after resolving optional protected word and type files.
+/// Creates the legacy [`WordDelimiterFilter`]. Use the graph factory for new chains that need to
+/// preserve alternative paths.
+///
+/// The integer options `generateWordParts`, `generateNumberParts`, `splitOnCaseChange`,
+/// `splitOnNumerics` and `stemEnglishPossessive` default to 1. The options `catenateWords`,
+/// `catenateNumbers`, `catenateAll` and `preserveOriginal` default to 0. Any nonzero value
+/// enables an option.
 pub struct WordDelimiterFilterFactory<R = ()> {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   word_files: Option<String>,
   types: Option<String>,
@@ -49,10 +56,15 @@ pub struct WordDelimiterResources {
   pub(super) protected_words: Option<Arc<CharArraySet>>,
 }
 impl WordDelimiterFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "wordDelimiter";
+  /// Comma-separated files containing words to pass through unchanged. Lookup is case-sensitive.
   pub const PROTECTED_TOKENS: &'static str = "protected";
+  /// Files assigning character types with rules such as `- => ALPHA`.
   pub const TYPES: &'static str = "types";
 
+  /// Parses the flags and records the optional `protected` and `types` resources.
+  /// [`ResourceLoaderAware::inform`] loads them before the first stream is built.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let mut flags = 0;
@@ -95,6 +107,7 @@ impl WordDelimiterFilterFactory {
       resources: (),
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -148,10 +161,12 @@ impl TokenFilterFactory for WordDelimiterFilterFactory<WordDelimiterResources> {
   }
 }
 impl WordDelimiterFilterFactory {
+  /// Builds a shared type table from one or more rules. The left side must decode to one UTF-16
+  /// unit. Valid names are `LOWER`, `UPPER`, `ALPHA`, `DIGIT`, `ALPHANUM` and `SUBWORD_DELIM`.
   pub(super) fn parse_types(rules: &[String]) -> Result<Arc<[u8]>> {
     let mut type_map = BTreeMap::new();
     for rule in rules {
-      // The greedy left-hand side in the Java pattern finds the last arrow.
+      // Split at the last arrow to match the greedy left-hand side in Lucene's mapping syntax.
       let (left, right) = rule
         .rsplit_once("=>")
         .ok_or_else(|| LuceneError::illegal_argument(format!("Invalid Mapping Rule : [{rule}]")))?;
@@ -165,11 +180,14 @@ impl WordDelimiterFilterFactory {
       let rhs = rhs.ok_or_else(|| {
         LuceneError::illegal_argument(format!("Invalid Mapping Rule : [{rule}]. Illegal type."))
       })?;
+      // If a character is assigned more than once, the last mapping wins.
       type_map.insert(lhs[0], rhs);
     }
     let (&last, _) = type_map
       .last_key_value()
       .ok_or_else(|| LuceneError::no_such_element("empty type mapping"))?;
+    // Cover at least Latin-1 and extend through the highest mapped unit. Fill gaps from Unicode
+    // categories before applying the supplied overrides.
     let length = (usize::from(last) + 1).max(DEFAULT_WORD_DELIM_TABLE.len());
     let mut types: Vec<_> = (0..length)
       .map(|i| char::from_u32(i as u32).map_or(ALPHANUM, WordDelimiterIterator::get_type))
@@ -190,6 +208,7 @@ impl WordDelimiterFilterFactory {
       _ => None,
     }
   }
+  // Use the same escapes as character mappings, including four-digit Unicode escapes.
   fn parse_string(s: &str) -> Result<Box<[u16]>> {
     crate::analysis::common::analysis_impl::util::parse_escaped_chars(s)
   }

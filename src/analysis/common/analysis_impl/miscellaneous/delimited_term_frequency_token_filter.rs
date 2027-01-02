@@ -21,16 +21,25 @@ use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
+/// Default separator between the term and its frequency.
 pub const DEFAULT_DELIMITER: char = '|';
-/// Reads an optional term frequency after the first delimiter in each term.
+/// Reads a decimal term frequency following the first delimiter. With the default delimiter,
+/// `foo|5` becomes `foo` with frequency 5. A token without a delimiter retains its existing
+/// frequency.
+///
+/// Use a tokenizer that leaves the delimiter in the term. To index custom frequencies, configure
+/// the field with `IndexOptions::DocsAndFreqs`, without positions or offsets.
 pub struct DelimitedTermFrequencyTokenFilter<T> {
   base: TokenFilterBase<T>,
   delimiter: char,
 }
 impl<T: TokenStream> DelimitedTermFrequencyTokenFilter<T> {
+  /// Splits terms at [`DEFAULT_DELIMITER`].
   pub fn new(input: T) -> Self {
     Self::with_delimiter(input, DEFAULT_DELIMITER)
   }
+  /// Uses the first occurrence of `delimiter`. The entire suffix must parse as a positive signed
+  /// 32-bit integer.
   pub fn with_delimiter(mut input: T, delimiter: char) -> Self {
     input
       .get_attribute_source_mut()

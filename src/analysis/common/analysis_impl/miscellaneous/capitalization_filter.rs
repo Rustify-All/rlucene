@@ -25,18 +25,28 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
+/// Default upper bound on the number of words in one token.
 pub const DEFAULT_MAX_WORD_COUNT: i32 = i32::MAX;
+/// Default exclusive bound on token length in UTF-16 code units.
 pub const DEFAULT_MAX_TOKEN_LENGTH: i32 = i32::MAX;
 
-/// Controls the position, exceptions and size limits used by [`CapitalizationFilter`].
+/// Controls how [`CapitalizationFilter`] handles the first word, exceptions and size limits.
 #[derive(Clone)]
 pub struct CapitalizationOptions {
+  /// Capitalize only the first word and lowercase all later words, even those in the keep set.
+  /// Defaults to `true`.
   pub only_first_word: bool,
+  /// Words that retain their spelling, subject to `force_first_letter` and `only_first_word`.
   pub keep: Option<Arc<CharArraySet>>,
+  /// Uppercase the initial letter of a kept first word. Defaults to `true`.
   pub force_first_letter: bool,
+  /// Case-sensitive prefixes that exempt a word from capitalization, such as `McK`.
   pub ok_prefix: Arc<[Vec<char>]>,
+  /// Shortest word to capitalize, in UTF-16 units. Defaults to zero.
   pub min_word_length: i32,
+  /// If the token contains more words, restore its original spelling.
   pub max_word_count: i32,
+  /// Leave tokens of this many UTF-16 units or more unchanged.
   pub max_token_length: i32,
 }
 impl Default for CapitalizationOptions {
@@ -72,16 +82,22 @@ impl CapitalizationOptions {
     Ok(())
   }
 }
-/// Capitalizes words within a token, optionally retaining configured spellings.
+/// Capitalizes words within each token, for example when preparing a facet label for display. By
+/// default the first word gets an uppercase initial and the remaining letters become lowercase.
+/// The result depends on word boundaries within the token, so this filter is unsuitable for
+/// prefix queries.
 pub struct CapitalizationFilter<T> {
   base: TokenFilterBase<T>,
   options: CapitalizationOptions,
   backup: Vec<char>,
 }
 impl<T: TokenStream> CapitalizationFilter<T> {
+  /// Uses [`CapitalizationOptions::default`].
   pub fn new(input: T) -> Self {
     Self::with_validated_options(input, CapitalizationOptions::default())
   }
+  /// Applies the supplied options. The minimum word length must be nonnegative and the word count
+  /// and token length limits must be positive.
   pub fn with_options(input: T, options: CapitalizationOptions) -> Result<Self> {
     options.validate()?;
     Ok(Self::with_validated_options(input, options))
@@ -100,12 +116,14 @@ impl<T: TokenStream> CapitalizationFilter<T> {
     if word.is_empty() {
       return;
     }
-    // Java applies Character case conversion to individual chars, leaving surrogate pairs intact.
+    // Apply simple case mappings to single UTF-16 units. A supplementary scalar would occupy two
+    // surrogates, neither of which changes case.
     let lower = |c: &mut char| {
       if c.len_utf16() == 1 {
         *c = Character::to_lower_case(*c)
       }
     };
+    // In first-word mode, lowercase later words before considering any exceptions.
     if options.only_first_word && word_count > 0 {
       word.iter_mut().for_each(lower);
       return;
@@ -120,6 +138,7 @@ impl<T: TokenStream> CapitalizationFilter<T> {
       }
       return;
     }
+    // A scalar occupies at least one UTF-16 unit. Measure the exact width only for short slices.
     if word.len() < options.min_word_length as usize
       && word.iter().map(|c| c.len_utf16()).sum::<usize>() < options.min_word_length as usize
     {
@@ -149,26 +168,32 @@ impl<T: TokenStream> TokenStream for CapitalizationFilter<T> {
     let term = &mut buffer[..length];
     let options = &self.options;
     if options.max_word_count < DEFAULT_MAX_WORD_COUNT {
-      // Make a backup in case we exceed the word count.
+      // Word count becomes known only after the in-place edits. Save the term so exceeding the
+      // count limit can undo all of them.
       self.backup.clear();
       self.backup.extend_from_slice(term);
     }
     let limit = options.max_token_length as usize;
+    // Each scalar takes at most two UTF-16 units. The length limit is exclusive.
     if length.saturating_mul(2) < limit || term.iter().map(|c| c.len_utf16()).sum::<usize>() < limit
     {
       let mut word_count = 0;
       let mut last_word_start = 0;
       let mut i = 0;
       while i < length {
+        // Periods and characters up to U+0020 end a word once the scan has advanced beyond its
+        // start.
         if (term[i] <= ' ' || term[i] == '.') && i > last_word_start {
           Self::process_word(options, &mut term[last_word_start..i], word_count);
           word_count += 1;
           last_word_start = i + 1;
+          // The next character starts the new slice. Resume looking for its end one character
+          // later.
           i += 1;
         }
         i += 1;
       }
-      // Process the last word.
+      // A final word without a trailing separator still contributes to the count.
       if last_word_start < length {
         Self::process_word(options, &mut term[last_word_start..], word_count);
         word_count += 1;
