@@ -96,6 +96,8 @@ use crate::analysis::common::analysis_impl::util::elision_filter_factory::Elisio
 use crate::analysis::common::analysis_impl::miscellaneous::concatenate_graph_filter_factory::ConcatenateGraphFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::word_delimiter_filter_factory::WordDelimiterFilterFactory;
 use crate::analysis::common::analysis_impl::miscellaneous::word_delimiter_graph_filter_factory::WordDelimiterGraphFilterFactory;
+use crate::analysis::common::analysis_impl::synonym::synonym_filter_factory::SynonymFilterFactory;
+use crate::analysis::common::analysis_impl::synonym::synonym_graph_filter_factory::SynonymGraphFilterFactory;
 use crate::core::analysis::abstract_analysis_factory::AbstractAnalysisFactory;
 use crate::core::analysis::analyzer::{Analyzer, AnalyzerStoredValue, TokenStreamComponents};
 use crate::core::analysis::char_filter_factory::CharFilterFactory;
@@ -215,6 +217,8 @@ fn test() -> Result<()> {
   do_test_token_filter(inform(initialize(PatternTypingFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(ReverseStringFilterFactory::new)?)?;
   do_test_token_filter(inform(initialize(StopFilterFactory::new)?)?)?;
+  do_test_token_filter(inform(initialize(SynonymFilterFactory::new)?)?)?;
+  do_test_token_filter(inform(initialize(SynonymGraphFilterFactory::new)?)?)?;
   do_test_token_filter(inform(initialize(TypeTokenFilterFactory::new)?)?)?;
   do_test_token_filter(initialize(UpperCaseFilterFactory::new)?)?;
   do_test_char_filter(initialize(CJKWidthCharFilterFactory::new)?)?;

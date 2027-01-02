@@ -15,7 +15,10 @@
  * limitations under the License.
  */
 mod base_synonym_parser_test_case;
+mod test_multi_word_synonyms;
 mod test_solr_synonym_parser;
+mod test_synonym_filter_factory;
+mod test_synonym_graph_filter;
 mod test_synonym_map_filter;
 mod test_wordnet_synonym_parser;
 use crate::analysis::common::analysis_impl::synonym::{

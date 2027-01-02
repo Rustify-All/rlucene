@@ -15,6 +15,10 @@
  * limitations under the License.
  */
 pub mod solr_synonym_parser;
+mod synonym_config;
 pub mod synonym_filter;
+pub mod synonym_filter_factory;
+pub mod synonym_graph_filter;
+pub mod synonym_graph_filter_factory;
 pub mod synonym_map;
 pub mod wordnet_synonym_parser;
