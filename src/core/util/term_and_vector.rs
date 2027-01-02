@@ -19,23 +19,28 @@ use crate::core::util::error::lucene_error::Result;
 use crate::core::util::vector_util::VectorUtil;
 use std::fmt;
 
-/// One term and its Word2Vec embedding.
+/// Pairs a term with its floating-point embedding. The model normalizes the vector on insertion.
 #[derive(Debug, Clone)]
 pub struct TermAndVector {
+  /// Term bytes used for dictionary lookup.
   pub term: BytesRef<Vec<u8>>,
+  /// Vector components in model order.
   pub vector: Vec<f32>,
 }
 
 impl TermAndVector {
+  /// Takes ownership of the term and vector without changing the components.
   pub fn new(term: BytesRef<Vec<u8>>, vector: Vec<f32>) -> Self {
     Self { term, vector }
   }
 
+  /// Returns the number of vector components.
   pub fn size(&self) -> usize {
     self.vector.len()
   }
 
-  /// Takes ownership so the model can normalize the vector in place.
+  /// Returns the pair after L2 normalization in place. A zero-norm vector cannot be normalized
+  /// and returns an error.
   pub fn normalize_vector(mut self) -> Result<Self> {
     VectorUtil::l2normalize(&mut self.vector)?;
     Ok(self)

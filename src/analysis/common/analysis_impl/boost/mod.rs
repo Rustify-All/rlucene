@@ -14,5 +14,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Read per-token boosts from delimited text during analysis.
 pub mod delimited_boost_token_filter;
 pub mod delimited_boost_token_filter_factory;

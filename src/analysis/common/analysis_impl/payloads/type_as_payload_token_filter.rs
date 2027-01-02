@@ -22,11 +22,13 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Uses the UTF-8 representation of a nonempty token type as its payload.
+/// Copies the UTF-8 bytes of the token type into the payload. An empty type leaves any existing
+/// payload unchanged.
 pub struct TypeAsPayloadTokenFilter<T> {
   base: TokenFilterBase<T>,
 }
 impl<T: TokenStream> TypeAsPayloadTokenFilter<T> {
+  /// Wraps `input` and registers the type and payload attributes.
   pub fn new(mut input: T) -> Self {
     let att = input.get_attribute_source_mut();
     att.ensure_payload_attribute();

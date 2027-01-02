@@ -202,6 +202,8 @@ impl MockAnalyzer {
 }
 impl Analyzer for MockAnalyzer {
   fn create_components(&self, field: &str) -> Result<TokenStreamComponents> {
+    // Vary the attribute bindings when building a component chain, then use that tokenizer for
+    // the lifetime of the reusable stream.
     let mut tokenizer = MockTokenizer::with_automaton_and_att(
       self.next_tokenizer_random(),
       new_attribute_factory()?,

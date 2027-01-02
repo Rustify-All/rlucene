@@ -40,6 +40,7 @@ fn get_resource_as_stream(name: &str) -> Result<impl Read> {
   )?)
 }
 
+// The first header value declares the dictionary size. This assertion checks model metadata.
 #[test]
 fn read_zip_file_with_metadata_should_return_dictionary_size() -> Result<()> {
   let mut unit = Dl4jModelReader::new(get_resource_as_stream(MODEL_FILE)?);
@@ -49,6 +50,7 @@ fn read_zip_file_with_metadata_should_return_dictionary_size() -> Result<()> {
   Ok(())
 }
 
+// The second header value gives the number of components per vector.
 #[test]
 fn read_zip_file_with_metadata_should_return_vector_length() -> Result<()> {
   let mut unit = Dl4jModelReader::new(get_resource_as_stream(MODEL_FILE)?);
@@ -58,6 +60,8 @@ fn read_zip_file_with_metadata_should_return_vector_length() -> Result<()> {
   Ok(())
 }
 
+// Reading the first row to detect Base64 encoding must still leave its decoded term at ordinal
+// zero.
 #[test]
 fn read_zip_file_should_return_decoded_term() -> Result<()> {
   let mut unit = Dl4jModelReader::new(get_resource_as_stream(MODEL_FILE)?);
@@ -67,6 +71,7 @@ fn read_zip_file_should_return_decoded_term() -> Result<()> {
   Ok(())
 }
 
+// Check the DL4J prefix and term decoding independently of ZIP processing.
 #[test]
 fn decode_term_encoded_term_should_return_decoded_term() -> Result<()> {
   let _unit = Dl4jModelReader::new(get_resource_as_stream(MODEL_FILE)?);
@@ -80,6 +85,7 @@ fn decode_term_encoded_term_should_return_decoded_term() -> Result<()> {
   Ok(())
 }
 
+// Without a syn0 entry there is no model to load. The reader reports an invalid argument.
 #[test]
 fn read_empty_zip_file_should_throw_exception() -> Result<()> {
   let _unit = Dl4jModelReader::new(get_resource_as_stream(MODEL_FILE)?);
@@ -90,6 +96,7 @@ fn read_empty_zip_file_should_throw_exception() -> Result<()> {
   Ok(())
 }
 
+// A vector whose component count disagrees with the header makes the model inconsistent.
 #[test]
 fn read_corrupted_vector_dimension_model_file_should_throw_exception() -> Result<()> {
   let _unit = Dl4jModelReader::new(get_resource_as_stream(MODEL_FILE)?);

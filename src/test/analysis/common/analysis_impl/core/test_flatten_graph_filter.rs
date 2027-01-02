@@ -93,6 +93,7 @@ fn test_simple_mock() -> Result<()> {
   )
 }
 
+// Terms already stacked at the same output positions must keep their order, offsets and spans.
 #[test]
 fn test_already_flatten() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -129,6 +130,8 @@ fn test_already_flatten() -> Result<()> {
   )
 }
 
+// Two three-word expansions run in parallel with "wtf". Flattening stacks corresponding words at
+// three successive positions before "happened".
 #[test]
 fn test_wtf1() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -165,6 +168,8 @@ fn test_wtf1() -> Result<()> {
   )
 }
 
+// Move "wtf" behind both initial alternatives. Its position length must still span the three
+// flattened positions.
 #[test]
 fn test_wtf2() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -201,6 +206,8 @@ fn test_wtf2() -> Result<()> {
   )
 }
 
+// Supply overlapping matches directly. A greedy synonym filter would consume "oz" with "wizard of
+// oz" before it could start "oz screams".
 #[test]
 fn test_non_greedy_synonyms() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -270,6 +277,7 @@ fn test_non_graph() -> Result<()> {
   )
 }
 
+// The missing position before "hole" must survive flattening as an increment of two.
 #[test]
 fn test_simple_hole() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -299,6 +307,8 @@ fn test_simple_hole() -> Result<()> {
   )
 }
 
+// Removing "of" from "wizard of oz" leaves a hole on the original path. The parallel token "woz"
+// must still span all three positions.
 #[test]
 fn test_hole_under_syn() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -328,6 +338,8 @@ fn test_hole_under_syn() -> Result<()> {
   )
 }
 
+// Both alternatives jump to node three. The intervening node numbers are unused, so "flies"
+// immediately follows the alternatives.
 #[test]
 fn test_strangely_numbered_nodes() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -357,6 +369,8 @@ fn test_strangely_numbered_nodes() -> Result<()> {
   )
 }
 
+// The six successive "a" tokens and six successive "b" tokens form separate input paths. Each
+// output position should contain one of each.
 #[test]
 fn test_two_long_parallel_paths() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -395,6 +409,8 @@ fn test_two_long_parallel_paths() -> Result<()> {
   )
 }
 
+// No edge reaches the start of "b". Recover the missing first step so "b" and "c" still occupy
+// the last two positions spanned by "abc".
 #[test]
 fn test_alt_path_first_step_hole() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -424,6 +440,7 @@ fn test_alt_path_first_step_hole() -> Result<()> {
   )
 }
 
+// The following "d" fixes the end of "abc" even though the shorter edges stop at "b".
 #[test]
 fn test_alt_path_last_step_hole() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -454,6 +471,8 @@ fn test_alt_path_last_step_hole() -> Result<()> {
   )
 }
 
+// The input increment of five becomes two. Consecutive missing positions leave one gap between
+// the surviving terms.
 #[test]
 fn test_long_hole() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -483,6 +502,7 @@ fn test_long_hole() -> Result<()> {
   )
 }
 
+// The shorter path ends after "a". Its missing steps collapse into one gap before "d".
 #[test]
 fn test_alt_path_last_step_long_hole() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -512,6 +532,8 @@ fn test_alt_path_last_step_long_hole() -> Result<()> {
   )
 }
 
+// LUCENE-8723. No following token fixes the destination of the long edge. At end of input all
+// three buffered tokens must still be released.
 #[test]
 fn test_alt_path_last_step_hole_without_end_token() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -541,6 +563,8 @@ fn test_alt_path_last_step_hole_without_end_token() -> Result<()> {
   )
 }
 
+// The next token starts beyond the end of the long edge. Recover the gap without losing the final
+// token.
 #[test]
 fn test_alt_path_last_step_hole_followed_by_hole() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -570,6 +594,8 @@ fn test_alt_path_last_step_hole_followed_by_hole() -> Result<()> {
   )
 }
 
+// The overlapping shingles "abc" and "cde" reorder the shorter edges. Check the adjusted offsets
+// when "d" moves ahead of "b".
 #[test]
 fn test_shingled_gap() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -602,6 +628,8 @@ fn test_shingled_gap() -> Result<()> {
   )
 }
 
+// Input positions can be released out of order. Retain the earlier buffered "b" until the later
+// "d" has been emitted.
 #[test]
 fn test_shingled_gap_with_holes() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -633,6 +661,8 @@ fn test_shingled_gap_with_holes() -> Result<()> {
   )
 }
 
+// A leading hole contributes to the first increment even though no earlier token supplied an
+// offset.
 #[test]
 fn test_first_token_hole() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(9, 0, vec![token("start", 2, 1, 0, 5)?]);
@@ -654,6 +684,8 @@ fn test_first_token_hole() -> Result<()> {
   )
 }
 
+// The shingle "cd" starts after a gap. The flattened stream moves it behind "d", which now spans
+// two positions.
 #[test]
 fn test_shingle_from_gap() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -685,6 +717,7 @@ fn test_shingle_from_gap() -> Result<()> {
   )
 }
 
+// The "cd" edge begins after a gap and shares its destination with "abcd".
 #[test]
 fn test_shingled_gap_alt_path() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -714,6 +747,8 @@ fn test_shingled_gap_alt_path() -> Result<()> {
   )
 }
 
+// The "c" edge between "ab" and "def" is missing. Several overlapping paths still connect the
+// surrounding nodes.
 #[test]
 fn test_heavily_connected_graph_with_gap() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -748,6 +783,7 @@ fn test_heavily_connected_graph_with_gap() -> Result<()> {
   )
 }
 
+// The disconnected start of "ef" maps to the same output position as "f", which is emitted first.
 #[test]
 fn test_shingle_with_large_leading_gap() -> Result<()> {
   let input = CannedTokenStream::with_offset_pos_inc(
@@ -777,6 +813,7 @@ fn test_shingle_with_large_leading_gap() -> Result<()> {
   )
 }
 
+// Join two or three randomly chosen tokens with the separator used in synonym map keys.
 fn build_multi_token_chars_ref<R: Rng + ?Sized>(
   tokens: &[&str],
   chars_ref_builder: &mut String,
@@ -789,6 +826,8 @@ fn build_multi_token_chars_ref<R: Rng + ?Sized>(
   }
   Builder::join(&src_tokens[..src_len], chars_ref_builder);
 }
+// Generate synonym paths and then remove tokens on either side of the expansion before
+// flattening. This exercises graphs with missing edges.
 #[test]
 fn test_random_graphs() -> Result<()> {
   let base_tokens = ["t1", "t2", "t3", "t4"];
@@ -797,6 +836,8 @@ fn test_random_graphs() -> Result<()> {
   let mut src = String::new();
   let mut dest = String::new();
   let mut rng = random();
+  // Generate 10 through 19 rules. The low bit selects a multi-token input and the next bit
+  // selects a multi-token output.
   let syn_count = rng.random_range(10..20);
   for _ in 0..syn_count {
     let kind = rng.random_range(0..4);
@@ -815,6 +856,8 @@ fn test_random_graphs() -> Result<()> {
     dest.clear();
   }
   let syn_map = Arc::new(map_builder.build()?);
+  // Choose stop words from both vocabularies so a gap can appear on an original or a generated
+  // path.
   let stop_word_count = rng.random_range(1..=4);
   let mut stop_words = CharArraySet::new(true);
   while stop_words.size() < stop_word_count {
@@ -862,7 +905,8 @@ fn test_random_graphs() -> Result<()> {
     string_tokens.push(base_tokens[rng.random_range(0..base_tokens.len())]);
   }
   let text = string_tokens.join(" ");
-  // Flattening may change offsets. Check for dead states in the resulting automaton.
+  // Flattening can change offsets. Check the resulting automaton for dead states without
+  // requiring offset equality.
   let tsta = TokenStreamToAutomaton::new();
   let mut flattened_token_stream =
     with_flatten_graph.token_stream_from_text("field", text.as_str().into())?;
@@ -872,6 +916,8 @@ fn test_random_graphs() -> Result<()> {
   flattened_token_stream.close()
 }
 
+// Convert a union of strings to a token graph, flatten it and convert it back. Flattening may add
+// paths, but every original string must still be accepted.
 #[test]
 fn test_paths_not_lost() -> Result<()> {
   let mut rng = random();
@@ -892,6 +938,8 @@ fn test_paths_not_lost() -> Result<()> {
   let mut flattened_token_stream = FlattenGraphFilter::new(ts);
   let tsta = TokenStreamToAutomaton::new();
   let flattened_automaton = tsta.to_automaton(&mut flattened_token_stream)?;
+  // Each input byte became a separate token. Match the position separators inserted during
+  // conversion back to an automaton.
   let accept_strings_with_pos_sep = create_accept_strings_with_pos_sep(&accept_strings);
   for accept_string in &accept_strings_with_pos_sep {
     assert!(
@@ -902,6 +950,7 @@ fn test_paths_not_lost() -> Result<()> {
   }
   Ok(())
 }
+// Insert a position separator between adjacent bytes, leaving both ends unpadded.
 fn create_accept_strings_with_pos_sep(
   accept_strings: &[BytesRef<Vec<u8>>],
 ) -> Vec<BytesRef<Vec<u8>>> {
@@ -918,6 +967,8 @@ fn create_accept_strings_with_pos_sep(
   }
   accept_strings_with_pos_sep
 }
+// Test acceptance directly on a potentially nondeterministic automaton. A path succeeds only
+// after consuming the entire string in an accepting state.
 fn recursively_validate(
   accept_string: &BytesRef<Vec<u8>>,
   accept_string_index: usize,
@@ -931,6 +982,7 @@ fn recursively_validate(
   automaton.init_transition(state, &mut transition);
   let num_transitions = automaton.get_num_transitions_with_state(state);
   let mut accept = false;
+  // Several transitions can match the same label. Try each destination until a suffix succeeds.
   for i in 0..num_transitions {
     automaton.get_transition(state, i, &mut transition);
     let label = i32::from(accept_string.as_byte_slice()[accept_string_index]);

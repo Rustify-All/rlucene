@@ -21,7 +21,8 @@ use crate::core::index::BytesRef;
 use crate::core::util::error::lucene_error::Result;
 use smallvec::SmallVec;
 
-/// Encodes Java floating point text as a big-endian single-precision payload.
+/// Parses a floating-point suffix and stores the four bytes of the resulting `f32` in big-endian
+/// order. Decimal and hexadecimal floating-point literals are accepted.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FloatEncoder;
 
@@ -39,7 +40,8 @@ impl PayloadEncoder for FloatEncoder {
   }
 }
 
-// Boosts and payloads both parse a term suffix. Usual numeric text fits inline.
+// Boosts and payloads use the same parser as factory arguments. Build the UTF-8 input inline for
+// suffixes of up to 32 bytes and grow the buffer for longer values.
 pub(crate) fn parse_float(chars: &[char]) -> Result<f32> {
   let mut bytes = SmallVec::<u8, 32>::new();
   for &ch in chars {

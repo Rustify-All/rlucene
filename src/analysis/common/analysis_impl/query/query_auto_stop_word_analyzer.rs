@@ -30,7 +30,13 @@ use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Removes terms that occur in too many documents from queries on each selected field.
+/// Filters common terms at query time without changing the index. Each selected field has a
+/// separate, case-sensitive stop set built from the terms visible to the supplied reader. A
+/// frequent term in one field can remain searchable in another.
+///
+/// The delegate performs the underlying analysis. The wrapper appends a stop filter for each
+/// selected field and follows the delegate's component reuse strategy. Build a new wrapper to
+/// refresh the sets after index changes.
 pub struct QueryAutoStopWordAnalyzer<A = AnalyzerEnum> {
   delegate: A,
   // Each cached StopFilter shares the field's immutable set with this analyzer.
@@ -38,14 +44,17 @@ pub struct QueryAutoStopWordAnalyzer<A = AnalyzerEnum> {
   stored_value: AnalyzerStoredValue,
 }
 
-/// A term becomes a stop word when it appears in more than 40% of documents.
+/// Default fraction of documents used to compute the frequency limit, 40%. Terms exactly at the
+/// limit are retained.
 pub const DEFAULT_MAX_DOC_FREQ_PERCENT: f32 = 0.4;
 
 impl<A: Analyzer> QueryAutoStopWordAnalyzer<A> {
+  /// Scans all indexed fields using [`DEFAULT_MAX_DOC_FREQ_PERCENT`].
   pub fn new<IR: IndexReader + Copy>(delegate: A, index_reader: IR) -> Result<Self> {
     Self::with_max_percent_docs(delegate, index_reader, DEFAULT_MAX_DOC_FREQ_PERCENT)
   }
 
+  /// Scans all indexed fields and removes terms whose document frequency exceeds `max_doc_freq`.
   pub fn with_max_doc_freq<IR: IndexReader + Copy>(
     delegate: A,
     index_reader: IR,
@@ -59,6 +68,8 @@ impl<A: Analyzer> QueryAutoStopWordAnalyzer<A> {
     )
   }
 
+  /// Scans all indexed fields using `max_percent_docs` as a fraction of the document count. For
+  /// example, `0.25` sets the limit at one quarter of the documents.
   pub fn with_max_percent_docs<IR: IndexReader + Copy>(
     delegate: A,
     index_reader: IR,
@@ -72,6 +83,8 @@ impl<A: Analyzer> QueryAutoStopWordAnalyzer<A> {
     )
   }
 
+  /// Computes a document frequency limit for the selected fields by multiplying the live document
+  /// count by `max_percent_docs` and truncating to an integer.
   pub fn with_fields_and_max_percent_docs<IR, I, S>(
     delegate: A,
     index_reader: IR,
@@ -91,6 +104,8 @@ impl<A: Analyzer> QueryAutoStopWordAnalyzer<A> {
     )
   }
 
+  /// Builds a stop set for each supplied field. Only frequencies strictly greater than
+  /// `max_doc_freq` qualify. Fields without indexed terms get an empty set.
   pub fn with_fields_and_max_doc_freq<IR, I, S>(
     delegate: A,
     index_reader: IR,
@@ -111,7 +126,8 @@ impl<A: Analyzer> QueryAutoStopWordAnalyzer<A> {
         let mut te = terms.iterator()?;
         while te.next()?.is_some() {
           if te.doc_freq()? > max_doc_freq {
-            // next() borrows the iterator. Borrow the same term again after doc_freq().
+            // The borrow returned by `next` must end before the frequency lookup. Borrow the text
+            // again only for terms that pass the threshold.
             let text = te.term()?;
             stop_words.add_str(text.utf8_to_string()?);
           }
@@ -145,7 +161,8 @@ impl<A: Analyzer> AnalyzerWrapper for QueryAutoStopWordAnalyzer<A> {
 }
 
 impl<A> QueryAutoStopWordAnalyzer<A> {
-  /// Returns the stop words for one field, or an empty list if none were selected.
+  /// Returns the stop words for `field_name` in unspecified order. Unknown fields and fields
+  /// without qualifying terms both yield an empty vector.
   pub fn get_stop_words_for_field(&self, field_name: &str) -> Vec<String> {
     let Some(stop_words) = self.stop_words_per_field.get(field_name) else {
       return Vec::new();
@@ -156,7 +173,8 @@ impl<A> QueryAutoStopWordAnalyzer<A> {
       .collect()
   }
 
-  /// Returns all stop words together with the fields to which they apply.
+  /// Returns all stop words with their field names in unspecified order. The same spelling can
+  /// occur once for each field where it exceeds the limit.
   pub fn get_stop_words(&self) -> Vec<Term> {
     let mut all_stop_words = Vec::new();
     for (field, stop_words) in &self.stop_words_per_field {

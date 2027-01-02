@@ -92,6 +92,7 @@ fn test_with_synonym() -> Result<()> {
     Some(&[1, 0]),
   )
 }
+// Both choices at the first position must retain the same two-token suffix.
 #[test]
 fn test_with_synonyms() -> Result<()> {
   let mut builder = Builder::with_dedup(true)?;
@@ -122,6 +123,8 @@ fn test_with_synonyms() -> Result<()> {
     Some(&[1, 0]),
   )
 }
+// Removing "a" leaves one leading and one internal hole. Each hole adds one separator only when
+// position increments are preserved.
 #[test]
 fn test_with_stopword() -> Result<()> {
   for preserve_pos_inc in [true, false] {
@@ -146,6 +149,8 @@ fn test_with_stopword() -> Result<()> {
   }
   Ok(())
 }
+// The eight input positions each have two choices, the original number and its synonym. All 256
+// paths must produce a nonempty byte term.
 #[test]
 fn test_valid_number_of_expansions() -> Result<()> {
   let mut builder = Builder::with_dedup(true)?;
@@ -187,6 +192,7 @@ fn test_empty() -> Result<()> {
   let mut filter = ConcatenateGraphFilter::new(tokenizer);
   assert_token_stream_contents12(&mut filter, &[])
 }
+// Use a space in place of the default unit separator between the three terms.
 #[test]
 fn test_separator() -> Result<()> {
   let mut token_stream =
@@ -202,6 +208,7 @@ fn test_separator() -> Result<()> {
     Some(&[1]),
   )
 }
+// With gaps collapsed, a single hyphen separates each pair of surviving terms.
 #[test]
 fn test_separator_with_stop_words() -> Result<()> {
   let mut token_stream =
@@ -215,6 +222,8 @@ fn test_separator_with_stop_words() -> Result<()> {
   let mut stream = ConcatenateGraphFilter::with_options(token_filter, Some('-'), false, 100);
   assert_token_stream_contents17(&mut stream, &["B-C-F-H"], None, None, Some(&[1]))
 }
+// Keep a leading hyphen for "A" and one additional hyphen per missing position between the
+// surviving words.
 #[test]
 fn test_separator_with_stop_words_and_preserve_position_increments() -> Result<()> {
   let mut token_stream =
@@ -228,6 +237,8 @@ fn test_separator_with_stop_words_and_preserve_position_increments() -> Result<(
   let mut stream = ConcatenateGraphFilter::with_options(token_filter, Some('-'), true, 100);
   assert_token_stream_contents17(&mut stream, &["-B-C---F--H"], None, None, Some(&[1]))
 }
+// Spaces inside the single synonym term "three words synonym" survive. Only token boundaries
+// receive hyphens.
 #[test]
 fn test_separator_with_synonyms() -> Result<()> {
   let mut builder = Builder::with_dedup(true)?;

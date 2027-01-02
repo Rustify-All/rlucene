@@ -20,7 +20,8 @@ use crate::core::index::BytesRef;
 use crate::core::util::array_util::ArrayUtil;
 use crate::core::util::error::lucene_error::Result;
 
-/// Encodes a signed decimal integer in big-endian order.
+/// Parses a decimal `i32` with an optional leading minus sign and writes its four bytes in
+/// big-endian order. Invalid digits and overflow return a number-format error.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IntegerEncoder;
 impl PayloadEncoder for IntegerEncoder {
@@ -30,6 +31,7 @@ impl PayloadEncoder for IntegerEncoder {
     offset: usize,
     length: usize,
   ) -> Result<BytesRef<Vec<u8>>> {
+    // Check the range before parsing the digits directly from the character buffer.
     range(buffer, offset, length)?;
     let payload = ArrayUtil::parse_int_default(buffer, offset, length)?;
     Ok(BytesRef::from_bytes(

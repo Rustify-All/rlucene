@@ -28,17 +28,31 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Builds a graph synonym filter after the configured rule files have been loaded.
+/// Creates a [`SynonymGraphFilter`] that preserves alternative paths for multi-token synonyms.
+/// Supply a linear input stream. When indexing, follow this filter with `FlattenGraphFilter`.
+///
+/// Load the configured `synonyms` resources with [`ResourceLoaderAware::inform`] before creating
+/// streams. The loaded factory shares its map across streams. An empty map passes the input
+/// through. Single-term normalization always leaves the input unchanged.
 #[derive(Debug)]
 pub struct SynonymGraphFilterFactory<M = ()> {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   config: SynonymConfig,
   map: M,
 }
 
 impl SynonymGraphFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "synonymGraph";
 
+  /// Reads a comma-separated `synonyms` file list. The built-in formats are `solr` (default) and
+  /// `wordnet`. Equivalent entries expand by default. Set `expand=false` to map them to a
+  /// canonical entry.
+  ///
+  /// The default rule tokenizer splits on whitespace. Configure at most one of `tokenizerFactory`
+  /// and `analyzer`. With `ignoreCase=true`, lookup lowercases input characters. An explicit
+  /// analyzer must produce matching lowercase keys.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let config = SynonymConfig::new(&base, args)?;
@@ -49,6 +63,7 @@ impl SynonymGraphFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
@@ -86,7 +101,8 @@ impl ResourceLoaderAware for SynonymGraphFilterFactory {
 }
 
 impl SynonymGraphFilterFactory {
-  /// Supplies a concrete rule analyzer in place of Java class loading.
+  /// Analyzes the rules with the supplied analyzer, including its own case handling. The analyzer
+  /// is closed after loading.
   pub fn inform_with_analyzer<L: ResourceLoader + ?Sized, A: Analyzer>(
     self,
     loader: &L,
@@ -96,7 +112,9 @@ impl SynonymGraphFilterFactory {
     Ok(self.loaded(map))
   }
 
-  /// The constructor receives the unprefixed tokenizer arguments and can load its own resources.
+  /// Builds a tokenizer for the rules. With `tokenizerFactory` configured, the constructor
+  /// receives the match version and remaining options with the `tokenizerFactory.` prefix
+  /// removed.
   pub fn inform_with_tokenizer_factory<L, F, C>(
     mut self,
     loader: &L,
@@ -115,7 +133,8 @@ impl SynonymGraphFilterFactory {
     Ok(self.loaded(map))
   }
 
-  /// Loads all configured files into a caller-supplied parser in order.
+  /// Parses the configured files in order using one caller-supplied parser, then shares the
+  /// resulting map across streams.
   pub fn load_synonyms<L: ResourceLoader + ?Sized, P: Parser>(
     self,
     loader: &L,

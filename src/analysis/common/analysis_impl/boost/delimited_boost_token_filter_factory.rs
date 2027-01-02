@@ -21,15 +21,22 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
+/// Creates a [`DelimitedBoostTokenFilter`]. The default separator is `|`. Query-term
+/// normalization passes the input through unchanged.
 #[derive(Debug)]
 pub struct DelimitedBoostTokenFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   delimiter: char,
 }
 impl DelimitedBoostTokenFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "delimitedBoost";
+  /// Name of the delimiter setting.
   pub const DELIMITER_ATTR: &'static str = "delimiter";
+  /// Separator used when `delimiter` is omitted.
   pub const DEFAULT_DELIMITER: char = '|';
+  /// Reads the optional single-character `delimiter` and rejects unknown parameters.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let delimiter =
@@ -37,6 +44,7 @@ impl DelimitedBoostTokenFilterFactory {
     AbstractAnalysisFactory::reject_unknown(args)?;
     Ok(Self { base, delimiter })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

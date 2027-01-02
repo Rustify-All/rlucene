@@ -21,19 +21,25 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
+/// Creates a [`TypeAsPayloadTokenFilter`] that stores nonempty token types as payloads.
+/// Single-term normalization leaves the input unchanged.
 #[derive(Debug)]
 pub struct TypeAsPayloadTokenFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
 }
 impl TypeAsPayloadTokenFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "typeAsPayload";
 
+  /// Consumes the common analysis settings and rejects unknown parameters.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
 
     AbstractAnalysisFactory::reject_unknown(args)?;
     Ok(Self { base })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

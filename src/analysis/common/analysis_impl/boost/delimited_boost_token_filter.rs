@@ -22,12 +22,17 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Reads a boost after the first delimiter, then removes the suffix.
+/// Splits a term at the first delimiter and sets its boost from the remaining text. With `|` as
+/// the delimiter, `foo|0.7` becomes `foo` with a boost of `0.7`. A term without the delimiter
+/// keeps its incoming boost.
+///
+/// Choose a tokenizer that passes the delimiter and the value through as part of the same token.
 pub struct DelimitedBoostTokenFilter<T> {
   base: TokenFilterBase<T>,
   delimiter: char,
 }
 impl<T: TokenStream> DelimitedBoostTokenFilter<T> {
+  /// Wraps `input` and registers the term and boost attributes.
   pub fn new(mut input: T, delimiter: char) -> Self {
     let att = input.get_attribute_source_mut();
     att.ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
@@ -47,6 +52,8 @@ impl<T: TokenStream> TokenStream for DelimitedBoostTokenFilter<T> {
     let att = self.base.get_attribute_source_mut();
     let (length, buffer) = att.char_term_buffer()?;
     if let Some(i) = buffer[..length].iter().position(|&ch| ch == self.delimiter) {
+      // Parse the complete suffix before changing either attribute. An invalid boost leaves the
+      // term intact.
       let boost = parse_float(&buffer[i + 1..length])?;
       att.set_boost(boost)?;
       att.set_length(i)?;

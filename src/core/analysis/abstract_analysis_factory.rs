@@ -144,12 +144,14 @@ impl AbstractAnalysisFactory {
       .map_or(default_value, |s| s.eq_ignore_ascii_case("true"))
   }
 
-  /// Removes a required floating point parameter.
+  /// Removes a required floating-point value and parses it as `f32`. A missing key or an invalid
+  /// value returns an error.
   pub fn require_float(args: &mut HashMap<String, String>, name: &str) -> Result<f32> {
     Self::parse_float(&Self::require(args, name)?)
   }
 
-  /// Removes a floating point parameter or returns its default.
+  /// Removes and parses an optional `f32` value. Only a missing key selects `default_value`. A
+  /// malformed value still returns an error.
   pub fn get_float(
     args: &mut HashMap<String, String>,
     name: &str,
@@ -161,6 +163,8 @@ impl AbstractAnalysisFactory {
     Self::parse_float(&value)
   }
 
+  // Trim the same leading and trailing characters as String.trim, including control characters
+  // through U+0020. Model components and token suffixes use this parser too.
   pub(crate) fn parse_float(value: &str) -> Result<f32> {
     let text = value.trim_matches(|ch| ch <= ' ');
     if text.is_empty() {

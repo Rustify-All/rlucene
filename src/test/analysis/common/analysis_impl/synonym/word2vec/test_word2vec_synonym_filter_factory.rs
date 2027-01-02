@@ -46,11 +46,13 @@ fn test_inform() -> Result<()> {
   assert!(loader.is_dir(), "model resource directory is missing");
   let factory =
     token_filter_factory(&["model", WORD2VEC_MODEL_FILE, "minAcceptedSimilarity", "0.7"])?;
-  // The loaded factory returns a non-null provider by construction.
+  // The loaded factory exposes a provider by reference. Obtaining that reference verifies the
+  // resource-loading step.
   let _synonym_provider: &Word2VecSynonymProvider = factory.get_synonym_provider();
   Ok(())
 }
 
+// An explicit format and search settings cannot replace the required model resource name.
 #[test]
 fn missing_required_argument_should_throw_exception() {
   let expected = token_filter_factory(&[
@@ -74,6 +76,7 @@ fn missing_required_argument_should_throw_exception() {
   );
 }
 
+// The error reports the normalized format name used for dispatch.
 #[test]
 fn unsupported_model_format_should_throw_exception() {
   let expected = token_filter_factory(&["model", WORD2VEC_MODEL_FILE, "format", "bogusValue"])
@@ -102,6 +105,8 @@ fn bogus_argument_should_throw_exception() {
   assert!(expected.to_string().contains("Unknown parameters"));
 }
 
+// Check both ends of the similarity range and reject nonpositive limits on the number of
+// synonyms.
 #[test]
 fn illegal_arguments_should_throw_exception() {
   let expected = token_filter_factory(&[
@@ -142,6 +147,7 @@ fn illegal_arguments_should_throw_exception() {
       .to_string()
       .contains("minAcceptedSimilarity must be in the range (0, 1]. Found: 0")
   );
+  // With a valid similarity threshold, isolate failures in the requested neighbor count.
   let expected = token_filter_factory(&[
     "model",
     WORD2VEC_MODEL_FILE,

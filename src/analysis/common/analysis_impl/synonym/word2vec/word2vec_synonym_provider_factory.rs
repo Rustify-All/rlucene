@@ -24,18 +24,22 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{Arc, LazyLock};
 
+/// Archive formats understood by the Word2Vec provider factory.
 #[derive(Debug, Clone, Copy)]
 pub enum Word2VecSupportedFormats {
+  /// Deeplearning4j ZIP archive containing a `syn0` entry.
   DL4J,
 }
 
 static WORD2VEC_SYNONYM_PROVIDERS: LazyLock<RwLock<HashMap<String, Arc<Word2VecSynonymProvider>>>> =
   LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// Shares loaded models by file name. Opening a model and constructing its
-/// graph take place outside the cache lock.
+/// Shares Word2Vec providers across factories. The cache key is the model resource name alone, so
+/// loaders using the same name should resolve it to the same model.
 pub struct Word2VecSynonymProviderFactory;
 impl Word2VecSynonymProviderFactory {
+  /// Reuses a cached provider or loads the model, builds its graph and caches the result. A
+  /// loading error leaves the new provider out of the cache.
   pub fn get_synonym_provider<L: ResourceLoader + ?Sized>(
     loader: &L,
     model_file_name: &str,
@@ -44,6 +48,8 @@ impl Word2VecSynonymProviderFactory {
     if let Some(provider) = WORD2VEC_SYNONYM_PROVIDERS.read().get(model_file_name) {
       return Ok(provider.clone());
     }
+    // Release the read lock before doing I/O or building the graph. Concurrent misses can build
+    // separate providers for the same name.
     let stream = loader.open_resource(model_file_name)?;
     let mut reader = Self::get_model_reader(format, stream);
     let synonym_provider = Arc::new(Word2VecSynonymProvider::new(reader.read()?)?);

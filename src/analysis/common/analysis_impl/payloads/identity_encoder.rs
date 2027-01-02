@@ -18,15 +18,20 @@ use super::payload_encoder::{PayloadEncoder, range};
 use crate::core::index::BytesRef;
 use crate::core::util::error::lucene_error::Result;
 
-/// Encodes a term suffix with UTF-8 or a caller-provided character encoding.
+/// Encodes the supplied characters as bytes without interpreting their contents. The default
+/// encoding is UTF-8.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IdentityEncoder<C = Utf8> {
   charset: C,
 }
 
+/// Converts characters to owned payload bytes. A closure with the same signature can serve as an
+/// encoder.
 pub trait Charset {
+  /// Encodes exactly the supplied slice, returning an error if conversion fails.
   fn encode_chars(&self, chars: &[char]) -> Result<Vec<u8>>;
 }
+/// Default character encoding for [`IdentityEncoder`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Utf8;
 impl Charset for Utf8 {
@@ -41,9 +46,11 @@ impl<F: Fn(&[char]) -> Result<Vec<u8>>> Charset for F {
 }
 
 impl IdentityEncoder {
+  /// Encodes payload text as UTF-8.
   pub fn new() -> Self {
     Self::default()
   }
+  /// Uses `charset` to convert each selected character range into payload bytes.
   pub fn with_charset<C: Charset>(charset: C) -> IdentityEncoder<C> {
     IdentityEncoder { charset }
   }

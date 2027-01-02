@@ -23,11 +23,13 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Writes start and end offsets as two consecutive big-endian integers.
+/// Replaces each payload with eight bytes. The first four store the token start offset and the
+/// next four store its end offset, both as big-endian `i32` values.
 pub struct TokenOffsetPayloadTokenFilter<T> {
   base: TokenFilterBase<T>,
 }
 impl<T: TokenStream> TokenOffsetPayloadTokenFilter<T> {
+  /// Wraps `input` and registers the offset and payload attributes.
   pub fn new(mut input: T) -> Self {
     let att = input.get_attribute_source_mut();
     att.ensure_packed_token_attributes(&[AttributeKey::Offset]);

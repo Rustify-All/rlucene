@@ -29,18 +29,27 @@ use std::io::{BufRead, BufReader, Read};
 
 const MODEL_FILE_NAME_PREFIX: &str = "syn0";
 
-/// Reads the first syn0 entry in a DL4J Word2Vec archive.
+/// Reads a Deeplearning4j Word2Vec ZIP archive from a sequential stream. The first entry whose
+/// name starts with `syn0` supplies the vocabulary and vectors. The model normalizes each vector
+/// as it is added.
 pub struct Dl4jModelReader<R: Read> {
   word2vec_model_zip_file: Option<ZipStreamReader<BufReader<R>>>,
 }
 
 impl<R: Read> Dl4jModelReader<R> {
+  /// Takes ownership of the archive stream. Reading the header is deferred until [`Self::read`].
   pub fn new(stream: R) -> Self {
     Self {
       word2vec_model_zip_file: Some(ZipStreamReader::new(BufReader::new(stream))),
     }
   }
 
+  /// Scans the remaining entries for a model. The header declares the dictionary size and vector
+  /// dimension. Each subsequent row contains a term followed by that many floating-point
+  /// components.
+  ///
+  /// Returns an error if the stream is closed, the model entry or header is missing, or a row has
+  /// the wrong dimension.
   pub fn read(&mut self) -> Result<Word2VecModel> {
     let zip = self
       .word2vec_model_zip_file
@@ -72,9 +81,12 @@ impl<R: Read> Dl4jModelReader<R> {
         let mut model = Word2VecModel::new(dictionary_size, vector_dimension)?;
         let line = read_line(&mut reader, &mut buffer)?;
         let mut is_term_b64_encoded = false;
+        // The first term determines the encoding for every row. Parse that row now so probing the
+        // prefix does not discard the first vector.
         if let Some(line) = line {
           let tokens = line.trim_end_matches(' ').split(' ');
           let prefix = tokens.clone().next().unwrap_or_default();
+          // The prefix check requires at least three UTF-16 code units, even for unencoded terms.
           if prefix.chars().take(3).map(char::len_utf16).sum::<usize>() < 3 {
             return Err(LuceneError::array_index_out_of_bounds(
               "First model term is shorter than three UTF-16 units",
@@ -100,6 +112,8 @@ impl<R: Read> Dl4jModelReader<R> {
         }
         return Ok(model);
       }
+      // Consume the skipped entry and check its size and checksum before looking for another
+      // header.
       entry.finish()?;
     }
     Err(LuceneError::illegal_argument(format!(
@@ -108,6 +122,7 @@ impl<R: Read> Dl4jModelReader<R> {
   }
 }
 
+// Decode the term and verify the component count before parsing any numeric values.
 fn extract_term_and_vector(
   mut tokens: std::str::Split<'_, char>,
   vector_dimension: usize,
@@ -133,6 +148,8 @@ fn extract_term_and_vector(
   Ok(TermAndVector::new(term, vector))
 }
 
+/// Skips the four-byte DL4J prefix and decodes the remaining Base64 text into term bytes. Padding
+/// may be omitted. A padded spelling must fill the final four-character group.
 pub fn decode_b64_term(term: &str) -> Result<BytesRef<Vec<u8>>> {
   const DECODER: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
@@ -159,7 +176,8 @@ impl<R: Read> Closeable for Dl4jModelReader<R> {
   }
 }
 
-// BufferedReader.readLine accepts LF, CRLF and bare CR. Reuse the row storage.
+// Accept LF, CRLF and bare CR, including CRLF split across buffer fills. Reuse the row buffer and
+// return an unterminated final line once.
 fn read_line<'a, R: BufRead>(
   reader: &mut R,
   buffer: &'a mut Vec<u8>,

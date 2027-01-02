@@ -27,6 +27,8 @@ use crate::test_framework::core::analysis::base_token_stream_test_case::whitespa
 
 #[allow(dead_code)] // for quick search
 struct TestDelimitedBoostTokenFilter;
+// The input resets the boost to 1.0 for each token. In particular, "over" must not inherit the
+// preceding boost from "jumped".
 #[test]
 fn test_boosts() -> Result<()> {
   let test = "The quick|0.4 red|0.5 fox|0.2 jumped|0.1 over the lazy|0.8 brown|0.9 dogs|0.9";
@@ -55,6 +57,7 @@ fn test_boosts() -> Result<()> {
   filter.close()
 }
 
+// Repeat the check while requesting the boost attribute through each per-token assertion.
 #[test]
 fn test_next() -> Result<()> {
   let test = "The quick|0.1 red|0.2 fox|0.3 jumped|0.4 over the lazy|0.5 brown|0.6 dogs|0.6";

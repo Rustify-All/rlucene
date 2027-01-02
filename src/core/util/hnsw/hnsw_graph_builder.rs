@@ -133,7 +133,8 @@ where
   Hook: HnswGraphBuilderBase<B, S, BS, DEFAULT_SEARCHER>,
   B: Bits,
 {
-  /// Consumes a single-owner builder so the completed graph can outlive it.
+  /// Builds the graph and transfers it out of the builder without copying its nodes. Returns an
+  /// error if another strong reference still holds the graph after construction.
   pub(crate) fn build_owned(mut self, max_ord: usize) -> Result<OnHeapHnswGraph> {
     self.build(max_ord)?;
     Arc::try_unwrap(self.hnsw)

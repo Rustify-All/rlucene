@@ -651,6 +651,8 @@ impl Attributes {
     self.implementations.get_mut(index)
   }
 
+  /// Checks whether both keys are bound to the same stored implementation. Two missing keys do
+  /// not count as a match.
   #[cfg(test)]
   pub(crate) fn shares_implementation(&self, first: AttributeKey, second: AttributeKey) -> bool {
     self
@@ -1114,6 +1116,7 @@ impl TokenStreamAttributes for Attributes {
   }
 
   fn ensure_boost_attribute(&mut self) {
+    // Preserve an existing boost binding, including one supplied by a custom token source.
     if !self.has_attribute(AttributeKey::Boost) {
       self.add_attribute_impl(BoostAttributeImpl::new(), [AttributeBinding::boost()]);
     }

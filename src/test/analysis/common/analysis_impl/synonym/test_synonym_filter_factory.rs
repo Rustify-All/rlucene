@@ -41,6 +41,7 @@ fn token_filter_factory(args: &[&str]) -> Result<SynonymFilterFactory<Arc<Synony
   token_filter_factory_with_loader(SynonymFilterFactory::new, loader, args)
 }
 
+// The Solr rule expands "GB" into three alternatives at the same position as the original.
 fn check_solr_synonyms(factory: SynonymFilterFactory<Arc<SynonymMap>>) -> Result<()> {
   let reader = StringReader::new("GB");
   let mut stream =
@@ -55,6 +56,7 @@ fn check_solr_synonyms(factory: SynonymFilterFactory<Arc<SynonymMap>>) -> Result
   )
 }
 
+// The WordNet fixture gives "second" two alternatives with zero position increments.
 fn check_wordnet_synonyms(factory: SynonymFilterFactory<Arc<SynonymMap>>) -> Result<()> {
   let reader = StringReader::new("second");
   let mut stream =
@@ -68,6 +70,7 @@ fn check_wordnet_synonyms(factory: SynonymFilterFactory<Arc<SynonymMap>>) -> Res
 fn test_synonyms() -> Result<()> {
   check_solr_synonyms(token_filter_factory(&["synonyms", "synonyms.txt"])?)
 }
+// An empty rule file must pass "GB" through without adding synonyms.
 #[test]
 fn test_empty_synonyms() -> Result<()> {
   let reader = StringReader::new("GB");
@@ -83,6 +86,7 @@ fn test_empty_synonyms() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["GB"])
 }
 
+// Check both short format names and the fully qualified name of the Solr parser.
 #[test]
 fn test_format() -> Result<()> {
   check_solr_synonyms(token_filter_factory(&[
@@ -117,6 +121,8 @@ fn test_bogus_arguments() {
   assert!(expected.to_string().contains("Unknown parameters"));
 }
 
+// The configured analyzer already supplies a tokenizer. Specifying a separate tokenizer factory
+// is an error.
 #[test]
 fn test_analyzer() -> Result<()> {
   let analyzer = "org.apache.lucene.analysis.cjk.CJKAnalyzer";
@@ -147,6 +153,7 @@ fn test_analyzer() -> Result<()> {
 #[test]
 fn test_tokenizer_factory_arguments() -> Result<()> {
   let clazz = "org.apache.lucene.analysis.pattern.PatternTokenizerFactory";
+  // Pass the tokenizer arguments directly, then repeat with the optional namespace prefix.
   let _factory = token_filter_factory(&[
     "synonyms",
     "synonyms.txt",
@@ -167,6 +174,7 @@ fn test_tokenizer_factory_arguments() -> Result<()> {
     "tokenizerFactory.group",
     "0",
   ])?;
+  // Both a missing pattern and an unrecognized tokenizer option must fail when loading the rules.
   assert!(token_filter_factory(&["synonyms", "synonyms.txt", "tokenizerFactory", clazz]).is_err());
   assert!(
     token_filter_factory(&[

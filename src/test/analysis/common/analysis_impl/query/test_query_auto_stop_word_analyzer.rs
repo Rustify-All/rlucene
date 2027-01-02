@@ -52,6 +52,8 @@ impl TestQueryAutoStopWordAnalyzer {
       dir.clone(),
       IndexWriterConfig::with_analyzer(AnalyzerEnum::Custom(Box::new(app_analyzer.clone())))?,
     )?;
+    // Cycle the two vocabularies independently so the same spelling can have different document
+    // frequencies in the two fields.
     let num_docs = 200;
     for i in 0..num_docs {
       let mut doc = Document::new();
@@ -86,6 +88,7 @@ impl TestQueryAutoStopWordAnalyzer {
   }
 }
 
+// An empty field selection disables filtering even with a frequency limit of one.
 #[test]
 fn test_no_stopwords() -> Result<()> {
   let fixture = TestQueryAutoStopWordAnalyzer::set_up()?;
@@ -108,6 +111,7 @@ fn test_no_stopwords() -> Result<()> {
   fixture.tear_down()
 }
 
+// The repeated term "boring" occurs in more than 40% of the documents in repetitiveField.
 #[test]
 fn test_default_stopwords_all_fields() -> Result<()> {
   let fixture = TestQueryAutoStopWordAnalyzer::set_up()?;
@@ -122,6 +126,8 @@ fn test_default_stopwords_all_fields() -> Result<()> {
   fixture.tear_down()
 }
 
+// At one half, only "boring" exceeds the limit in repetitiveField. At one quarter,
+// "vaguelyboring" also qualifies.
 #[test]
 fn test_stopwords_all_fields_max_percent_docs() -> Result<()> {
   let fixture = TestQueryAutoStopWordAnalyzer::set_up()?;
@@ -154,6 +160,8 @@ fn test_stopwords_all_fields_max_percent_docs() -> Result<()> {
   fixture.tear_down()
 }
 
+// Filtering variedField alone leaves repetitiveField untouched. Adding the second field activates
+// its own stop set.
 #[test]
 fn test_stopwords_per_field_max_percent_docs() -> Result<()> {
   let fixture = TestQueryAutoStopWordAnalyzer::set_up()?;
@@ -184,6 +192,8 @@ fn test_stopwords_per_field_max_percent_docs() -> Result<()> {
   fixture.tear_down()
 }
 
+// With a fixed document count limit, selecting another field adds its qualifying terms to the
+// total.
 #[test]
 fn test_stopwords_per_field_max_doc_freq() -> Result<()> {
   let fixture = TestQueryAutoStopWordAnalyzer::set_up()?;
@@ -220,6 +230,8 @@ fn test_stopwords_per_field_max_doc_freq() -> Result<()> {
   fixture.tear_down()
 }
 
+// Reuse the analyzer across fields. A stop word in repetitiveField must still pass through the
+// unselected variedField.
 #[test]
 fn test_no_field_name_pollution() -> Result<()> {
   let fixture = TestQueryAutoStopWordAnalyzer::set_up()?;
@@ -242,6 +254,7 @@ fn test_no_field_name_pollution() -> Result<()> {
   fixture.tear_down()
 }
 
+// Dropping the frequent term at the end of a query must leave the preceding term intact.
 #[test]
 fn test_token_stream() -> Result<()> {
   let fixture = TestQueryAutoStopWordAnalyzer::set_up()?;

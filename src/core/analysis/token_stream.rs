@@ -53,7 +53,8 @@ pub trait TokenStreamAttributes: AttributeSource {
   /// Registers the payload attribute where the source permits registration.
   fn ensure_payload_attribute(&mut self) {}
 
-  /// Registers a boost when the token source permits extra attributes.
+  /// Requests storage for a token boost. Sources with a fixed attribute layout can leave this
+  /// registration hook unchanged.
   fn ensure_boost_attribute(&mut self) {}
 
   /// Registers a flags attribute when the source permits registration.

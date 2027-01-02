@@ -28,7 +28,11 @@ use crate::core::util::error::lucene_error::{LuceneError, Result};
 use crate::core::util::term_and_vector::TermAndVector;
 use std::sync::Arc;
 
-/// Dictionary of terms and normalized vectors in model order.
+/// Stores terms and L2-normalized vectors in model order. The term dictionary maps byte sequences
+/// to ordinals, and each ordinal identifies the same row for both term and vector lookups.
+///
+/// Populate the model before sharing it with scorers. Copies share the dictionary and its backing
+/// storage.
 #[derive(Clone)]
 pub struct Word2VecModel {
   dictionary_size: usize,
@@ -44,6 +48,8 @@ struct Dictionary {
 }
 
 impl Word2VecModel {
+  /// Reserves space for `dictionary_size` rows. The declared size and dimension are reported to
+  /// vector consumers, including while the model is being loaded.
   pub fn new(dictionary_size: usize, vector_dimension: usize) -> Result<Self> {
     let mut terms_and_vectors = Vec::new();
     terms_and_vectors
@@ -60,6 +66,8 @@ impl Word2VecModel {
     })
   }
 
+  /// Normalizes and appends a row. The dictionary must be uniquely owned and have room within the
+  /// declared size. The caller supplies vectors of the declared dimension.
   pub fn add_term_and_vector(&mut self, model_entry: TermAndVector) -> Result<()> {
     let model_entry = model_entry.normalize_vector()?;
     let dictionary = Arc::get_mut(&mut self.dictionary)
@@ -69,11 +77,15 @@ impl Word2VecModel {
         "more terms than the declared dictionary size",
       ));
     }
+    // The term hash and row vector assign ordinals in insertion order. Model terms must be unique
+    // for the ordinals to stay aligned.
     let entry = dictionary.terms_and_vectors.push_mut(model_entry);
     dictionary.word2vec.add(&entry.term, &mut dictionary.pool)?;
     Ok(())
   }
 
+  /// Borrows the normalized vector for the exact term bytes, or returns `None` if the term is
+  /// absent.
   pub fn vector_value_by_term(&self, term: &BytesRef<Vec<u8>>) -> Result<Option<&[f32]>> {
     let term_ord = self.dictionary.word2vec.find(term, &self.dictionary.pool)?;
     if term_ord < 0 {
@@ -88,6 +100,7 @@ impl Word2VecModel {
     )
   }
 
+  /// Borrows the term at a model ordinal. Returns an error for an ordinal without a loaded row.
   pub fn term_value(&self, target_ord: usize) -> Result<&BytesRef<Vec<u8>>> {
     self
       .dictionary

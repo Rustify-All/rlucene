@@ -26,19 +26,29 @@ use crate::core::util::error::lucene_error::LuceneError;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
-/// Parses the encoder name once. The selected filter owns a concrete encoder.
+/// Creates a [`DelimitedPayloadTokenFilter`] with an encoder selected before tokenization. For
+/// example, `encoder=integer` turns the suffix of `item|42` into a four-byte signed integer.
+///
+/// Use [`Self::with_factory`] to dispatch to a built-in encoder or [`Self::inform`] to supply a
+/// custom encoder. Each stream gets its own clone of the selected encoder.
 #[derive(Debug)]
 pub struct DelimitedPayloadTokenFilterFactory<E = ()> {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   encoder_class: String,
   delimiter: char,
   encoder: E,
 }
 impl DelimitedPayloadTokenFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "delimitedPayload";
+  /// Name of the required encoder setting.
   pub const ENCODER_ATTR: &'static str = "encoder";
+  /// Name of the optional single-character separator setting.
   pub const DELIMITER_ATTR: &'static str = "delimiter";
 
+  /// Requires `encoder` and reads an optional `delimiter`, defaulting to `|`. Encoder resolution
+  /// is deferred until a constructor is selected.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let encoder_class = AbstractAnalysisFactory::require(args, Self::ENCODER_ATTR)?;
@@ -52,11 +62,13 @@ impl DelimitedPayloadTokenFilterFactory {
       encoder: (),
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
 
-  /// Resolves a configured class name using a caller-provided constructor.
+  /// Passes the configured name to `load` and returns a factory holding the resulting concrete
+  /// encoder.
   pub fn inform<E: PayloadEncoder, F: FnOnce(&str) -> Result<E>>(
     self,
     load: F,
@@ -70,7 +82,8 @@ impl DelimitedPayloadTokenFilterFactory {
     })
   }
 
-  /// Chooses the built-in encoder before constructing the token stream.
+  /// Calls the matching callback for `float`, `integer` or `identity`. All three callbacks return
+  /// the same result type. Other encoder names produce an error.
   pub fn with_factory<R, F, I, S>(
     args: &mut HashMap<String, String>,
     float: F,
@@ -112,16 +125,19 @@ impl DelimitedPayloadTokenFilterFactory {
     })
   }
 
+  /// Requires `encoder=float` and encodes the suffix as a big-endian `f32`.
   pub fn new_float(
     args: &mut HashMap<String, String>,
   ) -> Result<DelimitedPayloadTokenFilterFactory<FloatEncoder>> {
     Self::new_builtin(args, "float", FloatEncoder)
   }
+  /// Requires `encoder=integer` and encodes the suffix as a big-endian `i32`.
   pub fn new_integer(
     args: &mut HashMap<String, String>,
   ) -> Result<DelimitedPayloadTokenFilterFactory<IntegerEncoder>> {
     Self::new_builtin(args, "integer", IntegerEncoder)
   }
+  /// Requires `encoder=identity` and copies the UTF-8 spelling of the suffix.
   pub fn new_identity(
     args: &mut HashMap<String, String>,
   ) -> Result<DelimitedPayloadTokenFilterFactory<IdentityEncoder>> {

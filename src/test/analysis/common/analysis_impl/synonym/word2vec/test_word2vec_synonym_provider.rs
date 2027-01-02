@@ -43,6 +43,7 @@ fn new_unit() -> Result<Word2VecSynonymProvider> {
   Word2VecSynonymProvider::new(model)
 }
 
+// An absent argument is an error. A supplied term can instead have an empty result.
 #[test]
 fn get_synonyms_null_token_should_throw_exception() -> Result<()> {
   let unit = new_unit()?;
@@ -53,6 +54,8 @@ fn get_synonyms_null_token_should_throw_exception() -> Result<()> {
   Ok(())
 }
 
+// The normalized vectors for "a" and "d" point in the same direction. Keep "d" first, omit "a"
+// itself and drop "f" below the threshold.
 #[test]
 fn get_synonyms_should_return_synonyms_based_on_min_accepted_similarity() -> Result<()> {
   let _unit = new_unit()?;
@@ -93,6 +96,8 @@ fn get_synonyms_should_return_synonyms_based_on_min_accepted_similarity() -> Res
   Ok(())
 }
 
+// Vectors with the same direction but different magnitudes should receive a similarity score
+// close to one.
 #[test]
 fn get_synonyms_should_return_synonyms_boost() -> Result<()> {
   let _unit = new_unit()?;
@@ -124,6 +129,8 @@ fn get_synonyms_should_return_synonyms_boost() -> Result<()> {
   Ok(())
 }
 
+// Opposite and orthogonal vectors fall below the threshold. The query term must not appear as its
+// own synonym.
 #[test]
 fn no_synonyms_within_accepted_similarity_should_return_no_synonyms() -> Result<()> {
   let _unit = new_unit()?;
@@ -153,6 +160,7 @@ fn no_synonyms_within_accepted_similarity_should_return_no_synonyms() -> Result<
   Ok(())
 }
 
+// Check individual components after normalization, including the negative first component of "f".
 #[test]
 fn test_model_should_return_normalized_vectors() -> Result<()> {
   let _unit = new_unit()?;
@@ -195,6 +203,7 @@ fn test_model_should_return_normalized_vectors() -> Result<()> {
   Ok(())
 }
 
+// Verify the Euclidean norm of the normalized vector independently of the neighbor search.
 #[test]
 fn normalized_vector_should_return_module1() -> Result<()> {
   let _unit = new_unit()?;

@@ -14,6 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Expand individual tokens using neighbors in a trained Word2Vec model.
+//! [`Dl4jModelReader`](dl4j_model_reader::Dl4jModelReader) loads the vectors, and
+//! [`Word2VecSynonymProvider`](word2vec_synonym_provider::Word2VecSynonymProvider) searches a
+//! graph built over them.
 pub mod dl4j_model_reader;
 pub mod term_and_boost;
 pub mod word2vec_model;

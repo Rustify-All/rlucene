@@ -27,6 +27,8 @@ use crate::test_framework::core::util::string_mock_resource_loader::StringMockRe
 
 #[allow(dead_code)] // for quick search
 struct TestMultiWordSynonyms;
+// The rule begins with "a b c", but the input diverges after "a". Replay the buffered prefix
+// once, then return "e" once.
 #[test]
 fn test_multi_word_synonyms() -> Result<()> {
   let reader = StringReader::new("a e");

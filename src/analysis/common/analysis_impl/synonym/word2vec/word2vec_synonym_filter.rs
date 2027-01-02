@@ -26,7 +26,12 @@ use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 use std::sync::Arc;
 
-/// Adds similar words at the same position as each input term.
+/// Emits each input token first, followed by its single-token Word2Vec synonyms. Each synonym
+/// keeps the original offsets, has type `SYNONYM` and spans one position with increment zero.
+/// Terms absent from the model pass through unchanged.
+///
+/// Similarity controls which neighbors are emitted. The filter preserves the input boost when
+/// restoring the original attributes.
 pub struct Word2VecSynonymFilter<T> {
   base: TokenFilterBase<T>,
   synonym_provider: Arc<Word2VecSynonymProvider>,
@@ -38,6 +43,8 @@ pub struct Word2VecSynonymFilter<T> {
 }
 
 impl<T: TokenStream> Word2VecSynonymFilter<T> {
+  /// Shares a provider across streams. The count and minimum similarity are passed to each
+  /// lookup. A score equal to the minimum qualifies.
   pub fn new(
     mut input: T,
     synonym_provider: Arc<Word2VecSynonymProvider>,
@@ -68,6 +75,8 @@ impl<T: TokenStream> TokenStream for Word2VecSynonymFilter<T> {
   type Attrs = T::Attrs;
 
   fn increment_token(&mut self) -> Result<bool> {
+    // Drain this group before reading another term. Start each alternative from the original
+    // state so an earlier synonym cannot change the next one.
     if let Some(synonym) = self.synonym_buffer.next() {
       let att = self.base.get_attribute_source_mut();
       att.clear_attributes()?;
@@ -92,6 +101,8 @@ impl<T: TokenStream> TokenStream for Word2VecSynonymFilter<T> {
         self.max_synonyms_per_term,
         self.min_accepted_similarity,
       )?;
+      // Only a term with neighbors needs a saved state. Return the original now and emit the
+      // queued synonyms on later calls.
       if !synonyms.is_empty() {
         self.last_state = att.capture_state()?;
         self.synonym_buffer = synonyms.into_iter();

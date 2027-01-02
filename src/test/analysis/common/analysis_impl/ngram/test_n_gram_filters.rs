@@ -108,7 +108,8 @@ fn test_ngram_filter3() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["te", "tes", "es", "est", "st", "test"])
 }
 
-// Every gram must carry the original floating-point payload.
+// Decode the suffix before splitting the token. Each one- or two-character gram must retain the
+// same binary float payload.
 #[test]
 fn test_ngram_filter_payload() -> Result<()> {
   let reader = StringReader::new("test|0.1");
@@ -203,7 +204,8 @@ fn test_edge_ngram_filter3() -> Result<()> {
   assert_token_stream_contents12(&mut stream, &["t", "te", "test"])
 }
 
-// Every prefix must carry the original floating-point payload.
+// The edge filter emits prefixes of the text before the delimiter. Every prefix must carry the
+// float encoded by the upstream filter.
 #[test]
 fn test_edge_ngram_filter_payload() -> Result<()> {
   let reader = StringReader::new("test|0.1");

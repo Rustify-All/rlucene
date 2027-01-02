@@ -36,12 +36,19 @@ use std::borrow::Borrow;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+/// Token type assigned to generated synonym terms. Preserved input tokens keep their original
+/// types.
 pub const TYPE_SYNONYM: &str = "SYNONYM";
 type Output = BytesRef<Arc<Vec<u8>>>;
 
-/// Applies single- and multi-token synonyms to a linear token stream, preserving
-/// distinct paths through the output graph. Use FlattenGraphFilter afterwards
-/// when indexing. Incoming graphs are not supported.
+/// Expands the longest matching sequence of input tokens into parallel paths through a token
+/// graph. For example, a rule that keeps `nyc` and adds `new york city` produces two paths with
+/// the same start and end. The single token spans all three positions of the longer path.
+///
+/// Supply a linear stream. This filter cannot consume a graph. At query time, a graph-aware
+/// consumer can follow each complete alternative. For indexing, follow this filter with
+/// [`FlattenGraphFilter`](super::super::core::flatten_graph_filter::FlattenGraphFilter) because
+/// the index does not store arbitrary position lengths.
 pub struct SynonymGraphFilter<T, M = Arc<SynonymMap>> {
   base: TokenFilterBase<T>,
   synonyms: M,
@@ -49,20 +56,30 @@ pub struct SynonymGraphFilter<T, M = Arc<SynonymMap>> {
   fst: Arc<FST<ByteSequenceOutputs, SharedBytes>>,
   fst_reader: ReverseBytesReader<Arc<Vec<u8>>>,
   scratch_arc: FstArc<Output>,
+  // Edges for the current match in emission order. Drain them before reading more input.
   output_buffer: VecDeque<BufferedOutputToken>,
+  // Start node for the next graph fragment.
   next_node_out: i32,
+  // Start of the previous output edge. Position increments are relative to this node.
   last_node_out: i32,
   max_lookahead_used: usize,
   capture_count: usize,
+  // True while the most recently read token still resides in the input attributes.
   live_token: bool,
+  // Generated terms share the offsets of the entire match, even on multi-token paths.
   match_start_offset: i32,
   match_end_offset: i32,
+  // The input can be exhausted while replayable tokens remain in lookahead.
   finished: bool,
+  // The next candidate match starts here. Speculative reads advance a separate cursor.
   lookahead_next_read: i32,
+  // First unused absolute slot in the rolling input buffer.
   lookahead_next_write: i32,
   lookahead: RollingBuffer<BufferedInputToken>,
 }
 
+/// An input token saved for matching or replay. Its term is available without restoring the full
+/// attribute state.
 struct BufferedInputToken {
   term: Vec<char>,
   state: Option<State>,
@@ -73,6 +90,7 @@ impl Default for BufferedInputToken {
   fn default() -> Self {
     Self {
       term: Vec::new(),
+      // Negative offsets expose any attempt to use a slot before it has been populated.
       state: None,
       start_offset: -1,
       end_offset: -1,
@@ -87,6 +105,8 @@ impl Resettable for BufferedInputToken {
     self.end_offset = -1;
   }
 }
+/// One edge in the output graph. An original token carries its saved state. A generated edge
+/// carries only its replacement text.
 struct BufferedOutputToken {
   state: Option<State>,
   term: SmallVec<char, 8>,
@@ -95,7 +115,11 @@ struct BufferedOutputToken {
 }
 
 impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
-  /// Accept an owned, borrowed or shared synonym map.
+  /// Accepts an owned, borrowed or shared [`SynonymMap`]. The map must contain a compiled FST. A
+  /// factory can bypass this filter when the map is empty.
+  ///
+  /// With `ignore_case` enabled, lookup lowercases each input character. Build the map with
+  /// lowercase input keys. Preserved tokens retain their original spelling.
   pub fn new(mut input: T, synonyms: M, ignore_case: bool) -> Result<Self> {
     Self::init_attributes(&mut input);
     let fst = synonyms
@@ -119,7 +143,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
       ]);
   }
 
-  // The factory has already checked for an empty map.
+  // Both the constructor and the factory check for a compiled FST before creating the per-stream
+  // reader.
   pub(super) fn from_fst(
     input: T,
     synonyms: M,
@@ -155,6 +180,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> TokenStream for SynonymGraphFilter<T
   type Attrs = T::Attrs;
   fn increment_token(&mut self) -> Result<bool> {
     debug_assert!(self.last_node_out <= self.next_node_out);
+    // All pending edges use the current match offsets. Finish them before looking for another
+    // match.
     if !self.output_buffer.is_empty() {
       self.release_buffered_token()?;
       debug_assert!(!self.live_token);
@@ -184,7 +211,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> TokenStream for SynonymGraphFilter<T
       self.lookahead.free_before(self.lookahead_next_read)?;
       debug_assert!(!self.live_token);
     }
-    // Position increments are relative. Linear input cannot span a later match.
+    // The original increment is already relative to the last emitted start. Advance the next
+    // fragment past this token using its position length.
     let att = self.base.get_attribute_source();
     self.last_node_out += att.get_position_increment()?;
     self.next_node_out = self.last_node_out + att.get_position_length()?;
@@ -228,12 +256,15 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> Closeable for SynonymGraphFilter<T, 
 }
 
 impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
+  // Translate one queued edge into attributes shared with the consumer.
   fn release_buffered_token(&mut self) -> Result<()> {
     let token = self
       .output_buffer
       .pop_front()
       .ok_or_else(|| LuceneError::illegal_state("no buffered synonym token"))?;
     let att = self.base.get_attribute_source_mut();
+    // Restore the full state for an original token. A generated token starts with cleared
+    // attributes so payloads and flags from the input cannot leak into it.
     if let Some(state) = &token.state {
       att.restore_state(Some(state))?;
     } else {
@@ -243,12 +274,16 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
       att.set_offset(self.match_start_offset, self.match_end_offset)?;
       att.set_type(TYPE_SYNONYM)?;
     }
+    // Edges leaving the same node have increment zero after the first. The distance to the
+    // destination gives each edge its own position length.
     att.set_position_increment(token.start_node - self.last_node_out)?;
     self.last_node_out = token.start_node;
     att.set_position_length(token.end_node - token.start_node)?;
     Ok(())
   }
 
+  // Try a rule at the current read position. Return true only after queuing a complete
+  // replacement.
   fn parse(&mut self) -> Result<bool> {
     // Keep the longest complete match while the FST can consume more input.
     let mut match_output = None;
@@ -264,6 +299,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
     'by_token: loop {
       let buffer;
       let input_end_offset;
+      // An earlier match may have read past its end. Try those saved tokens before pulling fresh
+      // input.
       if lookahead_upto <= self.lookahead.get_max_pos() {
         let token = self.lookahead.get(lookahead_upto)?;
         lookahead_upto += 1;
@@ -293,7 +330,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
         }
       }
       match_length += 1;
-      // Run each Unicode code point through the FST.
+      // Follow one FST arc per Unicode scalar. Failure anywhere in this token ends the search for
+      // a longer phrase.
       for &ch in buffer {
         let label = if self.ignore_case {
           Character::to_lower_case(ch)
@@ -318,6 +356,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
           .outputs
           .add_assign(&mut pending_output, &mut self.scratch_arc.output);
       }
+      // Save the final output and end offset together. A later failed extension must leave this
+      // shorter match available.
       if self.scratch_arc.is_final() {
         match_output = self
           .fst
@@ -327,7 +367,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
         match_input_length = match_length;
         self.match_end_offset = input_end_offset;
       }
-      // Only a separator arc requires reading another token.
+      // A separator arc permits another input token. Its output also contributes to the encoded
+      // rule.
       if self
         .fst
         .find_target_arc(
@@ -351,7 +392,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
         self.capture()?;
       }
     }
-    // If earlier tokens were captured the final one must also be replayable.
+    // Once lookahead has started, save the last live token even when it broke the match. A later
+    // call may need to retry it as the start of another rule.
     if do_final_capture && self.live_token && !self.finished {
       self.capture()?;
     }
@@ -361,6 +403,7 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
         self.capture()?;
       }
       self.buffer_output_tokens(&bytes, match_input_length)?;
+      // Consume only the winning prefix. Extra lookahead remains available for the next match.
       self.lookahead_next_read += match_input_length;
       self.lookahead.free_before(self.lookahead_next_read)?;
       return Ok(true);
@@ -368,12 +411,16 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
     Ok(false)
   }
 
+  // Decode the winning rule and queue all its alternatives with disjoint intermediate nodes.
   fn buffer_output_tokens(&mut self, bytes: &Output, match_input_length: i32) -> Result<()> {
     let mut bytes_reader =
       ByteArrayDataInput::with_range(bytes.bytes.as_slice(), bytes.offset, bytes.length);
     let code = bytes_reader.read_vint()?;
+    // A clear low bit retains the original path. The remaining bits count the replacement
+    // phrases.
     let keep_orig = code & 1 == 0;
-    // Count intermediate nodes to find the node where all paths rejoin.
+    // Each path with n tokens needs n - 1 private nodes. Summing these counts fixes the common
+    // end node before any edge is emitted.
     let mut total_path_nodes = if keep_orig {
       debug_assert!(match_input_length > 0);
       match_input_length - 1
@@ -387,6 +434,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
     for _ in 0..count {
       let word_id = bytes_reader.read_vint()?;
       let phrase = synonyms.word(word_id)?;
+      // Each separator marks one intermediate node. Counting its single byte avoids splitting the
+      // phrase into owned words here.
       let nodes = phrase
         .bytes()
         .filter(|&b| b == WORD_SEPARATOR as u8)
@@ -397,8 +446,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
     let start_node = self.next_node_out;
     let end_node = start_node + total_path_nodes + 1;
     let mut new_node_count = 0;
-    // First emit all edges leaving the start node. A one-token path
-    // reaches the end node immediately.
+    // Queue the first edge of every replacement before continuing any of its paths. A one-token
+    // replacement goes directly to the common end.
     for &(phrase, nodes) in &paths {
       let path_end_node = if nodes == 0 {
         end_node
@@ -417,8 +466,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
         end_node: path_end_node,
       });
     }
-    // Emit original tokens last to keep offsets from going backwards.
-    // Their state already contains the term.
+    // Place the original path after the generated paths so its later start offsets cannot precede
+    // a generated term with the match start offset. Move the saved state into the queue.
     if keep_orig {
       let token = self.lookahead.get(self.lookahead_next_read)?;
       let input_end_node = if match_input_length == 1 {
@@ -434,7 +483,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
       });
     }
     self.next_node_out = end_node;
-    // Complete each synonym side path.
+    // Resume each multi-token replacement at the destination of its first edge. Its last edge
+    // skips the nodes reserved for the other alternatives.
     for (path_id, &(phrase, nodes)) in paths.iter().enumerate() {
       if nodes > 0 {
         let first_node = self.output_buffer[path_id].end_node;
@@ -473,6 +523,8 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
     }
     Ok(())
   }
+  // Save the live attributes once and copy the active characters into a reusable slot so a later
+  // input read cannot overwrite them.
   fn capture(&mut self) -> Result<()> {
     debug_assert!(self.live_token);
     self.live_token = false;
@@ -491,9 +543,12 @@ impl<T: TokenStream, M: Borrow<SynonymMap>> SynonymGraphFilter<T, M> {
       .max(self.lookahead.get_buffer_size());
     Ok(())
   }
+  /// Returns the number of input states captured since the last reset. An unmatched token
+  /// returned directly from the input needs no capture.
   pub fn get_capture_count(&self) -> usize {
     self.capture_count
   }
+  /// Returns the largest number of lookahead slots in use at once since the last reset.
   pub fn get_max_lookahead_used(&self) -> usize {
     self.max_lookahead_used
   }

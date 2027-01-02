@@ -199,7 +199,8 @@ fn test() -> Result<()> {
   do_test_token_filter(initialize(ASCIIFoldingFilterFactory::new)?)?;
   do_test_token_filter(initialize(CapitalizationFilterFactory::new)?)?;
   do_test_token_filter(initialize(DateRecognizerFilterFactory::new)?)?;
-  // DelimitedTermFrequency and DelimitedBoost are excluded from random data checks.
+  // Initialize both numeric suffix filters, but skip random input. Arbitrary text after the
+  // delimiter can be an invalid frequency or boost.
   let _ = initialize(DelimitedTermFrequencyTokenFilterFactory::new)?;
   let _ = initialize(DelimitedBoostTokenFilterFactory::new)?;
   do_test_token_filter(initialize(DelimitedPayloadTokenFilterFactory::new_float)?)?;

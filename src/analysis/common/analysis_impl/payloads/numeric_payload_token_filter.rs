@@ -23,13 +23,16 @@ use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
 
-/// Assigns the given payload only to tokens whose type matches.
+/// Sets a numeric payload on tokens whose type exactly matches the configured string. All tokens
+/// pass through, and other types keep their existing payloads.
 pub struct NumericPayloadTokenFilter<T> {
   base: TokenFilterBase<T>,
   type_match: String,
   the_payload: BytesRef<Vec<u8>>,
 }
 impl<T: TokenStream> NumericPayloadTokenFilter<T> {
+  /// Encodes `payload` once as a big-endian `f32`. Each matching token receives a copy of those
+  /// bytes.
   pub fn new(mut input: T, payload: f32, type_match: String) -> Self {
     let att = input.get_attribute_source_mut();
     att.ensure_payload_attribute();

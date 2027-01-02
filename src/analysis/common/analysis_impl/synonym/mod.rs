@@ -14,6 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Build synonym maps from text rules and apply them to token streams. Use
+//! [`SynonymGraphFilter`](synonym_graph_filter::SynonymGraphFilter) for multi-token alternatives.
+//! The [`word2vec`] module derives similar terms from a vector model.
 pub mod solr_synonym_parser;
 mod synonym_config;
 pub mod synonym_filter;

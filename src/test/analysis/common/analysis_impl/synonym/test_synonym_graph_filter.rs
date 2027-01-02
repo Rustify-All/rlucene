@@ -120,6 +120,8 @@ struct GraphAnalyzer {
 }
 impl Analyzer for GraphAnalyzer {
   fn create_components(&self, _field_name: &str) -> Result<TokenStreamComponents> {
+    // Each component chain owns its tokenizer and filter state. The flattening variant also
+    // lowercases at tokenization.
     let tokenizer = MockTokenizer::with_automaton(
       random(),
       WHITESPACE.clone(),
@@ -139,6 +141,8 @@ impl Analyzer for GraphAnalyzer {
           .store(syn.get_max_lookahead_used(), Ordering::Relaxed);
       },
     };
+    // Record lookahead for the outer filter separately from synonym matching. Both observations
+    // happen during end().
     if self.flatten {
       let flatten_filter = FlattenGraphFilter::new(syn_filter);
       let flatten_filter = ObserveEnd {
@@ -169,6 +173,8 @@ impl Closeable for GraphAnalyzer {
     self.stored.close()
   }
 }
+// The synonym "x" spans both input positions. The original "a b" path keeps its individual
+// offsets.
 #[test]
 fn test_basic_keep_orig_one_output() -> Result<()> {
   let mut b = Builder::new()?;
@@ -188,6 +194,7 @@ fn test_basic_keep_orig_one_output() -> Result<()> {
   analyzer.close()
 }
 
+// Keeping the original is specific to each match. The second rule replaces "e f" outright.
 #[test]
 fn test_mixed_keep_orig() -> Result<()> {
   let mut b = Builder::new()?;
@@ -208,6 +215,8 @@ fn test_mixed_keep_orig() -> Result<()> {
   analyzer.close()
 }
 
+// Each "b" could start a rule, but none is followed by "a". Replay every buffered token exactly
+// once.
 #[test]
 fn test_no_parse_after_buffer() -> Result<()> {
   let mut b = Builder::new()?;
@@ -247,6 +256,7 @@ fn test_one_input_multiple_output_keep_orig() -> Result<()> {
   analyzer.close()
 }
 
+// The generated "spiderman" must span the two original words and carry the synonym type.
 #[test]
 fn test_position_length_and_type_simple() -> Result<()> {
   let test_file = "spider man, spiderman";
@@ -262,6 +272,7 @@ fn test_position_length_and_type_simple() -> Result<()> {
   Ok(())
 }
 
+// Escaped commas and arrows belong to the terms on either side of the rule.
 #[test]
 fn test_escaped_stuff() -> Result<()> {
   let test_file = concat!("a\\=>a => b\\=>b\n", "a\\,a => b\\,b",);
@@ -272,6 +283,8 @@ fn test_escaped_stuff() -> Result<()> {
   analyzer.close()
 }
 
+// The letter tokenizer drops the numeric output entirely. A rule cannot produce an empty analyzed
+// phrase.
 #[test]
 fn test_invalid_analyzes_to_nothing_output() -> Result<()> {
   let test_file = "a => 1";
@@ -284,6 +297,7 @@ fn test_invalid_analyzes_to_nothing_output() -> Result<()> {
   analyzer.close()
 }
 
+// An explicit mapping permits only one unescaped arrow.
 #[test]
 fn test_invalid_double_map() -> Result<()> {
   let test_file = "a => b => c";
@@ -296,6 +310,8 @@ fn test_invalid_double_map() -> Result<()> {
   analyzer.close()
 }
 
+// Check equivalent terms, multiple explicit outputs for one key and equivalent multi-word
+// phrases.
 #[test]
 fn test_simple() -> Result<()> {
   let test_file = concat!(
@@ -330,6 +346,8 @@ fn test_simple() -> Result<()> {
   analyzer.close()
 }
 
+// After the longer candidate beginning with "c g a f" fails, emit the five-token replacement for
+// "c" and retry the saved suffix.
 #[test]
 fn test_buffer_length() -> Result<()> {
   let test_file = concat!(
@@ -348,6 +366,7 @@ fn test_buffer_length() -> Result<()> {
   Ok(())
 }
 
+// Parse Solr rules once and use the flattening analyzer for every stream returned by this helper.
 fn solr_syns_to_analyzer(syns: &str) -> Result<GraphAnalyzer> {
   let mut analyzer = MockAnalyzer::new(&mut random());
   let mut parser = SolrSynonymParser::new(true, true, &analyzer)?;
@@ -356,6 +375,7 @@ fn solr_syns_to_analyzer(syns: &str) -> Result<GraphAnalyzer> {
   analyzer.close()?;
   Ok(get_flatten_analyzer(Arc::new(map), true))
 }
+// Failure on the fourth token requires replaying the entire unmatched prefix in order.
 #[test]
 fn test_more_than_one_look_ahead() -> Result<()> {
   let mut b = Builder::new()?;
@@ -375,6 +395,7 @@ fn test_more_than_one_look_ahead() -> Result<()> {
   analyzer.close()
 }
 
+// The first "b" takes the shorter rule. A later "b b" must still match the longer one.
 #[test]
 fn test_lookahead_after_parse() -> Result<()> {
   let mut b = Builder::new()?;
@@ -396,6 +417,8 @@ fn test_lookahead_after_parse() -> Result<()> {
   Ok(())
 }
 
+// The three-token rule runs past end of input. Both saved tokens must independently match the
+// one-token rule.
 #[test]
 fn test_lookahead_second_parse() -> Result<()> {
   let mut b = Builder::new()?;
@@ -437,6 +460,7 @@ fn test_one_input_multiple_output_no_keep_orig() -> Result<()> {
   analyzer.close()
 }
 
+// When rules share a key, one request to keep the original is enough to retain its path once.
 #[test]
 fn test_one_input_multiple_output_mixed_keep_orig() -> Result<()> {
   let mut b = Builder::new()?;
@@ -495,6 +519,8 @@ fn test_two_syns_in_arow() -> Result<()> {
   analyzer.close()
 }
 
+// The two generated phrases and the original use separate intermediate positions and rejoin
+// before "d".
 #[test]
 fn test_basic_keep_orig_two_outputs() -> Result<()> {
   let mut b = Builder::new()?;
@@ -517,6 +543,8 @@ fn test_basic_keep_orig_two_outputs() -> Result<()> {
   analyzer.close()
 }
 
+// No token starts a rule, so the filter can pass through the live attributes without saving a
+// snapshot.
 #[test]
 fn test_no_capture_if_no_match() -> Result<()> {
   let mut b = Builder::new()?;
@@ -578,6 +606,8 @@ fn test_basic_no_keep_orig_two_outputs() -> Result<()> {
   analyzer.close()
 }
 
+// Lowercase lookup matches the uppercase phrase. An unmatched "D" must keep its original
+// spelling.
 #[test]
 fn test_ignore_case() -> Result<()> {
   let mut b = Builder::new()?;
@@ -620,6 +650,7 @@ fn test_do_not_ignore_case() -> Result<()> {
   analyzer.close()
 }
 
+// End of input cuts off a candidate. Flush both buffered words in their original order.
 #[test]
 fn test_buffered_finish1() -> Result<()> {
   let mut b = Builder::new()?;
@@ -639,6 +670,8 @@ fn test_buffered_finish1() -> Result<()> {
   analyzer.close()
 }
 
+// The final token breaks the first rule and starts another incomplete one. Both words must
+// survive.
 #[test]
 fn test_buffered_finish2() -> Result<()> {
   let mut b = Builder::new()?;
@@ -680,6 +713,7 @@ fn test_can_reuse() -> Result<()> {
   analyzer.close()
 }
 
+// One generated "z" reaches the same end position as the three retained input terms.
 #[test]
 fn test_many_to_one() -> Result<()> {
   let mut b = Builder::new()?;
@@ -699,6 +733,8 @@ fn test_many_to_one() -> Result<()> {
   analyzer.close()
 }
 
+// Read through "c" to try the longer rule. When "e" breaks it, consume only "a b" and retry "c
+// e".
 #[test]
 fn test_buffer_after_match() -> Result<()> {
   let mut b = Builder::new()?;
@@ -719,6 +755,8 @@ fn test_buffer_after_match() -> Result<()> {
   analyzer.close()
 }
 
+// Direct construction requires a map with an FST. Factories handle an empty map before
+// constructing the filter.
 #[test]
 fn test_zero_syns() -> Result<()> {
   let mut tokenizer = MockTokenizer::new(random());
@@ -733,6 +771,8 @@ fn test_zero_syns() -> Result<()> {
   Ok(())
 }
 
+// The generated "b" extends beyond the last input position but shares the source offsets with
+// "a".
 #[test]
 fn test_output_hangs_off_end() -> Result<()> {
   let mut b = Builder::with_dedup(true)?;
@@ -784,6 +824,8 @@ fn test_no_dedup() -> Result<()> {
   analyzer.close()
 }
 
+// If the four-token rule fails at its last word, retry at "x" so the inner "x c" rule can still
+// match.
 #[test]
 fn test_matching() -> Result<()> {
   let mut b = Builder::with_dedup(true)?;
@@ -832,6 +874,8 @@ fn test_basic1() -> Result<()> {
   add(&mut b, "z", "boo", false)?;
   add(&mut b, "y", "bee", true)?;
   let analyzer = get_flatten_analyzer(Arc::new(b.build()?), true);
+  // The longer "a b" consumes the start of "b c". Neither the shorter "a" rule nor the
+  // overlapping "b c" rule contributes another path.
   assert_analyzes_to8(
     &mut random(),
     &analyzer,
@@ -896,6 +940,7 @@ fn test_basic1() -> Result<()> {
     Some(&[1, 0, 1, 0, 1, 1, 1, 1, 1, 1]),
   )?;
   assert!(analyzer.stats.capture_count.load(Ordering::Relaxed) > 0);
+  // These tokens cannot start any rule, so the capture count should be zero after reuse.
   assert_analyzes_to8(
     &mut random(),
     &analyzer,
@@ -904,6 +949,7 @@ fn test_basic1() -> Result<()> {
     Some(&[1, 1, 1, 1, 1]),
   )?;
   assert_eq!(0, analyzer.stats.capture_count.load(Ordering::Relaxed));
+  // Even a one-token match needs a snapshot when the original must be replayed.
   assert_analyzes_to8(
     &mut random(),
     &analyzer,
@@ -917,6 +963,8 @@ fn test_basic1() -> Result<()> {
 
 #[test]
 fn test_basic2() -> Result<()> {
+  // The first toggle selects replacement only. The loop exits after this pass, so these
+  // assertions exercise reuse across expansions of different lengths with originals omitted.
   let mut keep_orig = true;
   loop {
     keep_orig = !keep_orig;
@@ -964,6 +1012,8 @@ fn test_basic2() -> Result<()> {
   Ok(())
 }
 
+// Indexing stores the start position of each term and loses the length of the edge for "wtf".
+// Check both kinds of phrase-query error caused by this loss.
 #[test]
 fn test_flattened_graph() -> Result<()> {
   let mut b = Builder::new()?;
@@ -996,6 +1046,7 @@ fn test_flattened_graph() -> Result<()> {
   let r = w.get_reader(&mut rng)?;
   w.close(&mut rng)?;
   let searcher = new_searcher(&mut rng, r)?;
+  // "what" is separated from "happened" by the rest of its expansion.
   assert_eq!(
     0,
     searcher.count(PhraseQuery::from_terms_no_slop(
@@ -1003,6 +1054,8 @@ fn test_flattened_graph() -> Result<()> {
       ["what", "happened"]
     )?)?
   );
+  // False negative. The original "wtf" path leads directly to "happened", but their indexed
+  // starts are three positions apart.
   assert_eq!(
     0,
     searcher.count(PhraseQuery::from_terms_no_slop(
@@ -1010,6 +1063,7 @@ fn test_flattened_graph() -> Result<()> {
       ["wtf", "happened"]
     )?)?
   );
+  // The full expansion remains a contiguous indexed phrase.
   assert_eq!(
     1,
     searcher.count(PhraseQuery::from_terms_no_slop(
@@ -1017,6 +1071,7 @@ fn test_flattened_graph() -> Result<()> {
       ["what", "the", "fudge", "happened"]
     )?)?
   );
+  // False positive. The two terms occupy adjacent indexed positions but belong to separate paths.
   assert_eq!(
     1,
     searcher.count(PhraseQuery::from_terms_no_slop("field", ["wtf", "the"])?)?
@@ -1035,6 +1090,8 @@ fn random_non_empty_string<R: Rng + ?Sized>(rng: &mut R) -> String {
   }
 }
 
+// Generate additional graph edges downstream of synonym expansion to exercise consumers of its
+// output.
 #[test]
 fn test_random_graph_after() -> Result<()> {
   let mut rng = random();
@@ -1097,6 +1154,8 @@ fn test_empty_string_input() -> Result<()> {
   Ok(())
 }
 
+// Vary the rules, matching case and optional flattening. These checks exercise stream consistency
+// without a reference expansion.
 #[test]
 fn test_random2() -> Result<()> {
   let mut rng = random();
@@ -1128,6 +1187,8 @@ fn test_random2() -> Result<()> {
   Ok(())
 }
 
+// Repeat the consistency checks on longer random inputs to exercise the lookahead and output
+// buffers.
 #[test]
 fn test_random_huge() -> Result<()> {
   let mut rng = random();
@@ -1184,6 +1245,8 @@ fn test_empty_term() -> Result<()> {
   Ok(())
 }
 
+// LUCENE-3375. The shared Solr helper also flattens this stream. Reusing it for a longer
+// expansion must leave the trailing "pot of gold" intact.
 #[test]
 fn test_vanishing_terms_no_flatten() -> Result<()> {
   let test_file = concat!("aaa => aaaa1 aaaa2 aaaa3\n", "bbb => bbbb1 bbbb2\n",);
@@ -1203,6 +1266,7 @@ fn test_vanishing_terms_no_flatten() -> Result<()> {
   analyzer.close()
 }
 
+// LUCENE-3375. Check the words after both expansions with the same flattening analyzer.
 #[test]
 fn test_vanishing_terms_with_flatten() -> Result<()> {
   let test_file = concat!("aaa => aaaa1 aaaa2 aaaa3\n", "bbb => bbbb1 bbbb2\n",);
@@ -1222,6 +1286,7 @@ fn test_vanishing_terms_with_flatten() -> Result<()> {
   analyzer.close()
 }
 
+// Three identical rules should contribute a single alternative when deduplication is enabled.
 #[test]
 fn test_builder_dedup() -> Result<()> {
   let mut b = Builder::with_dedup(true)?;
@@ -1234,6 +1299,7 @@ fn test_builder_dedup() -> Result<()> {
   analyzer.close()
 }
 
+// With deduplication disabled, identical rules still contribute distinct output tokens.
 #[test]
 fn test_builder_no_dedup() -> Result<()> {
   let mut b = Builder::with_dedup(false)?;
@@ -1252,6 +1318,7 @@ fn test_builder_no_dedup() -> Result<()> {
   analyzer.close()
 }
 
+// A rule that replaces a word with itself must not feed the replacement back into the matcher.
 #[test]
 fn test_recursion1() -> Result<()> {
   let mut b = Builder::with_dedup(true)?;
@@ -1303,6 +1370,7 @@ fn test_recursion3() -> Result<()> {
   analyzer.close()
 }
 
+// Even with rules in both directions, only the original input participates in matching.
 #[test]
 fn test_recursion4() -> Result<()> {
   let mut b = Builder::with_dedup(true)?;
@@ -1380,6 +1448,8 @@ fn test_keep_orig() -> Result<()> {
   analyzer.close()
 }
 
+// Explicit mappings omit the input path. Check the types and position lengths of alternatives
+// with different word counts.
 #[test]
 fn test_non_preserving_multiword_synonyms() -> Result<()> {
   let test_file = concat!(
@@ -1446,6 +1516,7 @@ fn test_non_preserving_multiword_synonyms() -> Result<()> {
   analyzer.close()
 }
 
+// Build an analyzer that preserves the distinct output paths for graph assertions.
 fn get_analyzer(map: Arc<SynonymMap>, ignore_case: bool) -> GraphAnalyzer {
   GraphAnalyzer {
     stored: AnalyzerStoredValue::new(),
@@ -1455,6 +1526,7 @@ fn get_analyzer(map: Arc<SynonymMap>, ignore_case: bool) -> GraphAnalyzer {
     stats: Arc::new(FilterStats::default()),
   }
 }
+// Append a flattening filter to exercise the position layout used for indexing.
 fn get_flatten_analyzer(map: Arc<SynonymMap>, ignore_case: bool) -> GraphAnalyzer {
   GraphAnalyzer {
     flatten: true,
@@ -1462,6 +1534,8 @@ fn get_flatten_analyzer(map: Arc<SynonymMap>, ignore_case: bool) -> GraphAnalyze
   }
 }
 
+// Translate space-separated test phrases into the internal word separator expected by the map
+// builder.
 fn add(b: &mut Builder, input: &str, output: &str, keep_orig: bool) -> Result<()> {
   let mut input_chars_ref = String::new();
   Builder::join(
@@ -1482,6 +1556,8 @@ fn add(b: &mut Builder, input: &str, output: &str, keep_orig: bool) -> Result<()
   b.add(&input_chars_ref, &output_chars_ref, keep_orig)
 }
 
+// Generate single-character tokens from two consecutive letters. The bias controls how often the
+// first letter occurs.
 fn random_binary_chars<R: Rng + ?Sized>(
   rng: &mut R,
   min_len: usize,
@@ -1530,6 +1606,8 @@ impl std::fmt::Display for OneSyn {
   }
 }
 
+// Compare the stream graph with a separate matcher over a small vocabulary. Repeated prefixes
+// force the filter to choose among competing rule lengths.
 #[test]
 fn test_random_syns() -> Result<()> {
   let mut rng = random();
@@ -1540,6 +1618,8 @@ fn test_random_syns() -> Result<()> {
   let mut b = Builder::with_dedup(dedup)?;
   let mut syns = Vec::new();
   let mut max_syn_length = 0;
+  // Use a and b for the input vocabulary and x and y for replacement tokens. Generate the
+  // document with the same bias as the rule inputs.
   for _ in 0..syn_count {
     let syn = OneSyn {
       input: random_binary_chars(&mut rng, 1, 5, bias, b'a'),
@@ -1555,12 +1635,14 @@ fn test_random_syns() -> Result<()> {
     )?;
     syns.push(syn);
   }
+  // Compute a separate limit for the flattening buffer, which also holds generated tokens.
   let mut max_flatten_lookahead = 0;
   if flatten {
     for syn1 in &syns {
       let mut count = syn1.out.len();
       let mut keep_orig = syn1.keep_orig;
-      // The upstream bound uses syns.get(i) for both reads in the inner loop.
+      // The reference test revisits the same rule on every inner iteration. Preserve that bound
+      // here by adding this output length once per rule.
       for _ in 0..syn_count {
         let syn2 = syn1;
         keep_orig |= syn2.keep_orig;
@@ -1582,6 +1664,8 @@ fn test_random_syns() -> Result<()> {
   let iters = at_least_usize(&mut rng, 1);
   for _ in 0..iters {
     let doc = to_token_string(&random_binary_chars(&mut rng, 50, 100, bias, b'a'));
+    // Run both implementations on the same document and compare their accepted paths, independent
+    // of state numbering.
     let expected = slow_syn_filter(&doc, &syns, flatten)?;
     let actual = to_automaton(&mut *a.token_stream_from_text("field", doc.as_str().into())?)?;
     let max_lookahead_used = a.stats.max_lookahead_used.load(Ordering::Relaxed);
@@ -1598,6 +1682,8 @@ fn test_random_syns() -> Result<()> {
     }
     let use_char_filter = rng.random();
     check_analysis_consistency1(&mut rng, &a, use_char_filter, &doc)?;
+    // Shared prefixes can yield nondeterministic automata. If either determinization exceeds the
+    // work limit, compare sampled paths in both directions for this document.
     let actual = match Operations::determinize(&actual, 50000) {
       Ok(dfa) => dfa,
       Err(e) if matches!(e.kind(), LuceneErrorKind::TooComplexToDeterminize(_)) => {
@@ -1614,16 +1700,20 @@ fn test_random_syns() -> Result<()> {
       },
       Err(e) => return Err(e),
     };
+    // When both automata fit the limit, also check exact language equality.
     assert!(approx_equals(&actual, &expected)?);
     assert!(AutomatonTestUtil::same_language(&actual, &expected)?);
   }
   a.close()
 }
+// Keep the two subset checks separate so a failure identifies which direction lost a path.
 fn approx_equals(actual: &Automaton, expected: &Automaton) -> Result<bool> {
   let b1 = approx_subset_of(actual, expected)?;
   let b2 = approx_subset_of(expected, actual)?;
   Ok(b1 && b2)
 }
+// Sample 2,000 accepted strings from the first automaton and require the second to accept each
+// one.
 fn approx_subset_of(a1: &Automaton, a2: &Automaton) -> Result<bool> {
   let ras = RandomAcceptedStrings::new(a1)?;
   let mut rng = random();
@@ -1635,6 +1725,8 @@ fn approx_subset_of(a1: &Automaton, a2: &Automaton) -> Result<bool> {
   }
   Ok(true)
 }
+// Track every reachable state for each input label so the check also works before
+// determinization.
 fn accepts(a: &Automaton, path: &IntsRef<Vec<i32>>) -> Result<bool> {
   let mut states = HashSet::from([0]);
   let mut t = Transition::default();
@@ -1657,6 +1749,8 @@ fn accepts(a: &Automaton, path: &IntsRef<Vec<i32>>) -> Result<bool> {
   }
   Ok(states.into_iter().any(|state| a.is_accept(state)))
 }
+// Construct a reference graph by testing each rule directly at each unconsumed input position.
+// Each test token is a single ASCII letter.
 fn slow_syn_filter(doc: &str, syns: &[OneSyn], flatten: bool) -> Result<Automaton> {
   let tokens = doc.split(' ').filter(|s| !s.is_empty()).collect::<Vec<_>>();
   let mut i = 0;
@@ -1675,6 +1769,8 @@ fn slow_syn_filter(doc: &str, syns: &[OneSyn], flatten: bool) -> Result<Automato
           }
         }
         if matched {
+          // Keep all rules tied for the longest match. A longer match invalidates every shorter
+          // one already collected here.
           if let Some(first) = matches.first() {
             if syn.input.len() < first.input.len() {
               continue;
@@ -1688,10 +1784,13 @@ fn slow_syn_filter(doc: &str, syns: &[OneSyn], flatten: bool) -> Result<Automato
     }
     let next_state = a.create_state();
     if !matches.is_empty() {
+      // Preserve one original path if any of the winning rules requests it.
       let mut keep_orig = false;
       for syn in &matches {
         keep_orig |= syn.keep_orig;
       }
+      // When flattening, share intermediate states at the same depth across alternatives for this
+      // match only.
       let mut flat_states = flatten.then(Vec::new);
       if keep_orig {
         add_side_path(
@@ -1711,6 +1810,7 @@ fn slow_syn_filter(doc: &str, syns: &[OneSyn], flatten: bool) -> Result<Automato
           flat_states.as_mut(),
         )?;
       }
+      // Every winning rule consumes the same prefix, regardless of its output length.
       i += matches[0].input.len();
     } else {
       a.add_transition_label(last_state, next_state, i32::from(tokens[i].as_bytes()[0]))?;
@@ -1721,6 +1821,8 @@ fn slow_syn_filter(doc: &str, syns: &[OneSyn], flatten: bool) -> Result<Automato
   a.set_accept(last_state, true);
   topo_sort(&a.finish()?)
 }
+// Connect a sequence of labels between the common start and end. Unflattened paths get private
+// intermediate states.
 fn add_side_path(
   a: &mut AutomatonBuilder,
   start_state: i32,
@@ -1747,6 +1849,8 @@ fn add_side_path(
   }
   Ok(())
 }
+// Read the single-character tokens as labeled edges. Increments identify the source and each
+// position length determines the destination.
 fn to_automaton<T: TokenStream>(ts: &mut T) -> Result<Automaton> {
   ts.reset()?;
   let mut a = Automaton::new();
@@ -1776,6 +1880,7 @@ fn to_automaton<T: TokenStream>(ts: &mut T) -> Result<Automaton> {
   a.set_accept(dest_node, true);
   Ok(a)
 }
+// Renumber states in topological order, preserving accepting states and every transition range.
 fn topo_sort(input: &Automaton) -> Result<Automaton> {
   let new_to_old = Operations::topo_sort_states(input)?;
   let mut old_to_new = vec![0; new_to_old.len()];
@@ -1787,6 +1892,8 @@ fn topo_sort(input: &Automaton) -> Result<Automaton> {
       a.set_accept(i as i32, true);
     }
   }
+  // The first pass established both mappings. Translate every destination through the inverse
+  // map.
   let mut t = Transition::default();
   for (i, &old) in new_to_old.iter().enumerate() {
     let count = input.init_transition(old, &mut t);
@@ -1798,6 +1905,8 @@ fn topo_sort(input: &Automaton) -> Result<Automaton> {
   a.finish()
 }
 
+// Check token types and position lengths for equivalent phrases ranging from one to four words
+// after flattening.
 #[test]
 fn test_position_length_and_type() -> Result<()> {
   let test_file = concat!(
@@ -1810,6 +1919,8 @@ fn test_position_length_and_type() -> Result<()> {
   let map = Arc::new(parser.build()?);
   analyzer.close()?;
   let mut analyzer = get_flatten_analyzer(map.clone(), true);
+  // Inspect the encoded entry for "usa" before tokenization. It should have three replacements,
+  // with four words in the last phrase.
   let mut scratch = IntsRefBuilder::<Vec<i32>>::new();
   Util::to_utf32("usa", &mut scratch)?;
   let bytes = Util::get_from_ints(map.fst.as_deref().expect("nonempty map"), scratch.get())?
@@ -1903,6 +2014,8 @@ fn test_position_length_and_type() -> Result<()> {
     Some(&[1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1]),
     Some(&[1, 1, 1, 1, 4, 3, 1, 1, 2, 1, 1, 1, 1]),
   )?;
+  // The first four strings follow the original alternatives. Flattening also admits mixed paths
+  // such as "u states" that cross from one expansion to another.
   assert_graph_strings(
     &analyzer,
     "the usa is wealthy",
@@ -1958,6 +2071,7 @@ fn test_position_length_and_type() -> Result<()> {
   analyzer.close()
 }
 
+// The abbreviation spans the full input phrase while each original word retains its own offsets.
 #[test]
 fn test_multiword_offsets() -> Result<()> {
   let mut b = Builder::with_dedup(true)?;
@@ -2036,6 +2150,8 @@ fn test_include_orig() -> Result<()> {
   analyzer.close()
 }
 
+// Lowercase the map key before construction. Case-insensitive lookup must retain the original
+// input spelling alongside the synonym.
 #[test]
 fn test_upper_case() -> Result<()> {
   assert_mapping("word", "synonym")?;
@@ -2045,6 +2161,7 @@ fn test_upper_case() -> Result<()> {
 fn assert_mapping(input_string: &str, output_string: &str) -> Result<()> {
   let mut builder = Builder::with_dedup(false)?;
   let mut input = String::new();
+  // Only the lookup key is lowercased. Keep the replacement spelling unchanged.
   Builder::join(
     &input_string.to_lowercase().split(' ').collect::<Vec<_>>(),
     &mut input,

@@ -21,15 +21,21 @@ use crate::core::analysis::token_stream::{TokenStream, TokenStreamAttributes};
 use crate::core::util::attribute_source::{AttributeKey, AttributeSource};
 use crate::core::util::close::Closeable;
 use crate::core::util::error::lucene_error::Result;
+/// Separator used by the factory when no delimiter is configured.
 pub const DEFAULT_DELIMITER: char = '|';
 
-/// Encodes the suffix following the first delimiter as the token payload.
+/// Splits a term at the first delimiter. The prefix becomes the token text and the encoder turns
+/// the entire suffix into its payload. With `|` and the UTF-8 identity encoder, `foo|bar` yields
+/// `foo` with the three bytes of `bar`. A term without a delimiter loses any incoming payload.
+///
+/// Use a tokenizer that keeps the prefix, delimiter and payload together.
 pub struct DelimitedPayloadTokenFilter<T, E> {
   base: TokenFilterBase<T>,
   delimiter: char,
   encoder: E,
 }
 impl<T: TokenStream, E: PayloadEncoder> DelimitedPayloadTokenFilter<T, E> {
+  /// Wraps `input` with the delimiter and encoder to use for every token.
   pub fn new(mut input: T, delimiter: char, encoder: E) -> Self {
     let att = input.get_attribute_source_mut();
     att.ensure_packed_token_attributes(&[AttributeKey::CharTerm]);
@@ -50,11 +56,14 @@ impl<T: TokenStream, E: PayloadEncoder> TokenStream for DelimitedPayloadTokenFil
     let att = self.base.get_attribute_source_mut();
     let (length, buffer) = att.char_term_buffer()?;
     if let Some(i) = buffer[..length].iter().position(|&ch| ch == self.delimiter) {
+      // Encode directly from the original buffer before shortening the term. Any later delimiters
+      // belong to the payload.
       let payload = self.encoder.encode_range(buffer, i + 1, length - i - 1)?;
       att.set_payload(Some(payload))?;
       att.set_length(i)?;
       return Ok(true);
     }
+    // The term is already complete. Clear any payload supplied by the input.
     att.set_payload(None)?;
     Ok(true)
   }

@@ -21,15 +21,21 @@ use crate::core::analysis::token_stream::TokenStream;
 use crate::core::util::error::lucene_error::Result;
 use std::collections::HashMap;
 
+/// Creates a [`NumericPayloadTokenFilter`]. With `typeMatch=word` and `payload=0.5`, only tokens
+/// of type `word` receive the encoded value.
 #[derive(Debug)]
 pub struct NumericPayloadTokenFilterFactory {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   payload: f32,
   type_match: String,
 }
 impl NumericPayloadTokenFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "numericPayload";
 
+  /// Requires a floating-point `payload` and a case-sensitive `typeMatch`. Unknown parameters
+  /// return an error.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let payload = AbstractAnalysisFactory::require_float(args, "payload")?;
@@ -41,6 +47,7 @@ impl NumericPayloadTokenFilterFactory {
       type_match,
     })
   }
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }

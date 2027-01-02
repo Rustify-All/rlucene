@@ -381,12 +381,16 @@ impl_from_for_enum!(
     BigInt => BigInt,
 );
 
+/// Parses a trimmed decimal or hexadecimal literal at double precision, including the supported
+/// type suffixes and signed special values.
 pub(crate) fn parse_java_double(word: &str) -> Option<f64> {
   parse_floating_point(word, |hex| {
     Some(f64::from_bits(parse_hex::<52, 1023>(hex)?))
   })
 }
 
+/// Parses a trimmed floating-point literal directly at single precision to avoid rounding a
+/// double-precision intermediate.
 pub(crate) fn parse_java_float(word: &str) -> Option<f32> {
   parse_floating_point(word, |hex| {
     Some(f32::from_bits(parse_hex::<23, 127>(hex)? as u32))
@@ -475,7 +479,8 @@ fn parse_hex<const FRACTION_BITS: i64, const BIAS: i64>(hex: &str) -> Option<u64
     if fraction {
       scale = scale.saturating_sub(4);
     }
-    // Keep at least one guard bit beyond the 53 significant bits of a double.
+    // Retain enough significant bits for either precision plus guard bits. Record any nonzero
+    // discarded digits in `sticky` to distinguish an exact tie from a value just above it.
     if bits < 1 << 56 {
       bits = (bits << 4) | digit;
     } else {
@@ -496,6 +501,8 @@ fn parse_hex<const FRACTION_BITS: i64, const BIAS: i64>(hex: &str) -> Option<u64
   }
   let min_normal = 1 - BIAS;
   let min_subnormal = min_normal - FRACTION_BITS;
+  // Below half the smallest subnormal, rounding always gives zero. Keep the boundary exponent for
+  // the tie test below.
   if exponent < min_subnormal - 1 {
     return Some(0);
   }

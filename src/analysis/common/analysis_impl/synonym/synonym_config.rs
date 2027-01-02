@@ -51,7 +51,8 @@ use crate::core::util::error::lucene_error::{LuceneError, LuceneErrorKind, Resul
 use crate::core::util::resource_loader::ResourceLoader;
 use std::collections::HashMap;
 
-/// Shared rule parsing and resource loading for the two synonym factories.
+/// Rule settings shared by both synonym factories. Parsing the configuration consumes the
+/// arguments. Loading resources later builds a single map for all streams.
 #[derive(Debug)]
 pub(super) struct SynonymConfig {
   pub(super) ignore_case: bool,
@@ -64,6 +65,8 @@ pub(super) struct SynonymConfig {
 }
 
 impl SynonymConfig {
+  /// Separates synonym settings from the options for an optional rule tokenizer. An explicit
+  /// analyzer supplies its own tokenizer, so the two settings are mutually exclusive.
   pub(super) fn new(
     base: &AbstractAnalysisFactory,
     args: &mut HashMap<String, String>,
@@ -80,6 +83,8 @@ impl SynonymConfig {
       )));
     }
     let mut tok_args = HashMap::new();
+    // Forward the match version and all remaining options. Accept both plain keys and keys
+    // qualified with `tokenizerFactory.`.
     if tokenizer_factory.is_some() {
       tok_args.insert(
         AbstractAnalysisFactory::LUCENE_MATCH_VERSION_PARAM.to_owned(),
@@ -105,6 +110,8 @@ impl SynonymConfig {
     })
   }
 
+  /// Selects the configured tokenizer or analyzer for the rule files. The default splits rules on
+  /// whitespace.
   pub(super) fn inform<L: ResourceLoader + ?Sized>(&mut self, loader: &L) -> Result<SynonymMap> {
     if let Some(name) = self.tokenizer_factory.take() {
       return self.load_tokenizer_factory(loader, &name);
@@ -115,6 +122,7 @@ impl SynonymConfig {
     self.read_with_tokenizer(loader, WhitespaceTokenizer::new)
   }
 
+  /// Wraps a tokenizer in a rule analyzer that lowercases tokens when `ignoreCase` is enabled.
   pub(super) fn read_with_tokenizer<L, F, T>(&self, loader: &L, create: F) -> Result<SynonymMap>
   where
     L: ResourceLoader + ?Sized,
@@ -131,12 +139,14 @@ impl SynonymConfig {
     )
   }
 
+  /// Uses the supplied analyzer as configured, then closes it even if parsing fails.
   pub(super) fn read_with_analyzer<L: ResourceLoader + ?Sized, A: Analyzer>(
     &self,
     loader: &L,
     mut analyzer: A,
   ) -> Result<SynonymMap> {
     let mut result = (|| {
+      // Both built-in parsers deduplicate outputs. Expansion is configured independently.
       let format = self.format.as_deref().unwrap_or("solr");
       if format == "solr" || format == "org.apache.lucene.analysis.synonym.SolrSynonymParser" {
         self.load_synonyms(
@@ -156,6 +166,7 @@ impl SynonymConfig {
         )))
       }
     })();
+    // Keep the loading failure as the primary error when closing the analyzer also fails.
     if let Err(close) = analyzer.close() {
       if let Err(err) = &mut result {
         err.add_suppressed(close);
@@ -163,6 +174,7 @@ impl SynonymConfig {
         return Err(close);
       }
     }
+    // Report malformed rules as a resource read failure while retaining the original parse error.
     result.map_err(|e| {
       if matches!(e.kind(), LuceneErrorKind::Parse { .. }) {
         LuceneError::io(std::io::Error::new(
@@ -175,6 +187,8 @@ impl SynonymConfig {
     })
   }
 
+  /// Feeds each file to the same parser in configuration order, then builds the combined map
+  /// once.
   pub(super) fn load_synonyms<L: ResourceLoader + ?Sized, P: Parser>(
     &self,
     loader: &L,
@@ -186,7 +200,7 @@ impl SynonymConfig {
     parser.build()
   }
 
-  // Resolve Java configuration names once when loading the rules.
+  // Resolve supported fully qualified tokenizer names once while loading the rules.
   fn load_tokenizer_factory<L: ResourceLoader + ?Sized>(
     &mut self,
     loader: &L,
@@ -238,6 +252,8 @@ impl SynonymConfig {
         self.read_with_tokenizer(loader, || factory.create())
       },
       "org.apache.lucene.analysis.path.PathHierarchyTokenizerFactory" => {
+        // The direction option selects a concrete path tokenizer. Both variants feed the same
+        // rule parser.
         let mut args = std::mem::take(&mut self.tok_args);
         PathHierarchyTokenizerFactory::with_factory(
           &mut args,
@@ -251,6 +267,8 @@ impl SynonymConfig {
     }
   }
 
+  // Run a named analyzer with its own filters. Only the tokenizer-based path adds a separate
+  // lowercase filter.
   fn load_analyzer<L: ResourceLoader + ?Sized>(
     &self,
     loader: &L,

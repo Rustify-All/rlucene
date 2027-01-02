@@ -77,7 +77,8 @@ use std::thread;
 #[allow(dead_code)] // for quick search
 struct BaseTokenStreamTestCase;
 
-/// Tokenizes on whitespace without lowercasing, using a randomized attribute factory.
+/// Builds a case-preserving whitespace tokenizer with randomized attribute bindings and installs
+/// the given reader.
 pub(crate) fn whitespace_mock_tokenizer(reader: StringReader) -> Result<MockTokenizer<StdRng>> {
   let mut tokenizer = MockTokenizer::with_automaton_and_att(
     crate::test_framework::core::util::lucene_test_case::random(),
@@ -167,7 +168,8 @@ impl CheckClearAttributesAttribute for CheckClearAttributesAttributeImpl {
 
 /// Attribute inspection available to token stream assertions.
 pub trait TestTokenStreamAttributes: Attribute + Display {
-  /// A single packed token always implements both term interfaces itself.
+  /// Checks that the character term and its byte representation share an implementation. The
+  /// default is sufficient for a single packed token that supplies both interfaces.
   fn assert_term_attribute_identity(&self) {}
 
   /// Packed tokens already track clear calls. Empty streams need a separate marker.
@@ -179,7 +181,8 @@ pub trait TestTokenStreamAttributes: Attribute + Display {
 
 impl TestTokenStreamAttributes for Attributes {
   fn assert_term_attribute_identity(&self) {
-    // ConcatenateGraphFilter supplies its own byte builder and checks it separately.
+    // Graph concatenation writes directly to its own byte builder. Only ordinary character-based
+    // streams require a shared implementation for these two keys.
     if self
       .get_attribute::<BytesRefBuilderTermAttributeImpl>(AttributeKey::TermToBytesRef)
       .is_none()
@@ -258,8 +261,8 @@ where
 
     if !output.is_empty() {
       assert!(attribute_names.contains(char_term_attribute::NAME));
-      // Character-based streams must provide term bytes through the same
-      // implementation that supplies the character term.
+      // Nonempty streams must expose both term interfaces. The attribute source checks how the
+      // two are bound.
       assert!(attribute_names.contains(term_to_bytes_ref_attribute::NAME));
       attr.assert_term_attribute_identity();
     }

@@ -18,13 +18,15 @@ use crc32fast::Hasher;
 use oxiarc_archive::zip::{ZipStreamEntry, ZipStreamReader};
 use std::io::{self, Read};
 
-/// oxiarc checks data descriptors but does not verify CRCs stored in local headers.
+/// Checks the uncompressed size and CRC of a streaming ZIP entry. This covers local headers as
+/// well as the data descriptors checked by the archive reader.
 pub(crate) struct ZipEntryReader<'a, R: Read> {
   entry: ZipStreamEntry<'a, R>,
   crc: Hasher,
 }
 
 impl<'a, R: Read> ZipEntryReader<'a, R> {
+  /// Starts the next entry with a fresh checksum, or returns `None` at the end of the archive.
   pub(crate) fn next(zip: &'a mut ZipStreamReader<R>) -> io::Result<Option<Self>> {
     let entry = zip.next_entry().map_err(io::Error::other)?;
     Ok(entry.map(|entry| Self {
@@ -33,11 +35,13 @@ impl<'a, R: Read> ZipEntryReader<'a, R> {
     }))
   }
 
+  /// Borrows the entry name from the local header.
   pub(crate) fn name(&self) -> &str {
     &self.entry.meta.name
   }
 
-  /// Finish checking a skipped entry before advancing to the next local header.
+  /// Drains a skipped entry through the checked reader so its size and CRC are verified before
+  /// the next header is read.
   pub(crate) fn finish(mut self) -> io::Result<()> {
     let mut buf = [0; 8192];
     while self.read(&mut buf)? != 0 {}
@@ -54,7 +58,8 @@ impl<R: Read> Read for ZipEntryReader<'_, R> {
     self.crc.update(&buf[..n]);
     let size = self.crc.total_len();
     let meta = &self.entry.meta;
-    // Verify the last block before exposing it to the parser.
+    // Check the final block before returning it. An early end of input must also fail the size
+    // check.
     if (n == 0 || size >= meta.uncompressed_size)
       && (size != meta.uncompressed_size || self.crc.clone().finalize() != meta.crc32)
     {

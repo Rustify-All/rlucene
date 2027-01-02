@@ -41,6 +41,8 @@ fn test() -> Result<()> {
     DEFAULT_MAX_TOKEN_LENGTH,
   );
   input.set_reader(StringReader::new(test).into())?;
+  // Only "dogs" receives type D from the upstream filter. Use that type to select the numeric
+  // payload.
   let mut nptf = NumericPayloadTokenFilter::new(WordTokenFilter::new(input), 3.0, "D".to_owned());
   let mut seen_dogs = false;
   let att = nptf.get_attribute_source();
@@ -55,6 +57,8 @@ fn test() -> Result<()> {
       seen_dogs = true;
       assert_eq!("D", att.type_()?);
       let pay = att.get_payload()?.expect("payload");
+      // These assertions establish that the payload fills the whole buffer, so decoding at byte
+      // zero is valid for this encoder.
       let bytes = &pay.bytes;
       assert_eq!(bytes.len(), pay.length);
       assert_eq!(0, pay.offset);

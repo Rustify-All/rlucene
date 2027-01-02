@@ -14,6 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Attach bytes to a token from its text, type or offsets. A
+//! [`PayloadEncoder`](payload_encoder::PayloadEncoder) converts text into bytes.
+//! [`PayloadHelper`](payload_helper::PayloadHelper) reads and writes the binary representation of
+//! numeric values.
 pub mod delimited_payload_token_filter;
 pub mod delimited_payload_token_filter_factory;
 pub mod float_encoder;

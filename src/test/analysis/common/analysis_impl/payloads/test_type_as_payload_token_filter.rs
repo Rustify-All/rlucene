@@ -26,6 +26,7 @@ use crate::test_framework::core::analysis::base_token_stream_test_case::whitespa
 
 #[allow(dead_code)] // for quick search
 struct TestTypeAsPayloadTokenFilter;
+// Decoding the payload as UTF-8 must reproduce the token type supplied by the preceding filter.
 #[test]
 fn test() -> Result<()> {
   let test = "The quick red fox jumped over the lazy brown dogs";

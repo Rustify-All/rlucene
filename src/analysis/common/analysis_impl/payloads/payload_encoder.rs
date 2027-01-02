@@ -17,11 +17,15 @@
 use crate::core::index::BytesRef;
 use crate::core::util::error::lucene_error::{LuceneError, Result};
 
-/// Encodes the part of a token following a payload delimiter.
+/// Converts token text to owned payload bytes. The delimited payload filter supplies just the
+/// range following the delimiter.
 pub trait PayloadEncoder {
+  /// Encodes all characters in `buffer`.
   fn encode(&self, buffer: &[char]) -> Result<BytesRef<Vec<u8>>> {
     self.encode_range(buffer, 0, buffer.len())
   }
+  /// Encodes `length` characters starting at `offset`. Both values count Rust `char` elements.
+  /// The built-in encoders reject ranges extending past the buffer.
   fn encode_range(
     &self,
     buffer: &[char],
@@ -30,6 +34,7 @@ pub trait PayloadEncoder {
   ) -> Result<BytesRef<Vec<u8>>>;
 }
 
+// Saturating addition keeps an overflowing end index on the same error path as a short buffer.
 pub(super) fn range(buffer: &[char], offset: usize, length: usize) -> Result<&[char]> {
   buffer
     .get(offset..offset.saturating_add(length))

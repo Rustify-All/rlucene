@@ -14,4 +14,5 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+//! Identify frequent terms in an index and remove them from queries on the corresponding fields.
 pub mod query_auto_stop_word_analyzer;

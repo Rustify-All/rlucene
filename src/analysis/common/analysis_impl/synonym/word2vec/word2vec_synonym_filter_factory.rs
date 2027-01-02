@@ -29,9 +29,12 @@ use crate::core::util::resource_loader_aware::ResourceLoaderAware;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Loads a Word2Vec model and emits its neighbors as synonyms.
+/// Loads a Word2Vec model for [`Word2VecSynonymFilter`]. Call [`ResourceLoaderAware::inform`] to
+/// obtain a factory with a shared provider. Until then, creating a stream returns the input
+/// unchanged. Normalization always passes the input through.
 #[derive(Debug)]
 pub struct Word2VecSynonymFilterFactory<P = ()> {
+  /// Original configuration and compatibility version.
   pub base: AbstractAnalysisFactory,
   max_synonyms_per_term: usize,
   min_accepted_similarity: f32,
@@ -41,10 +44,16 @@ pub struct Word2VecSynonymFilterFactory<P = ()> {
 }
 
 impl Word2VecSynonymFilterFactory {
+  /// The name used to identify this factory in analysis configurations.
   pub const NAME: &'static str = "Word2VecSynonym";
+  /// Default number of synonyms requested per input term.
   pub const DEFAULT_MAX_SYNONYMS_PER_TERM: i32 = 5;
+  /// Minimum accepted neighbor score when no threshold is configured.
   pub const DEFAULT_MIN_ACCEPTED_SIMILARITY: f32 = 0.8;
 
+  /// Requires a `model` resource name. The supported `format` is `dl4j` (default). Set
+  /// `maxSynonymsPerTerm` to a positive integer and `minAcceptedSimilarity` to a score greater
+  /// than zero and at most one.
   pub fn new(args: &mut HashMap<String, String>) -> Result<Self> {
     let base = AbstractAnalysisFactory::new(args)?;
     let max_synonyms_per_term = AbstractAnalysisFactory::get_int(
@@ -91,18 +100,20 @@ impl Word2VecSynonymFilterFactory {
     })
   }
 
+  /// The no-argument entry point returns an error. Use `new` with an argument map.
   pub fn without_args() -> Result<Self> {
     Err(AbstractAnalysisFactory::default_ctor_exception())
   }
 }
 
 impl Word2VecSynonymFilterFactory<Arc<Word2VecSynonymProvider>> {
+  /// Borrows the provider shared by streams created from this loaded factory.
   pub fn get_synonym_provider(&self) -> &Arc<Word2VecSynonymProvider> {
     &self.synonym_provider
   }
 }
 
-// Before inform, Java returns the original stream.
+// The unloaded factory has no provider to search. Its stream type is the input type.
 impl TokenFilterFactory for Word2VecSynonymFilterFactory {
   type Stream<T: TokenStream> = T;
   type Normalized<T: TokenStream> = T;

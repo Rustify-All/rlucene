@@ -82,6 +82,8 @@ fn test_no_dups() -> Result<()> {
   )
 }
 
+// Two copies of "B" at the same position collapse even with different offsets. "C" and "D" remain
+// distinct despite sharing both position and offsets.
 #[test]
 fn test_simple_dups() -> Result<()> {
   test_dups(
@@ -97,6 +99,7 @@ fn test_simple_dups() -> Result<()> {
   )
 }
 
+// A later "J" at the same position is still a duplicate when "K" intervenes.
 #[test]
 fn test_complex_dups() -> Result<()> {
   test_dups(
@@ -122,6 +125,7 @@ fn test_complex_dups() -> Result<()> {
     ],
   )
 }
+// Reject empty strings and embedded NUL characters because NUL separates terms in the map.
 fn random_non_empty_string<R: Rng + ?Sized>(rng: &mut R) -> String {
   loop {
     let s = TestUtil::random_unicode_string(rng);
@@ -132,6 +136,7 @@ fn random_non_empty_string<R: Rng + ?Sized>(rng: &mut R) -> String {
   }
 }
 
+// Convert each run of spaces into one internal word separator on both sides of the rule.
 fn add(b: &mut Builder, input: &str, output: &str, keep_orig: bool) -> Result<()> {
   static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(" +").expect("space pattern"));
   b.add(
@@ -141,6 +146,8 @@ fn add(b: &mut Builder, input: &str, output: &str, keep_orig: bool) -> Result<()
   )
 }
 
+// Generate synonyms with optional rule deduplication and case folding, then check the stream
+// after removing duplicates at each position.
 #[test]
 fn test_random_strings() -> Result<()> {
   struct RemoveDuplicatesTokenAnalyzer {

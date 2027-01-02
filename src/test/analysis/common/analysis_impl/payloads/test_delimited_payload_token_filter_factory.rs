@@ -51,6 +51,8 @@ fn test_encoder() -> Result<()> {
   stream.close()
 }
 
+// The configured asterisk replaces the default separator. The suffix still decodes to the same
+// floating-point value.
 #[test]
 fn test_delim() -> Result<()> {
   let reader = StringReader::new("the*0.1 quick*0.1 red*0.1");
@@ -72,6 +74,7 @@ fn test_delim() -> Result<()> {
   stream.close()
 }
 
+// An unknown setting must fail during factory construction, before encoder selection.
 #[test]
 fn test_bogus_arguments() {
   let expected = token_filter_factory(

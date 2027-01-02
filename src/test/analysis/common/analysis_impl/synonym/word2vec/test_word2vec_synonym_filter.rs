@@ -32,6 +32,8 @@ use std::sync::Arc;
 
 #[allow(dead_code)] // for quick search
 struct TestWord2VecSynonymFilter;
+// The threshold admits four neighbors of "a". All four share its offsets and position and carry
+// the synonym type.
 #[test]
 fn synonym_expansion_one_candidate_should_be_expanded_within_threshold() -> Result<()> {
   let max_synonym_per_term = 10;
@@ -83,6 +85,7 @@ fn synonym_expansion_one_candidate_should_be_expanded_within_threshold() -> Resu
   a.close()
 }
 
+// Limit the same high-scoring neighbors to the two nearest terms, "d" and "e".
 #[test]
 fn synonym_expansion_one_candidate_should_be_expanded_with_top_k_synonyms() -> Result<()> {
   let max_synonym_per_term = 2;
@@ -128,6 +131,8 @@ fn synonym_expansion_one_candidate_should_be_expanded_with_top_k_synonyms() -> R
   a.close()
 }
 
+// Drain all neighbors of "a" before advancing to "post". Its own synonym "after" must inherit the
+// new offsets.
 #[test]
 fn synonym_expansion_two_candidates_should_both_be_expanded() -> Result<()> {
   let mut model = Word2VecModel::new(8, 2)?;
@@ -181,6 +186,8 @@ fn synonym_expansion_two_candidates_should_both_be_expanded() -> Result<()> {
   a.close()
 }
 
+// No neighbor reaches the minimum score. All three input tokens must keep their types and
+// increments.
 #[test]
 fn synonym_expansion_for_min_accepted_similarity_should_expand_to_none_synonyms() -> Result<()> {
   let mut model = Word2VecModel::new(4, 2)?;
@@ -225,7 +232,8 @@ fn get_analyzer(
   SynonymTestAnalyzer::new(move || {
     let tokenizer =
       MockTokenizer::with_default_max_token_length(random(), WHITESPACE.clone(), false);
-    // Each thread needs its own filter and pending synonyms.
+    // Share the provider across component chains. Each filter needs its own saved token and
+    // pending synonyms.
     let syn_filter = Word2VecSynonymFilter::new(
       tokenizer,
       synonym_provider.clone(),

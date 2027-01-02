@@ -16,14 +16,17 @@
  */
 use crate::core::index::BytesRef;
 
-/// A synonym and its similarity to the original term.
+/// A candidate synonym paired with the similarity score returned by the vector search.
 #[derive(Clone, Debug)]
 pub struct TermAndBoost {
+  /// Owned bytes of the candidate term.
   pub term: BytesRef<Vec<u8>>,
+  /// Similarity score used to select this neighbor.
   pub boost: f32,
 }
 
 impl TermAndBoost {
+  /// Copies only the active byte range of `term` so the result can outlive the model lookup.
   pub fn new(term: &BytesRef<Vec<u8>>, boost: f32) -> Self {
     Self {
       term: BytesRef::from_bytes(term.as_byte_slice().to_vec()),

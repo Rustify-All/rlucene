@@ -31,6 +31,8 @@ use crate::test_framework::core::analysis::base_token_stream_test_case::whitespa
 
 #[allow(dead_code)] // for quick search
 struct TestDelimitedPayloadTokenFilter;
+// The identity encoder stores each tag as UTF-8. Untagged words between tagged tokens must have
+// no payload.
 #[test]
 fn test_payloads() -> Result<()> {
   let test = "The quick|JJ red|JJ fox|NN jumped|VB over the lazy|JJ brown|JJ dogs|NN";
@@ -86,6 +88,8 @@ fn test_next() -> Result<()> {
   filter.close()
 }
 
+// Check the four encoded bytes for both decimal fractions and whole numbers written without a
+// decimal point.
 #[test]
 fn test_float_encoding() -> Result<()> {
   let test = "The quick|1.0 red|2.0 fox|3.5 jumped|0.5 over the lazy|5 brown|99.3 dogs|83.7";
@@ -133,6 +137,7 @@ fn test_float_encoding() -> Result<()> {
   filter.close()
 }
 
+// Compare each integer payload with the big-endian bytes of its expected value.
 #[test]
 fn test_int_encoding() -> Result<()> {
   let test = "The quick|1 red|2 fox|3 jumped over the lazy|5 brown|99 dogs|83";
@@ -192,6 +197,7 @@ fn assert_term_equals_with_attributes<S: TokenStream>(
   assert!(term[..length].iter().copied().eq(expected.chars()));
   if let Some(payload) = att.get_payload()? {
     let expected = expected_value.expect("unexpected payload");
+    // Compare only the active byte range, which can start partway through the backing buffer.
     assert_eq!(payload.length, expected.len());
     for (i, &byte) in expected.iter().enumerate() {
       assert_eq!(byte, payload.bytes[payload.offset + i]);
